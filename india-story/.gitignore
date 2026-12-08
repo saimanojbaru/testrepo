@@ -1,0 +1,7 @@
+out/
+atlas_cache/
+geo/
+fonts/
+vo.wav
+out_atlas_preview.png
+__pycache__/

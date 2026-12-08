@@ -1,0 +1,1063 @@
+{
+ "words": [
+  {
+   "w": "in",
+   "raw": "In",
+   "t": 0.05,
+   "f": 2,
+   "span": 0
+  },
+  {
+   "w": "sixteen",
+   "raw": "sixteen",
+   "t": 0.249,
+   "f": 7,
+   "span": 0
+  },
+  {
+   "w": "hundred",
+   "raw": "hundred,",
+   "t": 0.648,
+   "f": 19,
+   "span": 0
+  },
+  {
+   "w": "queen",
+   "raw": "Queen",
+   "t": 1.047,
+   "f": 31,
+   "span": 0
+  },
+  {
+   "w": "elizabeth",
+   "raw": "Elizabeth",
+   "t": 1.246,
+   "f": 37,
+   "span": 0
+  },
+  {
+   "w": "gave",
+   "raw": "gave",
+   "t": 2.044,
+   "f": 61,
+   "span": 0
+  },
+  {
+   "w": "a",
+   "raw": "a",
+   "t": 2.243,
+   "f": 67,
+   "span": 0
+  },
+  {
+   "w": "charter",
+   "raw": "charter",
+   "t": 2.442,
+   "f": 73,
+   "span": 0
+  },
+  {
+   "w": "to",
+   "raw": "to",
+   "t": 2.841,
+   "f": 85,
+   "span": 0
+  },
+  {
+   "w": "a",
+   "raw": "a",
+   "t": 3.041,
+   "f": 91,
+   "span": 0
+  },
+  {
+   "w": "company",
+   "raw": "company",
+   "t": 3.24,
+   "f": 97,
+   "span": 0
+  },
+  {
+   "w": "of",
+   "raw": "of",
+   "t": 3.838,
+   "f": 115,
+   "span": 0
+  },
+  {
+   "w": "london",
+   "raw": "London",
+   "t": 4.037,
+   "f": 121,
+   "span": 0
+  },
+  {
+   "w": "merchants",
+   "raw": "merchants.",
+   "t": 4.436,
+   "f": 133,
+   "span": 0
+  },
+  {
+   "w": "its",
+   "raw": "Its",
+   "t": 5.195,
+   "f": 156,
+   "span": 1
+  },
+  {
+   "w": "ships",
+   "raw": "ships",
+   "t": 5.396,
+   "f": 162,
+   "span": 1
+  },
+  {
+   "w": "sailed",
+   "raw": "sailed",
+   "t": 5.596,
+   "f": 168,
+   "span": 1
+  },
+  {
+   "w": "round",
+   "raw": "round",
+   "t": 5.998,
+   "f": 180,
+   "span": 1
+  },
+  {
+   "w": "africa",
+   "raw": "Africa",
+   "t": 6.198,
+   "f": 186,
+   "span": 1
+  },
+  {
+   "w": "to",
+   "raw": "to",
+   "t": 6.8,
+   "f": 204,
+   "span": 1
+  },
+  {
+   "w": "reach",
+   "raw": "reach",
+   "t": 7.001,
+   "f": 210,
+   "span": 1
+  },
+  {
+   "w": "india",
+   "raw": "India,",
+   "t": 7.202,
+   "f": 216,
+   "span": 1
+  },
+  {
+   "w": "seven",
+   "raw": "seven",
+   "t": 7.803,
+   "f": 234,
+   "span": 1
+  },
+  {
+   "w": "thousand",
+   "raw": "thousand",
+   "t": 8.205,
+   "f": 246,
+   "span": 1
+  },
+  {
+   "w": "kilometres",
+   "raw": "kilometres",
+   "t": 8.606,
+   "f": 258,
+   "span": 1
+  },
+  {
+   "w": "away",
+   "raw": "away.",
+   "t": 9.409,
+   "f": 282,
+   "span": 1
+  },
+  {
+   "w": "in",
+   "raw": "In",
+   "t": 10.17,
+   "f": 305,
+   "span": 2
+  },
+  {
+   "w": "sixteen",
+   "raw": "sixteen",
+   "t": 10.414,
+   "f": 312,
+   "span": 2
+  },
+  {
+   "w": "thirteen",
+   "raw": "thirteen,",
+   "t": 10.902,
+   "f": 327,
+   "span": 2
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 11.52,
+   "f": 346,
+   "span": 3
+  },
+  {
+   "w": "mughal",
+   "raw": "Mughal",
+   "t": 11.715,
+   "f": 351,
+   "span": 3
+  },
+  {
+   "w": "emperor",
+   "raw": "emperor",
+   "t": 12.105,
+   "f": 363,
+   "span": 3
+  },
+  {
+   "w": "let",
+   "raw": "let",
+   "t": 12.691,
+   "f": 381,
+   "span": 3
+  },
+  {
+   "w": "it",
+   "raw": "it",
+   "t": 12.886,
+   "f": 387,
+   "span": 3
+  },
+  {
+   "w": "open",
+   "raw": "open",
+   "t": 13.081,
+   "f": 392,
+   "span": 3
+  },
+  {
+   "w": "a",
+   "raw": "a",
+   "t": 13.471,
+   "f": 404,
+   "span": 3
+  },
+  {
+   "w": "trading",
+   "raw": "trading",
+   "t": 13.666,
+   "f": 410,
+   "span": 3
+  },
+  {
+   "w": "post",
+   "raw": "post",
+   "t": 14.057,
+   "f": 422,
+   "span": 3
+  },
+  {
+   "w": "at",
+   "raw": "at",
+   "t": 14.252,
+   "f": 428,
+   "span": 3
+  },
+  {
+   "w": "surat",
+   "raw": "Surat.",
+   "t": 14.447,
+   "f": 433,
+   "span": 3
+  },
+  {
+   "w": "it",
+   "raw": "It",
+   "t": 15.197,
+   "f": 456,
+   "span": 4
+  },
+  {
+   "w": "built",
+   "raw": "built",
+   "t": 15.439,
+   "f": 463,
+   "span": 4
+  },
+  {
+   "w": "forts",
+   "raw": "forts",
+   "t": 15.681,
+   "f": 470,
+   "span": 4
+  },
+  {
+   "w": "on",
+   "raw": "on",
+   "t": 15.922,
+   "f": 478,
+   "span": 4
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 16.164,
+   "f": 485,
+   "span": 4
+  },
+  {
+   "w": "coast",
+   "raw": "coast",
+   "t": 16.406,
+   "f": 492,
+   "span": 4
+  },
+  {
+   "w": "and",
+   "raw": "and",
+   "t": 16.648,
+   "f": 499,
+   "span": 4
+  },
+  {
+   "w": "hired",
+   "raw": "hired",
+   "t": 16.889,
+   "f": 507,
+   "span": 4
+  },
+  {
+   "w": "its",
+   "raw": "its",
+   "t": 17.373,
+   "f": 521,
+   "span": 4
+  },
+  {
+   "w": "own",
+   "raw": "own",
+   "t": 17.615,
+   "f": 528,
+   "span": 4
+  },
+  {
+   "w": "army",
+   "raw": "army.",
+   "t": 17.856,
+   "f": 536,
+   "span": 4
+  },
+  {
+   "w": "in",
+   "raw": "In",
+   "t": 18.7,
+   "f": 561,
+   "span": 5
+  },
+  {
+   "w": "seventeen",
+   "raw": "seventeen",
+   "t": 18.906,
+   "f": 567,
+   "span": 5
+  },
+  {
+   "w": "fiftyseven",
+   "raw": "fifty-seven,",
+   "t": 19.523,
+   "f": 586,
+   "span": 5
+  },
+  {
+   "w": "at",
+   "raw": "at",
+   "t": 20.31,
+   "f": 609,
+   "span": 6
+  },
+  {
+   "w": "plassey",
+   "raw": "Plassey,",
+   "t": 20.527,
+   "f": 616,
+   "span": 6
+  },
+  {
+   "w": "robert",
+   "raw": "Robert",
+   "t": 21.09,
+   "f": 633,
+   "span": 7
+  },
+  {
+   "w": "clive",
+   "raw": "Clive",
+   "t": 21.558,
+   "f": 647,
+   "span": 7
+  },
+  {
+   "w": "led",
+   "raw": "led",
+   "t": 21.792,
+   "f": 654,
+   "span": 7
+  },
+  {
+   "w": "about",
+   "raw": "about",
+   "t": 22.026,
+   "f": 661,
+   "span": 7
+  },
+  {
+   "w": "three",
+   "raw": "three",
+   "t": 22.494,
+   "f": 675,
+   "span": 7
+  },
+  {
+   "w": "thousand",
+   "raw": "thousand",
+   "t": 22.728,
+   "f": 682,
+   "span": 7
+  },
+  {
+   "w": "men",
+   "raw": "men",
+   "t": 23.196,
+   "f": 696,
+   "span": 7
+  },
+  {
+   "w": "against",
+   "raw": "against",
+   "t": 23.43,
+   "f": 703,
+   "span": 7
+  },
+  {
+   "w": "fifty",
+   "raw": "fifty",
+   "t": 23.898,
+   "f": 717,
+   "span": 7
+  },
+  {
+   "w": "thousand",
+   "raw": "thousand.",
+   "t": 24.366,
+   "f": 731,
+   "span": 7
+  },
+  {
+   "w": "most",
+   "raw": "Most",
+   "t": 25.194,
+   "f": 756,
+   "span": 8
+  },
+  {
+   "w": "of",
+   "raw": "of",
+   "t": 25.436,
+   "f": 763,
+   "span": 8
+  },
+  {
+   "w": "them",
+   "raw": "them",
+   "t": 25.678,
+   "f": 770,
+   "span": 8
+  },
+  {
+   "w": "never",
+   "raw": "never",
+   "t": 25.92,
+   "f": 778,
+   "span": 8
+  },
+  {
+   "w": "fought",
+   "raw": "fought.",
+   "t": 26.404,
+   "f": 792,
+   "span": 8
+  },
+  {
+   "w": "their",
+   "raw": "Their",
+   "t": 27.006,
+   "f": 810,
+   "span": 9
+  },
+  {
+   "w": "commander",
+   "raw": "commander,",
+   "t": 27.242,
+   "f": 817,
+   "span": 9
+  },
+  {
+   "w": "mir",
+   "raw": "Mir",
+   "t": 27.948,
+   "f": 838,
+   "span": 9
+  },
+  {
+   "w": "jafar",
+   "raw": "Jafar,",
+   "t": 28.184,
+   "f": 846,
+   "span": 9
+  },
+  {
+   "w": "had",
+   "raw": "had",
+   "t": 28.655,
+   "f": 860,
+   "span": 9
+  },
+  {
+   "w": "been",
+   "raw": "been",
+   "t": 28.89,
+   "f": 867,
+   "span": 9
+  },
+  {
+   "w": "promised",
+   "raw": "promised",
+   "t": 29.126,
+   "f": 874,
+   "span": 9
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 29.597,
+   "f": 888,
+   "span": 9
+  },
+  {
+   "w": "throne",
+   "raw": "throne.",
+   "t": 29.832,
+   "f": 895,
+   "span": 9
+  },
+  {
+   "w": "in",
+   "raw": "In",
+   "t": 30.428,
+   "f": 913,
+   "span": 10
+  },
+  {
+   "w": "seventeen",
+   "raw": "seventeen",
+   "t": 30.642,
+   "f": 919,
+   "span": 10
+  },
+  {
+   "w": "sixtyfive",
+   "raw": "sixty-five,",
+   "t": 31.285,
+   "f": 939,
+   "span": 10
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 32.118,
+   "f": 964,
+   "span": 11
+  },
+  {
+   "w": "emperor",
+   "raw": "emperor",
+   "t": 32.31,
+   "f": 969,
+   "span": 11
+  },
+  {
+   "w": "gave",
+   "raw": "gave",
+   "t": 32.885,
+   "f": 987,
+   "span": 11
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 33.077,
+   "f": 992,
+   "span": 11
+  },
+  {
+   "w": "company",
+   "raw": "Company",
+   "t": 33.268,
+   "f": 998,
+   "span": 11
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 33.844,
+   "f": 1015,
+   "span": 11
+  },
+  {
+   "w": "right",
+   "raw": "right",
+   "t": 34.035,
+   "f": 1021,
+   "span": 11
+  },
+  {
+   "w": "to",
+   "raw": "to",
+   "t": 34.227,
+   "f": 1027,
+   "span": 11
+  },
+  {
+   "w": "tax",
+   "raw": "tax",
+   "t": 34.419,
+   "f": 1033,
+   "span": 11
+  },
+  {
+   "w": "bengal",
+   "raw": "Bengal",
+   "t": 34.611,
+   "f": 1038,
+   "span": 11
+  },
+  {
+   "w": "and",
+   "raw": "and",
+   "t": 34.994,
+   "f": 1050,
+   "span": 11
+  },
+  {
+   "w": "its",
+   "raw": "its",
+   "t": 35.186,
+   "f": 1056,
+   "span": 11
+  },
+  {
+   "w": "neighbours",
+   "raw": "neighbours.",
+   "t": 35.378,
+   "f": 1061,
+   "span": 11
+  },
+  {
+   "w": "then",
+   "raw": "Then",
+   "t": 36.121,
+   "f": 1084,
+   "span": 12
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 36.338,
+   "f": 1090,
+   "span": 12
+  },
+  {
+   "w": "wars",
+   "raw": "wars:",
+   "t": 36.555,
+   "f": 1097,
+   "span": 12
+  },
+  {
+   "w": "tipu",
+   "raw": "Tipu",
+   "t": 36.773,
+   "f": 1103,
+   "span": 12
+  },
+  {
+   "w": "sultan",
+   "raw": "Sultan",
+   "t": 37.207,
+   "f": 1116,
+   "span": 12
+  },
+  {
+   "w": "fell",
+   "raw": "fell",
+   "t": 37.642,
+   "f": 1129,
+   "span": 12
+  },
+  {
+   "w": "in",
+   "raw": "in",
+   "t": 37.859,
+   "f": 1136,
+   "span": 12
+  },
+  {
+   "w": "seventeen",
+   "raw": "seventeen",
+   "t": 38.076,
+   "f": 1142,
+   "span": 12
+  },
+  {
+   "w": "ninetynine",
+   "raw": "ninety-nine,",
+   "t": 38.728,
+   "f": 1162,
+   "span": 12
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 39.38,
+   "f": 1181,
+   "span": 12
+  },
+  {
+   "w": "marathas",
+   "raw": "Marathas",
+   "t": 39.597,
+   "f": 1188,
+   "span": 12
+  },
+  {
+   "w": "in",
+   "raw": "in",
+   "t": 40.249,
+   "f": 1207,
+   "span": 12
+  },
+  {
+   "w": "eighteen",
+   "raw": "eighteen",
+   "t": 40.466,
+   "f": 1214,
+   "span": 12
+  },
+  {
+   "w": "eighteen",
+   "raw": "eighteen,",
+   "t": 40.9,
+   "f": 1227,
+   "span": 12
+  },
+  {
+   "w": "and",
+   "raw": "and",
+   "t": 41.335,
+   "f": 1240,
+   "span": 12
+  },
+  {
+   "w": "punjab",
+   "raw": "Punjab",
+   "t": 41.552,
+   "f": 1247,
+   "span": 12
+  },
+  {
+   "w": "in",
+   "raw": "in",
+   "t": 41.987,
+   "f": 1260,
+   "span": 12
+  },
+  {
+   "w": "eighteen",
+   "raw": "eighteen",
+   "t": 42.204,
+   "f": 1266,
+   "span": 12
+  },
+  {
+   "w": "fortynine",
+   "raw": "forty-nine.",
+   "t": 42.638,
+   "f": 1279,
+   "span": 12
+  },
+  {
+   "w": "in",
+   "raw": "In",
+   "t": 43.65,
+   "f": 1310,
+   "span": 13
+  },
+  {
+   "w": "eighteen",
+   "raw": "eighteen",
+   "t": 43.867,
+   "f": 1316,
+   "span": 13
+  },
+  {
+   "w": "fiftyseven",
+   "raw": "fifty-seven,",
+   "t": 44.3,
+   "f": 1329,
+   "span": 13
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 45.1,
+   "f": 1353,
+   "span": 14
+  },
+  {
+   "w": "companys",
+   "raw": "Company's",
+   "t": 45.317,
+   "f": 1360,
+   "span": 14
+  },
+  {
+   "w": "own",
+   "raw": "own",
+   "t": 45.968,
+   "f": 1379,
+   "span": 14
+  },
+  {
+   "w": "soldiers",
+   "raw": "soldiers",
+   "t": 46.185,
+   "f": 1386,
+   "span": 14
+  },
+  {
+   "w": "rebelled",
+   "raw": "rebelled.",
+   "t": 46.619,
+   "f": 1399,
+   "span": 14
+  },
+  {
+   "w": "parliament",
+   "raw": "Parliament",
+   "t": 47.413,
+   "f": 1422,
+   "span": 15
+  },
+  {
+   "w": "shut",
+   "raw": "shut",
+   "t": 47.976,
+   "f": 1439,
+   "span": 15
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 48.164,
+   "f": 1445,
+   "span": 15
+  },
+  {
+   "w": "company",
+   "raw": "Company",
+   "t": 48.352,
+   "f": 1451,
+   "span": 15
+  },
+  {
+   "w": "down",
+   "raw": "down,",
+   "t": 48.915,
+   "f": 1467,
+   "span": 15
+  },
+  {
+   "w": "and",
+   "raw": "and",
+   "t": 49.243,
+   "f": 1477,
+   "span": 16
+  },
+  {
+   "w": "in",
+   "raw": "in",
+   "t": 49.415,
+   "f": 1482,
+   "span": 16
+  },
+  {
+   "w": "eighteen",
+   "raw": "eighteen",
+   "t": 49.586,
+   "f": 1488,
+   "span": 16
+  },
+  {
+   "w": "fiftyeight",
+   "raw": "fifty-eight",
+   "t": 49.929,
+   "f": 1498,
+   "span": 16
+  },
+  {
+   "w": "india",
+   "raw": "India",
+   "t": 50.444,
+   "f": 1513,
+   "span": 16
+  },
+  {
+   "w": "passed",
+   "raw": "passed",
+   "t": 50.959,
+   "f": 1529,
+   "span": 16
+  },
+  {
+   "w": "to",
+   "raw": "to",
+   "t": 51.302,
+   "f": 1539,
+   "span": 16
+  },
+  {
+   "w": "the",
+   "raw": "the",
+   "t": 51.474,
+   "f": 1544,
+   "span": 16
+  },
+  {
+   "w": "crown",
+   "raw": "Crown.",
+   "t": 51.645,
+   "f": 1549,
+   "span": 16
+  }
+ ],
+ "beats": [
+  0,
+  1,
+  2,
+  4,
+  5,
+  8,
+  10,
+  12,
+  13,
+  15
+ ],
+ "spans": [
+  [
+   0.05,
+   4.835,
+   "In sixteen hundred, Queen Elizabeth gave a charter to a company of London merchants."
+  ],
+  [
+   5.195,
+   9.81,
+   "Its ships sailed round Africa to reach India, seven thousand kilometres away."
+  ],
+  [
+   10.17,
+   11.39,
+   "In sixteen thirteen,"
+  ],
+  [
+   11.52,
+   14.837,
+   "the Mughal emperor let it open a trading post at Surat."
+  ],
+  [
+   15.197,
+   18.34,
+   "It built forts on the coast and hired its own army."
+  ],
+  [
+   18.7,
+   20.14,
+   "In seventeen fifty-seven,"
+  ],
+  [
+   20.31,
+   20.96,
+   "at Plassey,"
+  ],
+  [
+   21.09,
+   24.834,
+   "Robert Clive led about three thousand men against fifty thousand."
+  ],
+  [
+   25.194,
+   26.646,
+   "Most of them never fought."
+  ],
+  [
+   27.006,
+   30.068,
+   "Their commander, Mir Jafar, had been promised the throne."
+  ],
+  [
+   30.428,
+   31.928,
+   "In seventeen sixty-five,"
+  ],
+  [
+   32.118,
+   35.761,
+   "the emperor gave the Company the right to tax Bengal and its neighbours."
+  ],
+  [
+   36.121,
+   43.29,
+   "Then the wars: Tipu Sultan fell in seventeen ninety-nine, the Marathas in eighteen eighteen, and Punjab in eighteen forty-nine."
+  ],
+  [
+   43.65,
+   44.95,
+   "In eighteen fifty-seven,"
+  ],
+  [
+   45.1,
+   47.053,
+   "the Company's own soldiers rebelled."
+  ],
+  [
+   47.413,
+   49.103,
+   "Parliament shut the Company down,"
+  ],
+  [
+   49.243,
+   51.817,
+   "and in eighteen fifty-eight India passed to the Crown."
+  ]
+ ],
+ "duration": 51.92
+}
