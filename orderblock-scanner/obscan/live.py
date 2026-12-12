@@ -1,0 +1,68 @@
+"""Glue shared by the CLI, the Telegram bot and the Android app: build the feed from saved
+settings and run the two-step broker login."""
+
+from __future__ import annotations
+
+import time
+
+from .config import ScannerConfig
+from .feeds.base import Feed
+from .net import Http, UrllibHttp
+from .settings import Settings, extract_login_code, token_fresh, with_env
+
+
+def scanner_config(settings: Settings) -> ScannerConfig:
+    return ScannerConfig(timeframes=settings.timeframes)
+
+
+def make_feed(settings: Settings, http: Http | None = None, now: float | None = None) -> Feed:
+    """The feed the settings ask for. Raises ValueError with a user-facing reason."""
+    effective = with_env(settings)
+    symbols = list(effective.symbols)
+    if effective.feed == "sim":
+        from .feeds.simulator import SimulatedFeed
+
+        return SimulatedFeed(symbols=symbols)
+    auth = effective.auth(effective.feed)
+    if not token_fresh(auth, effective.feed, time.time() if now is None else now):
+        raise ValueError(f"{effective.feed} login has expired (tokens reset every night): log in again")
+    if effective.feed == "upstox":
+        from .feeds.upstox import UpstoxFeed
+
+        return UpstoxFeed(auth.access_token, symbols, effective.warmup_days, http=http)
+    from .feeds.kite import KiteFeed
+
+    return KiteFeed(auth.api_key, auth.access_token, symbols, effective.warmup_days, http=http)
+
+
+def login_url(settings: Settings, broker: str) -> str:
+    auth = with_env(settings).auth(broker)
+    if not auth.api_key:
+        raise ValueError(f"set the {broker} API key first")
+    if broker == "upstox":
+        from .feeds.upstox_rest import login_url as upstox_url
+
+        return upstox_url(auth.api_key, auth.redirect_uri)
+    from .feeds.kite import login_url as kite_url
+
+    return kite_url(auth.api_key)
+
+
+def complete_login(settings: Settings, broker: str, redirect: str, http: Http | None = None,
+                   now: float | None = None) -> Settings:
+    """Exchange the code from the login redirect and return settings holding the new token."""
+    auth = with_env(settings).auth(broker)
+    if not auth.api_key or not auth.api_secret:
+        raise ValueError(f"set the {broker} API key and secret first")
+    code = extract_login_code(broker, redirect)
+    client = http or UrllibHttp()
+    if broker == "upstox":
+        from .feeds.upstox_rest import exchange_code
+
+        token = exchange_code(client, auth.api_key, auth.api_secret, auth.redirect_uri, code)
+    else:
+        from .feeds.kite import exchange_request_token
+
+        token = exchange_request_token(client, auth.api_key, auth.api_secret, code)
+    issued = int(time.time() if now is None else now)
+    return settings.with_auth(broker, access_token=token, token_time=issued)

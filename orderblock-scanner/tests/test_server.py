@@ -40,8 +40,8 @@ def test_rest_endpoints():
         assert {"factors", "score", "state"} <= set(chart["zones"][0])
         assert client.get("/api/chart/NOPE").status_code == 404
         assert client.get("/api/chart/AAA?tf=7").status_code == 400
-        assert client.get("/api/chart/AAA?limit=1").status_code == 422
-        assert client.get("/api/overview?min_score=500").status_code == 422
+        assert client.get("/api/chart/AAA?limit=1").status_code == 400
+        assert client.get("/api/overview?min_score=500").status_code == 400
         alerts = client.get("/api/alerts?limit=5").json()["alerts"]
         assert 0 < len(alerts) <= 5 and {"symbol", "text", "severity"} <= set(alerts[0])
         assert "obscan" in client.get("/").text

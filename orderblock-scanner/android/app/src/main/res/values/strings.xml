@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">obscan</string>
+    <string name="channel_engine">Scanner running</string>
+    <string name="channel_alerts">Zone alerts</string>
+    <string name="action_stop">Stop scanner</string>
+    <string name="battery_title">Keep scanning with the screen off?</string>
+    <string name="battery_body">Android pauses background apps to save battery, which would stop live alerts. Allow obscan to run unrestricted on the next screen.</string>
+    <string name="battery_ok">Continue</string>
+    <string name="battery_later">Not now</string>
+</resources>

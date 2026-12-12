@@ -25,7 +25,7 @@ from .models import (
 )
 from .orderblocks import build_order_block
 from .structure import StructureTracker, SwingDetector
-from .timeutil import ist_day, ist_seconds_of_day, session_open_ts
+from .timeutil import in_session, ist_day, ist_seconds_of_day, session_open_ts
 from .zones import ZoneBook
 
 Event = object  # BarClosed | ZoneEvent | LevelEvent | SweepEvent | StructureBreak
@@ -103,6 +103,8 @@ class SymbolEngine:
     def on_bar_1m(self, bar: Bar) -> list[Event]:
         if bar.tf != 1:
             raise ValueError(f"SymbolEngine expects 1-minute bars, got {bar.tf}m")
+        if not in_session(bar.start, self.cfg.session_open_min, self.cfg.session_close_min):
+            return []  # pre-open / post-close prints are not part of the session structure
         events: list[Event] = [BarClosed(bar)]
         events.extend(self.zones.on_bar(bar))
         events.extend(self._session_levels(bar))

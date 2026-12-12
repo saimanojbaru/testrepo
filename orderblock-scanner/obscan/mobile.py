@@ -1,0 +1,160 @@
+"""Entry points for the Android app (called from Kotlin through Chaquopy).
+
+The scanner runs on an asyncio loop in a background thread inside the app's foreground
+service. The WebView talks to it through ``request`` (the same routes as the desktop HTTP API)
+and receives live pushes through ``listener.onMessage``; alerts also go to
+``listener.onAlert`` so the app can raise system notifications.
+
+``listener`` is any object with ``onMessage(str)``, ``onAlert(str)`` and ``onStatus(str)``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+from pathlib import Path
+from typing import Any
+
+from .controller import ApiError, Controller
+from .settings import SettingsStore
+from .telegram import wanted
+
+log = logging.getLogger(__name__)
+REQUEST_TIMEOUT_SEC = 90  # a broker login exchange can take a while on a slow network
+START_TIMEOUT_SEC = 30
+DEFAULT_ALERT_SCORE = 60
+
+
+class MobileHost:
+    def __init__(self, files_dir: str, listener: Any) -> None:
+        self.listener = listener
+        self.controller = Controller(store=SettingsStore(Path(files_dir) / "settings.json"))
+        self.controller.sinks.append(self._on_alert)
+        self.loop = asyncio.new_event_loop()
+        self._ready = threading.Event()
+        self._queue: asyncio.Queue[str] | None = None
+        self._forwarder: asyncio.Task[None] | None = None
+        self._thread = threading.Thread(target=self._run, name="obscan-engine", daemon=True)
+
+    # ----- lifecycle -------------------------------------------------------------------------
+    def start(self) -> None:
+        self._thread.start()
+        if not self._ready.wait(START_TIMEOUT_SEC):
+            raise RuntimeError("engine did not start")
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self.controller.start())
+        finally:
+            self._ready.set()
+        self.loop.run_forever()
+        self.loop.close()
+
+    def stop(self) -> None:
+        if not self._thread.is_alive():
+            return
+        asyncio.run_coroutine_threadsafe(self._shutdown(), self.loop).result(START_TIMEOUT_SEC)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self._thread.join(timeout=START_TIMEOUT_SEC)
+
+    async def _shutdown(self) -> None:
+        self._set_foreground(False)
+        await self.controller.stop()
+        leftovers = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        for task in leftovers:
+            task.cancel()
+        await asyncio.gather(*leftovers, return_exceptions=True)
+
+    # ----- calls from the WebView bridge (any thread) ----------------------------------------
+    def request(self, method: str, path: str, body: str | None = None) -> str:
+        """Returns ``{"status": int, "body": ...}`` as JSON, mirroring an HTTP response."""
+        try:
+            payload = json.loads(body) if body else None
+            if payload is not None and not isinstance(payload, dict):
+                raise ApiError(400, "body must be a JSON object")
+            future = asyncio.run_coroutine_threadsafe(self.controller.dispatch(method.upper(), path, payload),
+                                                      self.loop)
+            return json.dumps({"status": 200, "body": future.result(REQUEST_TIMEOUT_SEC)})
+        except ApiError as exc:
+            return json.dumps({"status": exc.status, "body": {"detail": exc.message}})
+        except ValueError:
+            return json.dumps({"status": 400, "body": {"detail": "body must be JSON"}})
+        except TimeoutError:
+            return json.dumps({"status": 504, "body": {"detail": "the engine took too long to answer"}})
+
+    def set_foreground(self, visible: bool) -> None:
+        """Stream live updates to the screen only while it is visible (saves battery)."""
+        self.loop.call_soon_threadsafe(self._set_foreground, bool(visible))
+
+    def status_line(self) -> str:
+        rt = self.controller.runtime
+        if rt is None:
+            return "starting"
+        problem = rt.error or rt.feed_error
+        return f"{rt.feed.name}: {rt.status}" + (f" - {problem}" if problem else "")
+
+    # ----- loop-thread internals ---------------------------------------------------------------
+    def _set_foreground(self, visible: bool) -> None:
+        if visible and self._queue is None:
+            self._queue = self.controller.hub.register()
+            self._forwarder = self.loop.create_task(self._forward(self._queue))
+        elif not visible and self._queue is not None:
+            self.controller.hub.unregister(self._queue)
+            if self._forwarder is not None:
+                self._forwarder.cancel()
+            self._queue, self._forwarder = None, None
+
+    async def _forward(self, queue: asyncio.Queue[str]) -> None:
+        while True:
+            text = await queue.get()
+            try:
+                self.listener.onMessage(text)
+            except Exception:  # the WebView may be gone; keep the engine running
+                log.exception("push to screen failed")
+
+    def _on_alert(self, alert: dict[str, Any]) -> None:
+        rt = self.controller.runtime
+        if not wanted(alert, rt.alert_score if rt else DEFAULT_ALERT_SCORE):
+            return  # same bar as Telegram: no notification for every BOS or minor sweep
+        try:
+            self.listener.onAlert(json.dumps(alert))
+        except Exception:
+            log.exception("notification failed")
+
+
+_host: MobileHost | None = None
+
+
+def start(files_dir: str, listener: Any) -> None:
+    global _host
+    if _host is not None:
+        return
+    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    host = MobileHost(files_dir, listener)
+    host.start()
+    _host = host
+
+
+def request(method: str, path: str, body: str | None = None) -> str:
+    if _host is None:
+        return json.dumps({"status": 503, "body": {"detail": "engine not started"}})
+    return _host.request(method, path, body)
+
+
+def set_foreground(visible: bool) -> None:
+    if _host is not None:
+        _host.set_foreground(visible)
+
+
+def status_line() -> str:
+    return _host.status_line() if _host is not None else "stopped"
+
+
+def stop() -> None:
+    global _host
+    if _host is not None:
+        _host.stop()
+        _host = None

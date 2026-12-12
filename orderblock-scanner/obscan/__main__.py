@@ -1,11 +1,10 @@
-"""Command line: ``obscan serve | evaluate | kite-login``."""
+"""Command line: ``obscan serve | login | config | bot | evaluate | fetch``."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import logging
-import os
 import sys
 from pathlib import Path
 
@@ -33,6 +32,7 @@ def _timeframes(text: str) -> tuple[int, ...]:
 
 
 def _feed_factory(args: argparse.Namespace):
+    """A fixed feed for ``--feed sim|replay``; None means "follow the saved settings"."""
     if args.feed == "sim":
         from .feeds.simulator import SimulatedFeed
 
@@ -45,20 +45,18 @@ def _feed_factory(args: argparse.Namespace):
         if not files:
             raise SystemExit("--feed replay needs at least one --csv SYMBOL=path.csv")
         return lambda: ReplayFeed(files, speed=args.speed, warmup_days=args.warmup_days)
-    from .feeds.kite import KiteFeed
-
-    instruments = [s.strip() for s in (args.symbols or os.environ.get("KITE_SYMBOLS", "")).split(",") if s.strip()]
-    api_key, token = os.environ.get("KITE_API_KEY", ""), os.environ.get("KITE_ACCESS_TOKEN", "")
-    return lambda: KiteFeed(api_key, token, instruments, warmup_days=args.warmup_days)
+    return None
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
     import uvicorn
 
     from .server import create_app
+    from .settings import SettingsStore
 
-    cfg = ScannerConfig(timeframes=_timeframes(args.tf))
-    app = create_app(_feed_factory(args), cfg, alert_score=args.alert_score)
+    factory = _feed_factory(args)
+    cfg = ScannerConfig(timeframes=_timeframes(args.tf)) if args.tf else None
+    app = create_app(factory, cfg, alert_score=args.alert_score, store=SettingsStore())
     print(f"obscan: open http://{args.host}:{args.port}  (feed={args.feed})")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
@@ -66,10 +64,10 @@ def cmd_serve(args: argparse.Namespace) -> None:
 def cmd_evaluate(args: argparse.Namespace) -> None:
     from .evaluate import EvalConfig, evaluate
 
-    if args.csv:
-        from .feeds.replay import load_csv
+    if args.csv or args.dir:
+        from .feeds.replay import load_csv, load_dir
 
-        files = _parse_csv_args(args.csv)
+        files = load_dir(args.dir) if args.dir else _parse_csv_args(args.csv)
         bars = [b for symbol, path in files.items() for b in load_csv(path, symbol)]
         symbols = list(files)
         source = f"{len(files)} CSV file(s)"
@@ -88,15 +86,141 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         print(f"\nTrades written to {args.json}")
 
 
-def cmd_kite_login(_args: argparse.Namespace) -> None:
-    from .feeds.kite import login_flow
+def cmd_fetch(args: argparse.Namespace) -> None:
+    import time as _time
+    from datetime import date, timedelta
 
-    api_key, secret = os.environ.get("KITE_API_KEY"), os.environ.get("KITE_API_SECRET")
-    if not api_key or not secret:
-        raise SystemExit("Set KITE_API_KEY and KITE_API_SECRET first.")
-    token = login_flow(api_key, secret)
-    print("\nAccess token generated (valid until ~6 AM tomorrow). Set it for this shell:")
-    print(f"  export KITE_ACCESS_TOKEN={token}")
+    from .feeds.replay import save_csv
+    from .feeds.upstox_rest import fetch_history, resolve_instruments
+    from .net import UrllibHttp
+
+    http = UrllibHttp()
+    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    end = date.fromisoformat(args.to) if args.to else date.today()
+    start = date.fromisoformat(args.since) if args.since else end - timedelta(days=30 * args.months)
+    keys = resolve_instruments(http, symbols)
+    for symbol, key in keys.items():
+        bars = fetch_history(http, symbol, key, start, end)
+        path = Path(args.out) / f"{symbol}.csv"
+        save_csv(bars, path)
+        print(f"{symbol:<12} {len(bars):>7} bars -> {path}")
+        _time.sleep(0.3)  # stay well inside Upstox rate limits
+
+
+SECRET_KEYS = {"upstox.api_secret", "kite.api_secret", "telegram.bot_token"}
+
+
+def _ask(prompt: str, secret: bool = False) -> str:
+    import getpass
+
+    value = getpass.getpass(prompt) if secret else input(prompt)
+    return value.strip()
+
+
+def cmd_login(args: argparse.Namespace) -> None:
+    from .live import complete_login, login_url
+    from .settings import SettingsStore, with_env
+
+    store = SettingsStore()
+    settings = store.load()
+    auth = with_env(settings).auth(args.broker)
+    changes = {}
+    if not auth.api_key:
+        changes["api_key"] = _ask(f"{args.broker} API key: ")
+    if not auth.api_secret:
+        changes["api_secret"] = _ask(f"{args.broker} API secret (hidden): ", secret=True)
+    if args.broker == "upstox" and args.redirect:
+        changes["redirect_uri"] = args.redirect
+    if changes:
+        settings = settings.with_auth(args.broker, **changes)
+        store.save(settings)
+    print(f"1. Open this and log in:\n   {login_url(settings, args.broker)}")
+    if args.broker == "upstox":
+        print(f"   (the app's redirect URL must be exactly {settings.upstox.redirect_uri})")
+    redirect = _ask("2. Paste the address the browser ends on (it may show an error page; that is fine):\n   ")
+    settings = complete_login(settings, args.broker, redirect)
+    store.save(settings)
+    print(f"Logged in to {args.broker}; token saved to {store.path} (valid until the overnight reset).")
+
+
+def _coerce(key: str, value: str):
+    if key.endswith(("enabled",)):
+        return value.lower() in ("1", "true", "yes", "on")
+    if key.endswith(("score", "warmup_days")):
+        return int(value)
+    return value
+
+
+def cmd_config(args: argparse.Namespace) -> None:
+    import time as _time
+
+    from .settings import SettingsStore, apply_update, public_view
+
+    store = SettingsStore()
+    settings = store.load()
+    if args.action == "set":
+        update: dict = {}
+        for item in args.items:
+            key, has_value, value = item.partition("=")
+            if not has_value:
+                if key not in SECRET_KEYS:
+                    raise SystemExit(f"use key=value (got {item!r})")
+                value = _ask(f"{key} (hidden): ", secret=True)
+            section, _, field_name = key.partition(".")
+            if field_name:
+                update.setdefault(section, {})[field_name] = _coerce(key, value)
+            else:
+                update[key] = _coerce(key, value)
+        try:
+            settings = apply_update(settings, update)
+        except (ValueError, TypeError) as exc:
+            raise SystemExit(f"invalid setting: {exc}") from exc
+        store.save(settings)
+    print(json.dumps(public_view(settings, _time.time()), indent=2))
+    print(f"(stored in {store.path})")
+
+
+def cmd_bot(_args: argparse.Namespace) -> None:
+    import asyncio
+
+    from .controller import Controller
+    from .settings import SettingsStore
+
+    store = SettingsStore()
+    tg = store.load().telegram
+    if not (tg.enabled and tg.bot_token and tg.chat_id):
+        raise SystemExit("Telegram is not set up: obscan config set telegram.bot_token telegram.chat_id=ID "
+                         "telegram.enabled=true  (find the id with `obscan telegram-detect`)")
+
+    async def run() -> None:
+        controller = Controller(store=store)
+        await controller.start()
+        print(f"obscan bot running ({controller.runtime.feed.name}: {controller.runtime.status}). Ctrl-C to stop.")
+        if controller.runtime.error:
+            print(f"Problem: {controller.runtime.error}")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await controller.stop()
+
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        print("stopped")
+
+
+def cmd_telegram_detect(_args: argparse.Namespace) -> None:
+    from .settings import SettingsStore
+    from .telegram import TelegramClient, detect_chats
+
+    token = SettingsStore().load().telegram.bot_token
+    if not token:
+        raise SystemExit("set the bot token first: obscan config set telegram.bot_token")
+    chats = detect_chats(TelegramClient(token))
+    if not chats:
+        print("No messages yet: send /start to your bot from Telegram, then run this again.")
+    for chat in chats:
+        print(f"{chat['chat_id']}  {chat['name']}   -> obscan config set telegram.chat_id={chat['chat_id']}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -104,20 +228,22 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run the live scanner UI")
-    serve.add_argument("--feed", choices=("sim", "replay", "kite"), default="sim")
-    serve.add_argument("--symbols", help="comma-separated; for kite use NSE:RELIANCE,NSE:SBIN")
+    serve.add_argument("--feed", choices=("saved", "sim", "replay"), default="saved",
+                       help="saved = the feed chosen in settings (simulator until you log in to a broker)")
+    serve.add_argument("--symbols", help="simulator symbols, comma-separated")
     serve.add_argument("--csv", action="append", help="SYMBOL=path.csv (replay feed, repeatable)")
     serve.add_argument("--speed", type=float, default=60.0, help="sim/replay speed: 60 = 1 minute per second")
     serve.add_argument("--warmup-days", type=int, default=3)
     serve.add_argument("--seed", type=int, default=7)
-    serve.add_argument("--tf", default="5,15", help="timeframes in minutes, e.g. 5,15 or 1,5,15")
-    serve.add_argument("--alert-score", type=int, default=60)
+    serve.add_argument("--tf", help="timeframes in minutes, e.g. 5,15 (default: from settings)")
+    serve.add_argument("--alert-score", type=int, help="default: from settings")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=cmd_serve)
 
     ev = sub.add_parser("evaluate", help="measure zone first-touch results against random entries")
     ev.add_argument("--csv", action="append", help="SYMBOL=path.csv of 1-minute bars (repeatable)")
+    ev.add_argument("--dir", help="folder of SYMBOL.csv files, e.g. from `obscan fetch`")
     ev.add_argument("--symbols", help="simulated symbols, comma-separated")
     ev.add_argument("--days", type=int, default=20)
     ev.add_argument("--profile", choices=("market", "random_walk"), default="market")
@@ -129,8 +255,30 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--json", help="write every simulated trade to this file")
     ev.set_defaults(func=cmd_evaluate)
 
-    login = sub.add_parser("kite-login", help="generate today's Kite access token")
-    login.set_defaults(func=cmd_kite_login)
+    fetch = sub.add_parser("fetch", help="download real 1-minute NSE history from Upstox (no login needed)")
+    fetch.add_argument("--symbols", required=True, help="comma-separated NSE symbols, e.g. RELIANCE,SBIN")
+    fetch.add_argument("--months", type=int, default=6)
+    fetch.add_argument("--since", help="start date YYYY-MM-DD (overrides --months)")
+    fetch.add_argument("--to", help="end date YYYY-MM-DD (default today)")
+    fetch.add_argument("--out", default="data")
+    fetch.set_defaults(func=cmd_fetch)
+
+    login = sub.add_parser("login", help="daily broker login; saves the access token")
+    login.add_argument("broker", choices=("upstox", "kite"))
+    login.add_argument("--redirect", help="Upstox redirect URL registered for your app")
+    login.set_defaults(func=cmd_login)
+
+    config = sub.add_parser("config", help="show or change saved settings")
+    config.add_argument("action", choices=("show", "set"))
+    config.add_argument("items", nargs="*", help="key=value, e.g. feed=upstox symbols=RELIANCE,SBIN "
+                        "telegram.chat_id=123 telegram.enabled=true; a secret key alone prompts for it")
+    config.set_defaults(func=cmd_config)
+
+    bot = sub.add_parser("bot", help="run headless with Telegram alerts (no web UI)")
+    bot.set_defaults(func=cmd_bot)
+
+    detect = sub.add_parser("telegram-detect", help="list chats that messaged your bot (to find your chat id)")
+    detect.set_defaults(func=cmd_telegram_detect)
     return parser
 
 

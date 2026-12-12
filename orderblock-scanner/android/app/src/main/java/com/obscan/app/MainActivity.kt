@@ -1,0 +1,196 @@
+package com.obscan.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/**
+ * Hosts the scanner's web UI (bundled assets, never remote pages) and bridges it to the
+ * Python engine. The engine itself lives in [EngineService] so it keeps running when this
+ * screen is closed.
+ */
+class MainActivity : ComponentActivity() {
+    companion object {
+        private const val TAG = "obscan"
+        private const val ASSET_HOST = "appassets.androidplatform.net"
+        private const val PREFS = "ui"
+        private const val ASKED_BATTERY = "asked_battery"
+    }
+
+    private lateinit var web: WebView
+    private val main = Handler(Looper.getMainLooper())
+    private val pool = Executors.newFixedThreadPool(2)
+    private var pageReady = false
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { askBatteryExemption() }
+
+    private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            val broker = data.getStringExtra(LoginActivity.EXTRA_BROKER).orEmpty()
+            val redirect = data.getStringExtra(LoginActivity.EXTRA_REDIRECT).orEmpty()
+            js("window.__obscanLoginRedirect(${JSONObject.quote(broker)}, ${JSONObject.quote(redirect)})")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ContextCompat.startForegroundService(this, Intent(this, EngineService::class.java))
+        setContentView(buildWebView())
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                moveTaskToBack(true) // keep scanning in the background
+            }
+        })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            askBatteryExemption()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildWebView(): FrameLayout {
+        val loader = WebViewAssetLoader.Builder()
+            .setDomain(ASSET_HOST)
+            .addPathHandler("/static/") { path ->
+                runCatching {
+                    val type = when {
+                        path.endsWith(".js") -> "text/javascript"
+                        path.endsWith(".css") -> "text/css"
+                        path.endsWith(".html") -> "text/html"
+                        else -> "application/octet-stream"
+                    }
+                    WebResourceResponse(type, "utf-8", assets.open("web/$path"))
+                }.getOrNull()
+            }
+            .build()
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            setBackgroundColor(0xFF0E1116.toInt())
+            webViewClient = object : WebViewClientCompat() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    loader.shouldInterceptRequest(request.url)
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (request.url.host == ASSET_HOST) return false
+                    // Anything else opens in the browser; this WebView only ever shows our own UI.
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                    return true
+                }
+            }
+            addJavascriptInterface(Bridge(), "ObscanBridge")
+            loadUrl("https://$ASSET_HOST/static/index.html")
+        }
+        val frame = FrameLayout(this)
+        frame.addView(web)
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        return frame
+    }
+
+    /** Methods the page calls as window.ObscanBridge.* (run on a WebView binder thread). */
+    inner class Bridge {
+        @JavascriptInterface
+        fun request(id: Int, method: String, path: String, body: String) {
+            pool.execute {
+                val reply = try {
+                    Engine.request(method, path, body.ifEmpty { null })
+                } catch (e: Exception) {
+                    Log.e(TAG, "bridge request failed", e)
+                    JSONObject().put("status", 500)
+                        .put("body", JSONObject().put("detail", e.message ?: "engine error")).toString()
+                }
+                main.post { js("window.__obscanReply($id, ${JSONObject.quote(reply)})") }
+            }
+        }
+
+        @JavascriptInterface
+        fun ready() {
+            main.post {
+                pageReady = true
+                attachPushes(true)
+            }
+        }
+
+        @JavascriptInterface
+        fun openLogin(broker: String, url: String) {
+            main.post { login.launch(LoginActivity.intent(this@MainActivity, broker, url)) }
+        }
+    }
+
+    private fun attachPushes(visible: Boolean) {
+        PushHub.sink = if (visible) { text -> main.post { js("window.__obscanPush(${JSONObject.quote(text)})") } } else null
+        pool.execute { runCatching { Engine.setForeground(visible) } }
+    }
+
+    private fun js(code: String) {
+        if (::web.isInitialized) web.evaluateJavascript(code, null)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (pageReady) attachPushes(true)
+    }
+
+    override fun onStop() {
+        attachPushes(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        PushHub.sink = null
+        pool.shutdown()
+        if (::web.isInitialized) web.destroy()
+        super.onDestroy()
+    }
+
+    /** Ask once to be exempt from battery optimisation, or Android may pause the scanner. */
+    private fun askBatteryExemption() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        if (prefs.getBoolean(ASKED_BATTERY, false) || power.isIgnoringBatteryOptimizations(packageName)) return
+        prefs.edit().putBoolean(ASKED_BATTERY, true).apply()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.battery_title)
+            .setMessage(R.string.battery_body)
+            .setPositiveButton(R.string.battery_ok) { _, _ ->
+                @SuppressLint("BatteryLife")
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                runCatching { startActivity(intent) }
+            }
+            .setNegativeButton(R.string.battery_later, null)
+            .show()
+    }
+}

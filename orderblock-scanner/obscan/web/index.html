@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>obscan · order blocks &amp; liquidity</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -17,6 +17,7 @@
         <output id="minScoreOut">40</output>
       </label>
       <button id="notifyBtn" type="button">Enable alerts</button>
+      <button id="settingsBtn" type="button" title="Data feed, broker login, Telegram">⚙ Settings</button>
     </div>
     <div class="status"><span id="dataTime">—</span><span id="connDot" class="dot" title="connection"></span></div>
   </header>
@@ -56,6 +57,72 @@
       <div id="alerts" class="alerts"></div>
     </aside>
   </main>
+
+  <nav id="tabs" aria-label="views">
+    <button type="button" data-view="scanner" class="on">Scanner</button>
+    <button type="button" data-view="chart">Chart</button>
+    <button type="button" data-view="side">Zones &amp; alerts</button>
+  </nav>
+
+  <dialog id="settings">
+    <div class="dlg-head"><b>Settings</b><button id="setClose" type="button" aria-label="close">✕</button></div>
+    <div class="dlg-body">
+      <fieldset>
+        <legend>Data feed</legend>
+        <label><input type="radio" name="feed" value="sim"> Simulator (practice data)</label>
+        <label><input type="radio" name="feed" value="upstox"> Upstox</label>
+        <label><input type="radio" name="feed" value="kite"> Zerodha Kite</label>
+        <label class="col">Watchlist (NSE symbols, comma-separated)
+          <textarea id="setSymbols" rows="3" spellcheck="false"></textarea></label>
+        <div class="row2">
+          <label class="col">Timeframes (min)<input id="setTimeframes" inputmode="numeric"></label>
+          <label class="col">Alert score<input id="setAlertScore" type="number" min="0" max="100"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Upstox</legend>
+        <p class="hint">Create an app at the Upstox developer console. Its redirect URL must match the one below
+          exactly. Log in once each trading day.</p>
+        <label class="col">API key<input id="upstoxKey" autocomplete="off" spellcheck="false"></label>
+        <label class="col">API secret<input id="upstoxSecret" type="password" autocomplete="off"></label>
+        <label class="col">Redirect URL<input id="upstoxRedirect" autocomplete="off" spellcheck="false"></label>
+        <div class="row2"><button id="upstoxLogin" type="button">Log in to Upstox</button><span id="upstoxStatus" class="msg"></span></div>
+        <div id="upstoxPaste" class="paste" hidden>
+          <input id="upstoxPasteInput" placeholder="https://127.0.0.1/obscan-login?code=..." spellcheck="false">
+          <button id="upstoxComplete" type="button">Complete</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Zerodha Kite</legend>
+        <p class="hint">Needs a Kite Connect app (paid). Set its redirect URL to <code id="kiteRedirect"></code>.
+          Log in once each trading day.</p>
+        <label class="col">API key<input id="kiteKey" autocomplete="off" spellcheck="false"></label>
+        <label class="col">API secret<input id="kiteSecret" type="password" autocomplete="off"></label>
+        <div class="row2"><button id="kiteLogin" type="button">Log in to Kite</button><span id="kiteStatus" class="msg"></span></div>
+        <div id="kitePaste" class="paste" hidden>
+          <input id="kitePasteInput" placeholder="https://127.0.0.1/...?request_token=..." spellcheck="false">
+          <button id="kiteComplete" type="button">Complete</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Telegram alerts</legend>
+        <p class="hint">Create a bot with @BotFather, paste its token, send /start to it, then tap Detect.</p>
+        <label class="col">Bot token<input id="tgToken" type="password" autocomplete="off"></label>
+        <div class="row2">
+          <label class="col">Chat id<input id="tgChat" inputmode="numeric"></label>
+          <label class="col">Min zone score<input id="tgScore" type="number" min="0" max="100"></label>
+        </div>
+        <label><input id="tgEnabled" type="checkbox"> Send alerts to Telegram</label>
+        <div class="row2"><button id="tgDetect" type="button">Detect chat</button>
+          <button id="tgTest" type="button">Send test</button></div>
+        <span id="tgMsg" class="msg"></span>
+      </fieldset>
+    </div>
+    <div class="dlg-foot"><span id="setMsg" class="msg"></span><button id="setSave" type="button" class="primary">Save</button></div>
+  </dialog>
 
   <footer>
     Personal decision-support tool, not investment advice. Zones are drawn on the underlying; an option's premium also

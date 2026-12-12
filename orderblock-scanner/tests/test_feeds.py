@@ -3,7 +3,6 @@ from datetime import datetime
 
 import pytest
 
-from obscan.feeds.kite import KiteFeed, normalize_kite_tick
 from obscan.feeds.replay import ReplayFeed, load_csv, split_warmup
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.models import Bar, Heartbeat, Tick
@@ -111,81 +110,3 @@ def test_timestamp_parsing():
     for bad in ("", "yesterday"):
         with pytest.raises(ValueError):
             parse_timestamp(bad)
-
-
-# ----- kite (with fakes: no network) ---------------------------------------------------------
-def test_normalize_kite_tick_full_mode():
-    stamp = datetime.fromtimestamp(ts(4, 10, 0))
-    raw = {"instrument_token": 1, "last_price": 1402.5, "volume_traded": 123456, "oi": 0,
-           "exchange_timestamp": stamp,
-           "depth": {"buy": [{"price": 1402.4, "quantity": 10}], "sell": [{"price": 1402.5, "quantity": 3}]}}
-    tick = normalize_kite_tick(raw, "RELIANCE")
-    assert (tick.ts, tick.price, tick.cum_volume, tick.bid, tick.ask, tick.oi) == (
-        ts(4, 10, 0), 1402.5, 123456.0, 1402.4, 1402.5, None)
-    empty_depth = normalize_kite_tick({"last_price": 10, "depth": {"buy": [{"price": 0}], "sell": []}}, "X")
-    assert empty_depth.bid is None and empty_depth.ask is None and empty_depth.cum_volume is None
-    assert normalize_kite_tick({"instrument_token": 1}, "X") is None
-
-
-class FakeKite:
-    def instruments(self, exchange):
-        return [{"tradingsymbol": "RELIANCE", "instrument_token": 738561}] if exchange == "NSE" else []
-
-    def historical_data(self, token, from_dt, to_dt, interval):
-        assert interval == "minute" and token == 738561
-        return [{"date": datetime(2026, 1, 5, 9, 15, tzinfo=IST), "open": 1, "high": 2, "low": 0.5,
-                 "close": 1.5, "volume": 100}]
-
-
-class FakeTicker:
-    MODE_FULL = "full"
-
-    def __init__(self):
-        self.subscribed, self.mode, self.closed = None, None, False
-
-    def subscribe(self, tokens):
-        self.subscribed = tokens
-
-    def set_mode(self, mode, tokens):
-        self.mode = mode
-
-    def connect(self, threaded):
-        self.on_connect(self, {})
-        self.on_ticks(self, [{"instrument_token": 738561, "last_price": 1400.0,
-                              "exchange_timestamp": datetime.fromtimestamp(ts(4, 9, 20))},
-                             {"instrument_token": 999, "last_price": 5.0}])
-        self.on_close(self, 1000, "bye")
-        self.on_error(self, 1, "oops")
-
-    def close(self):
-        self.closed = True
-
-
-def test_kite_feed_history_and_stream_with_fakes():
-    ticker = FakeTicker()
-    feed = KiteFeed("key", "token", ["NSE:RELIANCE"], client_factory=lambda k, t: FakeKite(),
-                    ticker_factory=lambda k, t: ticker)
-    assert feed.symbols == ["RELIANCE"]
-    history = asyncio.run(feed.history())
-    assert len(history) == 1 and history[0].symbol == "RELIANCE"
-
-    async def first_tick():
-        agen = feed.stream()
-        tick = await agen.__anext__()
-        await agen.aclose()
-        await feed.close()
-        return tick
-
-    tick = asyncio.run(first_tick())
-    assert tick.symbol == "RELIANCE" and tick.price == 1400.0
-    assert ticker.subscribed == [738561] and ticker.mode == "full" and ticker.closed
-
-
-def test_kite_feed_validation():
-    with pytest.raises(ValueError, match="KITE_API_KEY"):
-        KiteFeed("", "", ["NSE:X"], client_factory=lambda k, t: FakeKite())
-    with pytest.raises(ValueError, match="NSE:RELIANCE"):
-        KiteFeed("k", "t", ["RELIANCE"], client_factory=lambda k, t: FakeKite())
-    feed = KiteFeed("k", "t", ["NSE:NOPE"], client_factory=lambda k, t: FakeKite())
-    with pytest.raises(ValueError, match="unknown Kite instruments"):
-        asyncio.run(feed.history())

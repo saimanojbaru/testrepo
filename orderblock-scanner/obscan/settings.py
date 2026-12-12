@@ -1,0 +1,214 @@
+"""User settings and broker tokens, kept in one JSON file only this user can read.
+
+Desktop: ``~/.obscan/settings.json`` (override the folder with ``OBSCAN_HOME``).
+Android: the app's private files directory, which other apps cannot read.
+API secrets can also come from the environment (``KITE_API_SECRET``, ``UPSTOX_API_SECRET``)
+so they never have to be written to disk on a desktop.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.parse
+from dataclasses import asdict, dataclass, field, fields, replace
+from pathlib import Path
+from typing import Any
+
+from .timeutil import IST_OFFSET_SEC, SECONDS_PER_DAY
+
+FEEDS = ("sim", "upstox", "kite")
+BROKERS = ("upstox", "kite")
+# Broker tokens die overnight: Upstox at 03:30 IST, Kite at 06:00 IST.
+TOKEN_RESET_MIN = {"upstox": 3 * 60 + 30, "kite": 6 * 60}
+DEFAULT_REDIRECT = "https://127.0.0.1/obscan-login"
+DEFAULT_LIVE_SYMBOLS = (
+    "RELIANCE", "HDFCBANK", "ICICIBANK", "SBIN", "INFY", "TCS", "AXISBANK", "KOTAKBANK",
+    "BHARTIARTL", "ITC", "LT", "BAJFINANCE", "MARUTI", "TMPV", "SUNPHARMA", "HINDUNILVR",
+)
+FILE_MODE = 0o600
+
+
+@dataclass(frozen=True)
+class BrokerAuth:
+    api_key: str = ""
+    api_secret: str = ""
+    redirect_uri: str = DEFAULT_REDIRECT
+    access_token: str = ""
+    token_time: int = 0  # epoch seconds when the access token was issued
+
+
+@dataclass(frozen=True)
+class TelegramSettings:
+    bot_token: str = ""
+    chat_id: str = ""
+    min_score: int = 60
+    enabled: bool = False
+
+
+@dataclass(frozen=True)
+class Settings:
+    feed: str = "sim"
+    symbols: tuple[str, ...] = DEFAULT_LIVE_SYMBOLS
+    timeframes: tuple[int, ...] = (5, 15)
+    alert_score: int = 60
+    warmup_days: int = 5
+    upstox: BrokerAuth = field(default_factory=BrokerAuth)
+    kite: BrokerAuth = field(default_factory=BrokerAuth)
+    telegram: TelegramSettings = field(default_factory=TelegramSettings)
+
+    def __post_init__(self) -> None:
+        if self.feed not in FEEDS:
+            raise ValueError(f"feed must be one of {FEEDS}")
+        if not self.symbols:
+            raise ValueError("at least one symbol is required")
+        if not 0 <= self.alert_score <= 100 or not 0 <= self.telegram.min_score <= 100:
+            raise ValueError("scores must be between 0 and 100")
+        if not self.timeframes or any(tf <= 1 for tf in self.timeframes):
+            raise ValueError("timeframes must be minutes above 1, e.g. 5,15")
+
+    def auth(self, broker: str) -> BrokerAuth:
+        if broker not in BROKERS:
+            raise ValueError(f"broker must be one of {BROKERS}")
+        return self.upstox if broker == "upstox" else self.kite
+
+    def with_auth(self, broker: str, **changes: Any) -> Settings:
+        return replace(self, **{broker: replace(self.auth(broker), **changes)})
+
+
+def _known(cls: type, data: Any) -> dict[str, Any]:
+    names = {f.name for f in fields(cls)}
+    return {k: v for k, v in data.items() if k in names} if isinstance(data, dict) else {}
+
+
+def from_dict(data: dict[str, Any]) -> Settings:
+    base = _known(Settings, data)
+    for key in ("upstox", "kite"):
+        base[key] = BrokerAuth(**_known(BrokerAuth, data.get(key)))
+    base["telegram"] = TelegramSettings(**_known(TelegramSettings, data.get("telegram")))
+    if "symbols" in base:
+        base["symbols"] = clean_symbols(base["symbols"])
+    if "timeframes" in base:
+        base["timeframes"] = tuple(sorted({int(x) for x in base["timeframes"]}))
+    return Settings(**base)
+
+
+def clean_symbols(value: Any) -> tuple[str, ...]:
+    items = value.split(",") if isinstance(value, str) else list(value)
+    out: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        name = text if "|" in text else text.upper()  # Upstox keys like "NSE_INDEX|Nifty 50" keep case
+        if name and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def display_symbol(requested: str) -> str:
+    """Name shown in the UI: ``NSE_INDEX|Nifty 50`` -> ``Nifty 50``, ``NFO:X`` -> ``X``."""
+    text = requested.strip()
+    if "|" in text:
+        return text.split("|", 1)[1]
+    return text.upper().split(":", 1)[-1]
+
+
+def token_fresh(auth: BrokerAuth, broker: str, now: float) -> bool:
+    """True when the stored access token was issued after the broker's last nightly reset."""
+    if not auth.access_token or not auth.token_time:
+        return False
+    reset_sec = TOKEN_RESET_MIN[broker] * 60
+    local = int(now) + IST_OFFSET_SEC
+    last_reset = local - (local - reset_sec) % SECONDS_PER_DAY - IST_OFFSET_SEC
+    return auth.token_time >= last_reset
+
+
+def public_view(settings: Settings, now: float) -> dict[str, Any]:
+    """Settings safe to show in a UI: secrets become booleans."""
+    def broker(name: str) -> dict[str, Any]:
+        auth = settings.auth(name)
+        return {"api_key": auth.api_key, "redirect_uri": auth.redirect_uri, "has_secret": bool(auth.api_secret),
+                "logged_in": token_fresh(auth, name, now), "token_time": auth.token_time}
+
+    tg = settings.telegram
+    return {"feed": settings.feed, "symbols": list(settings.symbols), "timeframes": list(settings.timeframes),
+            "alert_score": settings.alert_score, "warmup_days": settings.warmup_days,
+            "upstox": broker("upstox"), "kite": broker("kite"),
+            "telegram": {"enabled": tg.enabled, "chat_id": tg.chat_id, "min_score": tg.min_score,
+                         "has_token": bool(tg.bot_token)}}
+
+
+def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
+    """Merge a UI/CLI update. Empty secret fields mean "keep the stored value"."""
+    data = asdict(settings)
+    for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days"):
+        if key in update:
+            data[key] = update[key]
+    for section in ("upstox", "kite", "telegram"):
+        changes = update.get(section)
+        if not isinstance(changes, dict):
+            continue
+        for key, value in changes.items():
+            if key in ("api_secret", "bot_token", "access_token") and not value:
+                continue
+            if key in data[section] and key != "token_time":
+                data[section][key] = value
+    return from_dict(data)
+
+
+def extract_login_code(broker: str, text: str) -> str:
+    """Accept either the bare code or the whole redirect URL the browser landed on."""
+    raw = text.strip()
+    param = "request_token" if broker == "kite" else "code"
+    if "?" in raw or raw.startswith("http"):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(raw).query)
+        values = query.get(param)
+        if not values:
+            raise ValueError(f"no {param} in that URL; finish the login and copy the final address")
+        return values[0]
+    if not raw:
+        raise ValueError(f"paste the redirect URL or the {param}")
+    return raw
+
+
+class SettingsStore:
+    def __init__(self, path: Path | str | None = None) -> None:
+        self.path = Path(path) if path else default_path()
+
+    def load(self) -> Settings:
+        """The stored settings (without environment overrides, so saving never persists them)."""
+        if not self.path.is_file():
+            return Settings()
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"cannot read settings at {self.path}: {exc}") from exc
+        return from_dict(data)
+
+    def save(self, settings: Settings) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE_MODE)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(asdict(settings), fh, indent=2)
+        os.replace(tmp, self.path)
+        os.chmod(self.path, FILE_MODE)
+
+
+def with_env(settings: Settings, env: dict[str, str] | None = None) -> Settings:
+    """Overlay ``UPSTOX_API_KEY``/``UPSTOX_API_SECRET``/``KITE_...`` from the environment."""
+    source = os.environ if env is None else env
+    out = settings
+    for broker in BROKERS:
+        changes = {}
+        for name in ("api_key", "api_secret"):
+            value = source.get(f"{broker.upper()}_{name.upper()}")
+            if value:
+                changes[name] = value
+        if changes:
+            out = out.with_auth(broker, **changes)
+    return out
+
+
+def default_path() -> Path:
+    home = os.environ.get("OBSCAN_HOME")
+    return (Path(home) if home else Path.home() / ".obscan") / "settings.json"

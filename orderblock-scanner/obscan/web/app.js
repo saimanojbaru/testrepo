@@ -1,4 +1,6 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
+import { wireSettings } from "./settings.js";
+import { api, isNative, subscribe } from "./transport.js";
 
 const NEAR_PCT = 0.35;
 const FACTOR_LABELS = {
@@ -177,9 +179,9 @@ let chartRequest = 0;
 async function loadChart() {
   if (!state.selected) return;
   const request = ++chartRequest;
-  const res = await fetch(`/api/chart/${encodeURIComponent(state.selected)}?tf=${state.tf}&limit=600`);
+  const res = await api("GET", `/api/chart/${encodeURIComponent(state.selected)}?tf=${state.tf}&limit=600`);
   if (!res.ok || request !== chartRequest) return;
-  const data = await res.json();
+  const data = res.body;
   state.frames = data;
   state.price = data.price;
   chart.load(data.bars, state.tf);
@@ -195,7 +197,13 @@ function updateTrendPill(trend) {
   pill.className = `pill ${trend === "up" ? "up" : trend === "down" ? "down" : ""}`;
 }
 
-function select(symbol) {
+function showView(view) {
+  document.body.dataset.view = view;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+}
+
+function select(symbol, fromUser = false) {
+  if (fromUser && window.matchMedia("(max-width: 900px)").matches) showView("chart");
   if (!symbol || symbol === state.selected) return;
   state.selected = symbol;
   state.frames = null;
@@ -204,22 +212,41 @@ function select(symbol) {
 }
 
 // ----- websocket -----------------------------------------------------------------------------
-function setBadge(meta, status, error) {
+function setBadge(meta, status, error, feedError) {
   const badge = $("feedBadge");
   const label = meta?.simulated ? "SIMULATED DATA" : (meta?.feed || "").toUpperCase();
-  badge.textContent = error ? `${label} · ${error}` : `${label} · ${status}`;
-  badge.className = `badge ${error ? "error" : meta?.simulated ? "sim" : status === "live" ? "live" : ""}`;
+  const problem = error || feedError;
+  badge.textContent = problem ? `${label} · ${problem}` : `${label} · ${status}`;
+  badge.title = badge.textContent;
+  badge.className = `badge ${problem ? "error" : meta?.simulated ? "sim" : status === "live" ? "live" : ""}`;
+}
+
+function applyMeta(meta) {
+  const changed = !state.meta || state.meta.timeframes.join() !== meta.timeframes.join();
+  state.meta = meta;
+  if (changed) {
+    if (!meta.timeframes.includes(state.tf)) state.tf = meta.timeframes[0];
+    $("tfSelect").innerHTML = meta.timeframes.map((tf) => `<option value="${tf}">${tf}m</option>`).join("");
+    $("tfSelect").value = String(state.tf);
+  }
+  if (state.selected && !meta.symbols.includes(state.selected)) {
+    state.selected = null;
+    state.frames = null;
+  }
+  setBadge(meta, meta.status, meta.error, meta.feed_error);
 }
 
 function handle(msg) {
   switch (msg.type) {
     case "hello":
+      applyMeta(msg.meta);
       state.alerts = [...msg.alerts].reverse();
       renderAlerts();
+      if (state.selected) loadChart();
       break;
     case "overview":
       state.rows = msg.rows;
-      setBadge(state.meta, msg.status, msg.error);
+      setBadge(state.meta, msg.status, msg.error, msg.feed_error);
       if (!state.selected && msg.rows.length) select(msg.rows[0].symbol);
       renderTable();
       break;
@@ -251,23 +278,12 @@ function handle(msg) {
   }
 }
 
-let retry = 500;
 function connect() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => { retry = 500; $("connDot").classList.add("ok"); };
-  ws.onmessage = (ev) => handle(JSON.parse(ev.data));
-  ws.onclose = () => {
-    $("connDot").classList.remove("ok");
-    setTimeout(connect, retry);
-    retry = Math.min(retry * 2, 10000);
-  };
+  subscribe(handle, (up) => $("connDot").classList.toggle("ok", up));
 }
 
 // ----- controls -------------------------------------------------------------------------------
 function wireControls() {
-  $("tfSelect").innerHTML = state.meta.timeframes.map((tf) => `<option value="${tf}">${tf}m</option>`).join("");
-  $("tfSelect").value = String(state.tf);
   $("tfSelect").addEventListener("change", (e) => { state.tf = Number(e.target.value); loadChart(); });
   $("minScore").addEventListener("input", (e) => {
     state.minScore = Number(e.target.value);
@@ -278,8 +294,9 @@ function wireControls() {
     if (state.frames) chart.setStructure(state.frames, state.minScore, state.price);
   });
   $("search").addEventListener("input", (e) => { state.search = e.target.value; renderTable(); });
-  $("scanTable").addEventListener("click", (e) => select(e.target.closest("tr[data-symbol]")?.dataset.symbol));
-  $("alerts").addEventListener("click", (e) => select(e.target.closest("[data-symbol]")?.dataset.symbol));
+  $("scanTable").addEventListener("click", (e) => select(e.target.closest("tr[data-symbol]")?.dataset.symbol, true));
+  $("alerts").addEventListener("click", (e) => select(e.target.closest("[data-symbol]")?.dataset.symbol, true));
+  $("tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) showView(v); });
   $("notifyBtn").addEventListener("click", async () => {
     state.notify = !state.notify;
     if (state.notify && "Notification" in window && Notification.permission === "default") {
@@ -292,11 +309,18 @@ function wireControls() {
 }
 
 async function init() {
-  const res = await fetch("/api/meta");
-  state.meta = await res.json();
-  state.tf = state.meta.timeframes[0];
-  setBadge(state.meta, state.meta.status, state.meta.error);
+  let res = await api("GET", "/api/meta");
+  while (!res.ok) {  // the engine may still be starting (app launch)
+    $("feedBadge").textContent = "starting…";
+    await new Promise((r) => setTimeout(r, 500));
+    res = await api("GET", "/api/meta");
+  }
+  state.tf = res.body.timeframes[0];
+  applyMeta(res.body);
+  showView("scanner");
   wireControls();
+  wireSettings();
+  if (isNative) $("notifyBtn").hidden = true;  // the app raises system notifications itself
   renderTable();
   renderZones();
   renderAlerts();

@@ -1,0 +1,109 @@
+// How the page talks to the engine.
+//  - Desktop: HTTP for requests, a WebSocket for live pushes.
+//  - Android app: the WebView exposes window.ObscanBridge (Kotlin). Requests are answered
+//    asynchronously through window.__obscanReply, pushes arrive through window.__obscanPush.
+
+const bridge = window.ObscanBridge;
+export const isNative = Boolean(bridge);
+
+let seq = 0;
+const pending = new Map();
+window.__obscanReply = (id, text) => {
+  const resolve = pending.get(id);
+  if (!resolve) return;
+  pending.delete(id);
+  let reply;
+  try {
+    reply = JSON.parse(text);
+  } catch (err) {
+    reply = { status: 500, body: { detail: "bad reply from the engine" } };
+  }
+  resolve({ ok: reply.status < 400, status: reply.status, body: reply.body });
+};
+
+/**
+ * @param {"GET"|"POST"} method
+ * @param {string} path  e.g. "/api/meta"
+ * @param {object} [body]
+ * @returns {Promise<{ok: boolean, status: number, body: any}>}
+ */
+export async function api(method, path, body) {
+  if (bridge) {
+    const id = ++seq;
+    return new Promise((resolve) => {
+      pending.set(id, resolve);
+      bridge.request(id, method, path, body ? JSON.stringify(body) : "");
+    });
+  }
+  const init = { method };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  try {
+    const res = await fetch(path, init);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (err) {
+      data = { detail: res.statusText };
+    }
+    return { ok: res.ok, status: res.status, body: data };
+  } catch (err) {
+    return { ok: false, status: 0, body: { detail: "cannot reach the scanner" } };
+  }
+}
+
+/** Error text from a failed api() reply. */
+export const errorText = (res) => res.body?.detail || `error ${res.status}`;
+
+/**
+ * Deliver every live message to onMessage; report connection state to onConnection.
+ * @param {(msg: object) => void} onMessage
+ * @param {(up: boolean) => void} onConnection
+ */
+export function subscribe(onMessage, onConnection) {
+  if (bridge) {
+    window.__obscanPush = (text) => onMessage(JSON.parse(text));
+    onConnection(true);
+    api("GET", "/api/hello").then((r) => r.ok && onMessage(r.body));
+    api("GET", "/api/overview").then((r) => r.ok && onMessage(r.body));
+    bridge.ready();
+    return;
+  }
+  let retry = 500;
+  const connect = () => {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws.onopen = () => { retry = 500; onConnection(true); };
+    ws.onmessage = (ev) => onMessage(JSON.parse(ev.data));
+    ws.onclose = () => {
+      onConnection(false);
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 10000);
+    };
+  };
+  connect();
+}
+
+const loginListeners = new Set();
+window.__obscanLoginRedirect = (broker, url) => loginListeners.forEach((fn) => fn(broker, url));
+
+/**
+ * Open a broker login page. In the app a login screen opens and hands back the redirect
+ * address by itself ("native"); on a desktop the user pastes it ("manual").
+ * @returns {"native"|"manual"}
+ */
+export function startLogin(broker, url) {
+  if (bridge) {
+    bridge.openLogin(broker, url);
+    return "native";
+  }
+  window.open(url, "_blank", "noopener");
+  return "manual";
+}
+
+/** @param {(broker: string, url: string) => void} fn */
+export function onLoginRedirect(fn) {
+  loginListeners.add(fn);
+}

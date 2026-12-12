@@ -1,0 +1,147 @@
+// Settings dialog: data feed, watchlist, broker logins and Telegram.
+import { api, errorText, isNative, onLoginRedirect, startLogin } from "./transport.js";
+
+const $ = (id) => document.getElementById(id);
+const BROKERS = ["upstox", "kite"];
+let current = null;
+
+function say(id, text, ok = true) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = `msg ${ok ? "ok" : "bad"}`;
+}
+
+function brokerStatus(name, info) {
+  if (info.logged_in) {
+    const when = new Date(info.token_time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `Logged in at ${when} today ✓`;
+  }
+  if (!info.api_key) return "Add your API key and secret, then log in.";
+  return "Not logged in today (tokens reset overnight).";
+}
+
+function fill(view) {
+  current = view;
+  document.querySelector(`input[name=feed][value=${view.feed}]`).checked = true;
+  $("setSymbols").value = view.symbols.join(", ");
+  $("setTimeframes").value = view.timeframes.join(",");
+  $("setAlertScore").value = view.alert_score;
+  for (const b of BROKERS) {
+    const info = view[b];
+    $(`${b}Key`).value = info.api_key;
+    $(`${b}Secret`).value = "";
+    $(`${b}Secret`).placeholder = info.has_secret ? "saved - leave blank to keep" : "API secret";
+    $(`${b}Status`).textContent = brokerStatus(b, info);
+    $(`${b}Status`).className = `msg ${info.logged_in ? "ok" : ""}`;
+  }
+  $("upstoxRedirect").value = view.upstox.redirect_uri;
+  $("kiteRedirect").textContent = view.kite.redirect_uri;
+  const tg = view.telegram;
+  $("tgToken").value = "";
+  $("tgToken").placeholder = tg.has_token ? "saved - leave blank to keep" : "123456789:AA... from @BotFather";
+  $("tgChat").value = tg.chat_id;
+  $("tgScore").value = tg.min_score;
+  $("tgEnabled").checked = tg.enabled;
+}
+
+function collect() {
+  const update = {
+    feed: document.querySelector("input[name=feed]:checked").value,
+    symbols: $("setSymbols").value,
+    timeframes: $("setTimeframes").value.split(",").map((x) => Number(x.trim())).filter(Boolean),
+    alert_score: Number($("setAlertScore").value),
+    upstox: { api_key: $("upstoxKey").value.trim(), api_secret: $("upstoxSecret").value.trim(),
+      redirect_uri: $("upstoxRedirect").value.trim() },
+    kite: { api_key: $("kiteKey").value.trim(), api_secret: $("kiteSecret").value.trim() },
+    telegram: { bot_token: $("tgToken").value.trim(), chat_id: $("tgChat").value.trim(),
+      min_score: Number($("tgScore").value), enabled: $("tgEnabled").checked },
+  };
+  return update;
+}
+
+async function save(message = "Saved. The scanner restarted with the new settings.") {
+  const res = await api("POST", "/api/settings", collect());
+  if (!res.ok) {
+    say("setMsg", errorText(res), false);
+    return false;
+  }
+  fill(res.body);
+  say("setMsg", message);
+  return true;
+}
+
+async function login(broker) {
+  if (!(await save("Saved; opening the login page…"))) return;
+  const res = await api("POST", "/api/login/url", { broker });
+  if (!res.ok) {
+    say(`${broker}Status`, errorText(res), false);
+    return;
+  }
+  if (startLogin(broker, res.body.url) === "manual") {
+    $(`${broker}Paste`).hidden = false;
+    say(`${broker}Status`, "Log in in the new tab, then paste the address it ends on below.");
+  } else {
+    say(`${broker}Status`, "Finish the login in the window that opened…");
+  }
+}
+
+async function completeLogin(broker, redirect) {
+  say(`${broker}Status`, "Checking the login with the broker…");
+  const res = await api("POST", "/api/login/complete", { broker, redirect });
+  if (!res.ok) {
+    say(`${broker}Status`, errorText(res), false);
+    return;
+  }
+  $(`${broker}Paste`).hidden = true;
+  fill(res.body);
+  say("setMsg", `Logged in to ${broker}. Live data is starting (warm-up takes a few seconds).`);
+}
+
+async function detectChat() {
+  if (!(await save("Saved; looking for your chat…"))) return;
+  const res = await api("POST", "/api/telegram/detect", {});
+  if (!res.ok) {
+    say("tgMsg", errorText(res), false);
+    return;
+  }
+  const chats = res.body.chats;
+  if (!chats.length) {
+    say("tgMsg", "No messages yet: open your bot in Telegram, send /start, then tap Detect again.", false);
+    return;
+  }
+  $("tgChat").value = chats[chats.length - 1].chat_id;
+  say("tgMsg", `Found ${chats.map((c) => `${c.name || "chat"} (${c.chat_id})`).join(", ")}. Tap Save.`);
+}
+
+async function testTelegram() {
+  if (!(await save("Saved; sending a test message…"))) return;
+  const res = await api("POST", "/api/telegram/test", {});
+  say("tgMsg", res.ok ? "Test message sent - check Telegram." : errorText(res), res.ok);
+}
+
+export async function openSettings() {
+  const dialog = $("settings");
+  say("setMsg", "");
+  const res = await api("GET", "/api/settings");
+  if (!res.ok) {
+    say("setMsg", errorText(res), false);
+  } else {
+    fill(res.body);
+  }
+  dialog.showModal();
+}
+
+export function wireSettings() {
+  $("settingsBtn").addEventListener("click", openSettings);
+  $("setClose").addEventListener("click", () => $("settings").close());
+  $("setSave").addEventListener("click", () => save());
+  for (const b of BROKERS) {
+    $(`${b}Login`).addEventListener("click", () => login(b));
+    $(`${b}Complete`).addEventListener("click", () => completeLogin(b, $(`${b}PasteInput`).value));
+  }
+  $("tgDetect").addEventListener("click", detectChat);
+  $("tgTest").addEventListener("click", testTelegram);
+  onLoginRedirect((broker, url) => completeLogin(broker, url));
+  document.body.classList.toggle("native", isNative);
+  return () => current;
+}

@@ -1,0 +1,214 @@
+"""Controller routes, the desktop server's request guard, and the Android bridge module."""
+
+import asyncio
+import json
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from obscan import mobile
+from obscan.config import ScannerConfig
+from obscan.controller import ApiError, Controller
+from obscan.feeds.simulator import SimulatedFeed
+from obscan.server import create_app
+from obscan.settings import Settings, SettingsStore, TelegramSettings
+from tests.fakes import FakeHttp
+from tests.helpers import ts
+
+TOKEN = "123456789:AAH" + "x" * 32
+
+
+def sim_factory():
+    return SimulatedFeed(symbols=["AAA", "BBB"], seed=3, warmup_days=2, speed=1e9, live_days=1)
+
+
+async def settle(controller, status=("ended",), timeout=20.0):
+    deadline = time.time() + timeout
+    while controller.runtime.status not in status and time.time() < deadline:
+        await asyncio.sleep(0.02)
+    assert controller.runtime.status in status
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_dispatch_read_routes():
+    async def body():
+        controller = Controller(feed_factory=sim_factory, cfg=ScannerConfig(), alert_score=50)
+        await controller.start()
+        await settle(controller)
+        meta = await controller.dispatch("GET", "/api/meta")
+        assert meta["symbols"] == ["AAA", "BBB"] and meta["feed_error"] is None
+        assert (await controller.dispatch("GET", "/api/hello"))["type"] == "hello"
+        rows = (await controller.dispatch("GET", "/api/overview?min_score=10"))["rows"]
+        assert [r["symbol"] for r in rows] == ["AAA", "BBB"]
+        chart = await controller.dispatch("GET", "/api/chart/AAA?tf=15&limit=20")
+        assert len(chart["bars"]) == 20
+        assert "alerts" in await controller.dispatch("GET", "/api/alerts?limit=5")
+        errors = {}
+        for method, path in [("GET", "/api/chart/ZZZ"), ("GET", "/api/chart/AAA?tf=7"),
+                             ("GET", "/api/overview?min_score=x"), ("GET", "/api/alerts?limit=0"),
+                             ("GET", "/api/nope"), ("PUT", "/api/meta"), ("GET", "/api/settings"),
+                             ("POST", "/api/settings"), ("POST", "/api/nope")]:
+            with pytest.raises(ApiError) as info:
+                await controller.dispatch(method, path)
+            errors[path if method != "PUT" else "PUT"] = info.value.status
+        await controller.stop()
+        return errors
+
+    assert run(body()) == {"/api/chart/ZZZ": 404, "/api/chart/AAA?tf=7": 400, "/api/overview?min_score=x": 400,
+                           "/api/alerts?limit=0": 400, "/api/nope": 404, "PUT": 405, "/api/settings": 404}
+
+
+def test_settings_login_and_telegram_routes(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    http = FakeHttp({
+        "/session/token": {"status": "success", "data": {"access_token": "KT"}},
+        "/instruments/": b"instrument_token,tradingsymbol\n1,AAA\n",
+        "/getUpdates": {"ok": True, "result": [{"update_id": 1, "message": {"chat": {"id": 7, "first_name": "Me"},
+                                                                            "text": "/start"}}]},
+        "/sendMessage": {"ok": True, "result": {}},
+    })
+
+    async def body():
+        controller = Controller(store=store, http=http)
+        await controller.start()
+        assert controller.runtime.feed.name == "simulated"
+        view = await controller.dispatch("GET", "/api/settings")
+        assert view["feed"] == "sim" and not view["kite"]["logged_in"]
+        with pytest.raises(ApiError) as info:
+            await controller.dispatch("POST", "/api/login/url", {"broker": "kite"})
+        assert info.value.status == 400  # no API key yet
+        with pytest.raises(ApiError):
+            await controller.dispatch("POST", "/api/login/url", {"broker": "angel"})
+        view = await controller.dispatch("POST", "/api/settings", {
+            "symbols": "aaa", "kite": {"api_key": "k", "api_secret": "s"},
+            "telegram": {"bot_token": TOKEN, "enabled": True}})
+        assert view["symbols"] == ["AAA"] and view["kite"]["has_secret"]
+        url = (await controller.dispatch("POST", "/api/login/url", {"broker": "kite"}))["url"]
+        assert "api_key=k" in url
+        view = await controller.dispatch("POST", "/api/login/complete",
+                                         {"broker": "kite", "redirect": "https://127.0.0.1/x?request_token=r"})
+        assert view["kite"]["logged_in"] and view["feed"] == "kite"
+        assert store.load().kite.access_token == "KT"
+        assert controller.runtime.feed.name == "kite"
+        chats = await controller.dispatch("POST", "/api/telegram/detect", {})
+        assert chats == {"chats": [{"chat_id": "7", "name": "Me"}]}
+        with pytest.raises(ApiError):
+            await controller.dispatch("POST", "/api/telegram/test", {})  # no chat id yet
+        await controller.dispatch("POST", "/api/settings", {"telegram": {"chat_id": "7"}})
+        assert controller.bot is not None and controller.bot.chat_id == "7"
+        assert await controller.dispatch("POST", "/api/telegram/test", {}) == {"ok": True}
+        assert await controller.dispatch("POST", "/api/restart", {}) == {"ok": True}
+        await controller.stop()
+
+    run(body())
+
+
+def test_expired_login_shows_needs_setup(tmp_path):
+    store = SettingsStore(tmp_path / "s.json")
+    store.save(Settings(feed="upstox").with_auth("upstox", access_token="old", token_time=ts(0, 9, 0)))
+
+    async def body():
+        controller = Controller(store=store)
+        await controller.start()
+        rt = controller.runtime
+        assert rt.status == "needs setup" and "expired" in rt.error and rt.feed.name == "idle"
+        assert (await controller.dispatch("GET", "/api/meta"))["error"] == rt.error
+        await controller.stop()
+
+    run(body())
+
+
+def test_telegram_without_valid_token_is_skipped(tmp_path):
+    store = SettingsStore(tmp_path / "s.json")
+    store.save(Settings(telegram=TelegramSettings(bot_token="bad", chat_id="1", enabled=True)))
+    controller = Controller(store=store)
+    assert controller._make_bot(store.load()) is None
+    with pytest.raises(ApiError):
+        controller._telegram_client(Settings())
+
+
+# ----- desktop server guard ----------------------------------------------------------------
+def test_server_guard_and_settings(tmp_path):
+    app = create_app(sim_factory, ScannerConfig(), alert_score=50, store=SettingsStore(tmp_path / "s.json"))
+    with TestClient(app) as client:
+        assert client.get("/api/settings").json()["feed"] == "sim"
+        assert client.get("/api/meta", headers={"host": "evil.example:8000"}).status_code == 403
+        assert client.post("/api/restart", content="{}", headers={"content-type": "text/plain"}).status_code == 403
+        cross = client.post("/api/restart", json={}, headers={"origin": "https://evil.example"})
+        assert cross.status_code == 403
+        same = client.post("/api/settings", json={"alert_score": 55}, headers={"origin": "http://testserver"})
+        assert same.status_code == 200 and same.json()["alert_score"] == 55
+        assert client.post("/api/settings", content="[1]", headers={"content-type": "application/json"}
+                           ).status_code == 400
+        assert client.post("/api/settings", content="{bad", headers={"content-type": "application/json"}
+                           ).status_code == 400
+        assert client.post("/api/settings", json={"feed": "bogus"}).status_code == 400
+        assert client.get("/api/chart/NOPE").status_code == 404
+
+
+# ----- Android bridge ------------------------------------------------------------------------
+class Listener:
+    def __init__(self):
+        self.messages, self.alerts = [], []
+        self.got_message = threading.Event()
+
+    def onMessage(self, text):  # noqa: N802 - Java-style name, called from Kotlin
+        self.messages.append(json.loads(text))
+        self.got_message.set()
+
+    def onAlert(self, text):  # noqa: N802
+        self.alerts.append(json.loads(text))
+
+    def onStatus(self, text):  # noqa: N802
+        pass
+
+
+def test_mobile_host_bridge(tmp_path, monkeypatch):
+    monkeypatch.setattr("obscan.mobile.START_TIMEOUT_SEC", 20)
+    listener = Listener()
+    assert json.loads(mobile.request("GET", "/api/meta"))["status"] == 503
+    assert mobile.status_line() == "stopped"
+    mobile.set_foreground(True)  # no-op before start
+    mobile.start(str(tmp_path), listener)
+    try:
+        mobile.start(str(tmp_path), listener)  # second start is ignored
+        meta = json.loads(mobile.request("get", "/api/meta"))
+        assert meta["status"] == 200 and meta["body"]["feed"] == "simulated"
+        assert json.loads(mobile.request("GET", "/api/nope"))["status"] == 404
+        assert json.loads(mobile.request("POST", "/api/settings", "{oops"))["status"] == 400
+        assert json.loads(mobile.request("POST", "/api/settings", "[1]"))["status"] == 400
+        saved = json.loads(mobile.request("POST", "/api/settings", json.dumps({"symbols": "AAA,BBB"})))
+        assert saved["status"] == 200 and saved["body"]["symbols"] == ["AAA", "BBB"]
+        assert (tmp_path / "settings.json").is_file()
+        mobile.set_foreground(True)
+        assert listener.got_message.wait(10)  # live pushes reach the screen
+        mobile.set_foreground(False)
+        assert mobile.status_line().startswith("simulated:")
+    finally:
+        mobile.stop()
+    assert mobile.status_line() == "stopped"
+
+
+def test_mobile_host_forwards_alerts_and_survives_listener_errors(tmp_path):
+    class Broken(Listener):
+        def onMessage(self, text):  # noqa: N802
+            raise RuntimeError("webview gone")
+
+        def onAlert(self, text):  # noqa: N802
+            raise RuntimeError("no notification permission")
+
+    touch = {"kind": "zone_touched", "score": 80, "severity": "high", "text": "y"}
+    host = mobile.MobileHost(str(tmp_path), Broken())
+    host._on_alert(touch)  # must not raise
+    good = Listener()
+    host = mobile.MobileHost(str(tmp_path), good)
+    host._on_alert(touch)
+    host._on_alert({"kind": "BOS", "severity": "info", "text": "minor"})  # filtered out
+    assert good.alerts == [touch]
+    assert host.status_line() == "starting"
+    host.stop()  # never started: no error

@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from .config import ScannerConfig
 from .engine import Scanner
 from .models import Bar, Direction, Zone, ZoneEvent
-from .timeutil import ist_day, ist_seconds_of_day, session_close_ts
+from .timeutil import in_session, ist_day, ist_seconds_of_day, session_close_ts
 
 SCORE_BUCKETS = ((0, 40), (40, 55), (55, 70), (70, 101))
 
@@ -192,7 +192,10 @@ def evaluate(bars: Iterable[Bar], symbols: list[str], scanner_cfg: ScannerConfig
     close_min = scanner.cfg.session_close_min
     by_symbol: dict[str, list[Bar]] = defaultdict(list)
     touches: list[tuple[str, int, Zone]] = []
+    session = (scanner.cfg.session_open_min, scanner.cfg.session_close_min)
     for bar in sorted(bars, key=lambda b: (b.start, b.symbol)):
+        if not in_session(bar.start, *session):
+            continue
         by_symbol[bar.symbol].append(bar)
         for ev in scanner.handle(bar):
             if isinstance(ev, ZoneEvent) and ev.kind == "touched" and ev.zone.touches == 1:

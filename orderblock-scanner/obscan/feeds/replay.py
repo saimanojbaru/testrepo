@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 import csv
 from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 
 from ..bars import bar_from_ohlcv
 from ..models import Bar, Heartbeat
-from ..timeutil import ist_day, parse_timestamp
+from ..timeutil import IST, ist_day, parse_timestamp
 from .base import FeedEvent
 
 TIME_COLUMNS = ("timestamp", "datetime", "date", "time")
@@ -39,6 +40,26 @@ def load_csv(path: str | Path, symbol: str) -> list[Bar]:
                 raise ValueError(f"{path}:{line_no}: {exc}") from exc
     bars.sort(key=lambda b: b.start)
     return _dedupe(bars)
+
+
+def save_csv(bars: list[Bar], path: str | Path) -> None:
+    """Write 1-minute bars in the format ``load_csv`` reads (timestamps in IST)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["timestamp", "open", "high", "low", "close", "volume", "oi"])
+        for b in bars:
+            stamp = datetime.fromtimestamp(b.start, IST).isoformat()
+            writer.writerow([stamp, b.open, b.high, b.low, b.close, int(b.volume), "" if b.oi is None else int(b.oi)])
+
+
+def load_dir(directory: str | Path) -> dict[str, Path]:
+    """``SYMBOL.csv`` files in a folder, keyed by symbol."""
+    files = {p.stem.upper(): p for p in sorted(Path(directory).glob("*.csv"))}
+    if not files:
+        raise ValueError(f"no .csv files in {directory}")
+    return files
 
 
 def _row_to_bar(row: dict[str, str], cols: dict[str, str], time_col: str, symbol: str) -> Bar:

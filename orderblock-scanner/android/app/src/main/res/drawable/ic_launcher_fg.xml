@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two candles inside a demand zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#3326A69A" android:pathData="M28,58h52v14h-52z" />
+    <path android:fillColor="#26A69A" android:pathData="M28,58h52v2h-52zM28,70h52v2h-52z" />
+    <path android:fillColor="#EF5350" android:pathData="M42,34h2v8h-2zM39,42h8v18h-8zM42,60h2v6h-2z" />
+    <path android:fillColor="#26A69A" android:pathData="M64,40h2v8h-2zM61,48h8v20h-8zM64,68h2v6h-2z" />
+    <path android:fillColor="#F0B429" android:pathData="M24,30h60v2h-60z" />
+</vector>
