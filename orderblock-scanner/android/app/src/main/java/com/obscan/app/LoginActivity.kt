@@ -10,6 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.core.net.toUri
 
 /**
  * Shows the broker's own login page and hands back the redirect address (which carries the
@@ -35,7 +36,7 @@ class LoginActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         broker = intent.getStringExtra(EXTRA_BROKER).orEmpty()
-        val url = Uri.parse(intent.getStringExtra(EXTRA_URL).orEmpty())
+        val url = intent.getStringExtra(EXTRA_URL).orEmpty().toUri()
         if (url.scheme != "https" || url.host !in LOGIN_HOSTS) {
             finish() // only ever open a real broker login page
             return
@@ -50,26 +51,15 @@ class LoginActivity : ComponentActivity() {
                 capture(request.url)
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (capture(Uri.parse(url))) view.stopLoading()
+                if (capture(url.toUri())) view.stopLoading()
             }
         }
         setContentView(web)
         web.loadUrl(url.toString())
     }
 
-    private fun isRedirect(uri: Uri): Boolean {
-        if (!uri.isHierarchical) return false
-        return when (broker) {
-            "kite" -> uri.getQueryParameter("request_token") != null && uri.host?.endsWith("zerodha.com") != true
-            else -> {
-                val target = upstoxRedirect
-                target != null && uri.toString().startsWith(target) && uri.getQueryParameter("code") != null
-            }
-        }
-    }
-
     private fun capture(uri: Uri): Boolean {
-        if (!isRedirect(uri)) return false
+        if (!Redirects.isRedirect(broker, uri.toString(), upstoxRedirect)) return false
         if (!done) {
             done = true
             setResult(RESULT_OK, Intent().putExtra(EXTRA_BROKER, broker).putExtra(EXTRA_REDIRECT, uri.toString()))

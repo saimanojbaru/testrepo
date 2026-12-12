@@ -55,10 +55,12 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings and broker tokens are stored in app-private storage with backups
 switched off.
 
-**Status.** The Python payload is tested (it runs here without any web framework, exactly as packaged).
-The app has not yet been run on a real phone, so expect to fix small things on first launch. It is
-signed with a debug key, so you can't publish it as is; Android will treat updates as coming from
-the same app only while you keep building on the same machine.
+**Status.** The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators) with no
+Android lint errors. Two parts are tested: the login-redirect detection (JVM unit tests), and the
+bundled Python engine, which runs without any web framework exactly as packaged. The app has **not** been
+run on a phone or emulator yet, so expect small fixes on first launch. It is signed with a debug key: fine
+for installing yourself, not for publishing. An update installs over the old app only if it was built with
+the same debug key (the same machine).
 
 ## Broker setup
 

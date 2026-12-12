@@ -94,4 +94,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-ktx:1.12.4")
     implementation("androidx.webkit:webkit:1.14.0")
+    testImplementation("junit:junit:4.13.2")
 }

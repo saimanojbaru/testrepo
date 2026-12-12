@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -56,13 +57,10 @@ object Notifications {
     }
 
     fun updateEngine(context: Context, status: String) {
-        if (canNotify(context)) {
-            NotificationManagerCompat.from(context).notify(ENGINE_ID, engine(context, status))
-        }
+        post(context, ENGINE_ID, engine(context, status))
     }
 
     fun showAlert(context: Context, json: String) {
-        if (!canNotify(context)) return
         val alert = runCatching { JSONObject(json) }.getOrNull() ?: return
         val title = "${alert.optString("symbol")} · ${alert.optInt("tf")}m"
         val text = alert.optString("text")
@@ -76,11 +74,21 @@ object Notifications {
             .setAutoCancel(true)
             .setContentIntent(openApp(context))
             .build()
-        NotificationManagerCompat.from(context).notify(nextAlertId.incrementAndGet(), notification)
+        post(context, nextAlertId.incrementAndGet(), notification)
     }
 
-    private fun canNotify(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+    /** Posts only if notifications are allowed; the user can revoke that at any moment. */
+    private fun post(context: Context, id: Int, notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (e: SecurityException) {
+            Log.w("obscan", "notification permission was revoked", e)
+        }
+    }
 }

@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +20,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
@@ -181,13 +182,13 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val power = getSystemService(POWER_SERVICE) as PowerManager
         if (prefs.getBoolean(ASKED_BATTERY, false) || power.isIgnoringBatteryOptimizations(packageName)) return
-        prefs.edit().putBoolean(ASKED_BATTERY, true).apply()
+        prefs.edit { putBoolean(ASKED_BATTERY, true) }
         AlertDialog.Builder(this)
             .setTitle(R.string.battery_title)
             .setMessage(R.string.battery_body)
             .setPositiveButton(R.string.battery_ok) { _, _ ->
                 @SuppressLint("BatteryLife")
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri())
                 runCatching { startActivity(intent) }
             }
             .setNegativeButton(R.string.battery_later, null)
