@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>obscan · order blocks &amp; liquidity</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <div class="brand">obscan <span>order blocks · liquidity · F&amp;O</span></div>
+    <div id="feedBadge" class="badge">connecting…</div>
+    <div class="controls">
+      <label>TF <select id="tfSelect"></select></label>
+      <label>Min score
+        <input id="minScore" type="range" min="0" max="90" step="5" value="40">
+        <output id="minScoreOut">40</output>
+      </label>
+      <button id="notifyBtn" type="button">Enable alerts</button>
+    </div>
+    <div class="status"><span id="dataTime">—</span><span id="connDot" class="dot" title="connection"></span></div>
+  </header>
+
+  <main>
+    <section class="panel scanner">
+      <div class="panel-head">
+        <span>Scanner</span>
+        <input id="search" type="search" placeholder="filter symbols" autocomplete="off">
+      </div>
+      <div class="table-wrap">
+        <table id="scanTable">
+          <thead>
+            <tr><th>Symbol</th><th class="num">LTP</th><th class="num">Chg%</th><th>Bias</th><th>Demand</th><th>Supply</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <span id="chartTitle">—</span>
+        <span id="chartTrend" class="pill"></span>
+        <span class="legend">
+          <i class="sw bull"></i>demand <i class="sw bear"></i>supply <i class="sw broken"></i>broken
+          · ★ fresh · T tested · ½ through midpoint
+        </span>
+      </div>
+      <div id="chart"></div>
+    </section>
+
+    <aside class="panel side">
+      <div class="panel-head"><span>Zones</span><small>nearest first · why the score</small></div>
+      <div id="zoneList" class="zone-list"></div>
+      <div class="panel-head"><span>Alerts</span><small>click to open chart</small></div>
+      <div id="alerts" class="alerts"></div>
+    </aside>
+  </main>
+
+  <footer>
+    Personal decision-support tool, not investment advice. Zones are drawn on the underlying; an option's premium also
+    depends on time decay and IV. Run <code>obscan evaluate</code> on your own history before trusting a score.
+  </footer>
+
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
