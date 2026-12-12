@@ -173,6 +173,8 @@ class Controller:
             return self.hello()
         if route == "/api/overview":
             return rt.overview_message(_int(query, "min_score", 0, 0, 100))
+        if route == "/api/pulse":
+            return rt.pulse_message(with_paths=query.get("paths") == "1")
         if route == "/api/alerts":
             return {"alerts": list(rt.alerts)[-_int(query, "limit", 100, 1, ALERTS_LIMIT):]}
         if route.startswith("/api/chart/"):

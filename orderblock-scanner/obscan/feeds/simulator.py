@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from ..bars import TickAggregator
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
 from ..models import Bar, Heartbeat, Tick
+from ..sectors import sector_of
 from ..timeutil import day_start_utc, ist_day
 from .base import FeedEvent
 
@@ -29,6 +30,20 @@ DEFAULT_SYMBOLS = {
     "LT": 3600.0, "ITC": 420.0, "KOTAKBANK": 2000.0, "TATAMOTORS": 700.0,
     "MARUTI": 12000.0, "BAJFINANCE": 900.0, "HINDUNILVR": 2400.0, "SUNPHARMA": 1700.0,
 }
+MARKET_SYMBOLS = {
+    # A wider practice universe for the market view (``SimulatedFeed.market()``).
+    **{k: v for k, v in DEFAULT_SYMBOLS.items() if k != "TATAMOTORS"}, "TMPV": 700.0,  # Tata Motors demerged
+    "WIPRO": 260.0, "HCLTECH": 1650.0, "TECHM": 1500.0, "BANKBARODA": 250.0, "PNB": 110.0,
+    "CANBK": 110.0, "TATASTEEL": 160.0, "JSWSTEEL": 1050.0, "HINDALCO": 750.0, "VEDL": 450.0,
+    "ONGC": 245.0, "BPCL": 330.0, "NTPC": 340.0, "POWERGRID": 290.0, "TATAPOWER": 400.0,
+    "CIPLA": 1500.0, "DRREDDY": 1250.0, "EICHERMOT": 7000.0, "M&M": 3400.0, "BAJAJ-AUTO": 8800.0,
+    "TVSMOTOR": 3400.0, "HAL": 4600.0, "BEL": 400.0, "DLF": 760.0, "TITAN": 3600.0,
+    "ASIANPAINT": 2400.0, "NESTLEIND": 1200.0, "ULTRACEMCO": 12000.0, "ADANIPORTS": 1450.0,
+    "ANGELONE": 2600.0, "BSE": 2400.0,
+}
+BASE_MINUTE_VOL = 0.0006  # with drift, impulses and market moves: ~1.8% daily, like a liquid large cap
+MARKET_SHOCK = 0.45   # share of a stock's per-minute volatility that the whole market shares
+SECTOR_SHOCK = 0.35   # and that its sector shares
 
 
 @dataclass(slots=True)
@@ -79,10 +94,17 @@ class SimulatedFeed:
         self.live_days = live_days
         self._rng = random.Random(seed)
         self._states = {s: self._new_state(s) for s in self.symbols}
+        self._sector = {s: sector_of(s) for s in self.symbols}
+        self._market_drift = 0.0
         self._aggs = {s: TickAggregator(s, NSE_OPEN_MIN, NSE_CLOSE_MIN) for s in self.symbols}
         first = start_day if start_day is not None else ist_day(1_767_225_600)  # 2026-01-01
         self._days = self._trading_days(first)
         self._closed = False
+
+    @classmethod
+    def market(cls, **kwargs) -> SimulatedFeed:
+        """The wider practice universe, so breadth, sectors and ranks have something to show."""
+        return cls(symbols=list(MARKET_SYMBOLS), **kwargs)
 
     async def history(self) -> list[Bar]:
         return self.bars(self.warmup_days)
@@ -119,8 +141,8 @@ class SimulatedFeed:
 
     # ----- generation ---------------------------------------------------------------
     def _new_state(self, symbol: str) -> _SymbolState:
-        price = DEFAULT_SYMBOLS.get(symbol, 100 + self._rng.random() * 2000)
-        per_minute_vol = 0.0011  # ~2% daily range-ish for a liquid large cap
+        price = MARKET_SYMBOLS.get(symbol, 100 + self._rng.random() * 2000)
+        per_minute_vol = BASE_MINUTE_VOL
         return _SymbolState(symbol, price, per_minute_vol, per_minute_vol)
 
     def _trading_days(self, first: int):
@@ -140,13 +162,27 @@ class SimulatedFeed:
         start = day_start_utc(day) + (NSE_OPEN_MIN + minute) * 60
         ticks: list[Tick] = []
         session_minutes = NSE_CLOSE_MIN - NSE_OPEN_MIN
+        common = self._common_moves()
         for state in self._states.values():
             if state.day != day:
                 state.day, state.cum_volume = day, 0.0
             self._evolve_regime(state)
-            ticks.extend(self._ticks_for(state, start, minute / session_minutes))
+            shared = common.get("", 0.0) + common.get(self._sector[state.symbol], 0.0)
+            ticks.extend(self._ticks_for(state, start, minute / session_minutes, shared))
         ticks.sort(key=lambda t: t.ts)
         return ticks
+
+    def _common_moves(self) -> dict[str, float]:
+        """This minute's market-wide ("") and per-sector log moves; zero for the random walk."""
+        if self.profile == "random_walk":
+            return {}
+        rng, base = self._rng, BASE_MINUTE_VOL
+        if rng.random() < 1 / 60:
+            self._market_drift = rng.gauss(0, base * 0.06)
+        moves = {"": self._market_drift + rng.gauss(0, base * MARKET_SHOCK)}
+        for sector in sorted(set(self._sector.values())):
+            moves[sector] = rng.gauss(0, base * SECTOR_SHOCK)
+        return moves
 
     def _evolve_regime(self, s: _SymbolState) -> None:
         rng = self._rng
@@ -154,16 +190,16 @@ class SimulatedFeed:
             s.drift, s.vol = 0.0, s.base_vol
             return
         if rng.random() < 1 / 45:
-            s.drift = rng.gauss(0, s.base_vol * 0.25)
+            s.drift = rng.gauss(0, s.base_vol * 0.08)
         s.vol = max(s.base_vol * 0.5, min(s.base_vol * 2.5,
                     s.vol * math.exp(rng.gauss(0, 0.08)) * 0.98 + s.base_vol * 0.02))
-        if s.impulse_left == 0 and rng.random() < 1 / 70:
+        if s.impulse_left == 0 and rng.random() < 1 / 110:
             s.impulse_left = rng.randint(2, 5)
             s.impulse_drift = rng.choice((-1, 1)) * s.base_vol * rng.uniform(1.2, 2.2)
         elif s.impulse_left > 0:
             s.impulse_left -= 1
 
-    def _ticks_for(self, s: _SymbolState, start: int, day_frac: float) -> list[Tick]:
+    def _ticks_for(self, s: _SymbolState, start: int, day_frac: float, shared: float = 0.0) -> list[Tick]:
         rng = self._rng
         n = rng.randint(4, 10)
         drift = s.drift + (s.impulse_drift if s.impulse_left > 0 else 0.0)
@@ -173,7 +209,7 @@ class SimulatedFeed:
         offsets = sorted(rng.sample(range(1, 59), n))
         ticks = []
         for off in offsets:
-            step = drift / n + s.vol / math.sqrt(n) * rng.gauss(0, 1)
+            step = (drift + shared) / n + s.vol / math.sqrt(n) * rng.gauss(0, 1)
             s.price = max(TICK_SIZE, s.price * math.exp(step))
             price = _round_tick(s.price)
             s.cum_volume += max(1.0, round(minute_volume / n * rng.uniform(0.5, 1.5)))

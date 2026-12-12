@@ -1,20 +1,47 @@
 # obscan: live order blocks & liquidity for NSE F&O underlyings
 
-A personal scanner in the spirit of order-block.com. It watches a list of F&O stocks, finds
+A personal scanner in the spirit of order-block.com. It watches the F&O stocks, finds
 **order blocks** (supply/demand zones), **liquidity pools** (swing highs/lows, equal highs/lows,
-previous-day and opening-range levels) and **liquidity sweeps**. Every zone gets a 0-100 score with
-the reasons shown, and you get an alert when price taps a fresh zone.
+previous-day and opening-range levels) and **liquidity sweeps**, and turns each stock into **one plan**:
+which way, where to enter, where the stop and targets are, and a **grade** whose meaning was measured
+on a year of real NSE data.
 
-![obscan UI on simulated data](docs/screenshot.png)
+![obscan UI on practice data](docs/screenshot.png)
 
-> The screenshot shows **simulated** data. Nothing here is investment advice.
+> The screenshots show **practice (simulated)** data. Nothing here is investment advice.
+
+## What you see
+
+**The market screen** answers "where is the action?" in one glance, live:
+
+- **Breadth** in the header: how many stocks are up vs down since yesterday's close.
+- **Sector chips**, strongest first, each with its up/down split. Tap one to filter everything below.
+- **Since the open**: every stock's move from 09:15 as a line; the three strongest and weakest are named,
+  and a dot strip on the right shows today's spread. The 13:00-15:30 band is marked because it is where
+  zone trades did best in the backtest (see *Setup grade*). Tap a line to open that stock.
+- **Setups now**: the stocks with an A or B setup that are in or near their zone, with entry, stop and target.
+- **Tiles** for every stock, sortable by strongest, best setup or weakest: price, % change, sparkline,
+  grade, and state (*in zone*, *near zone*, *extended*, *caution*...). Tiles glide to their new place when the
+  ranking changes, but stay put while you are touching or scrolling, so a tap always lands on the stock you meant.
+
+**The decision card** (tap any stock; on a phone it slides up from the bottom):
+
+- Bias (bullish/bearish), **grade A/B/C**, state, and rank by strength.
+- One sentence that says what to do, e.g. *"0.32% from 5m demand 787.80-789.40. Wait for the pullback;
+  stop 787.64, target 794.20 (1:2.7)."*
+- A price **ladder** (stop, zone, entry, now, T1, T2), the numbers (risk as % of price, R:R, VWAP, day range,
+  zone quality, CE or PE), and a **checklist** showing which of the grade's checks pass.
+- *Open chart with plan* draws entry, stop and targets on the candlestick chart.
+
+**Insights** is the alert feed. A zone-touch alert carries its grade and plan
+("Grade A · stop 787.64, target 794.20 (1:2.7)"), on screen, as a phone notification and on Telegram.
 
 ## Ways to run it
 
 | Where | What runs where | Alerts |
 |-------|-----------------|--------|
 | **Android app** (`android/`) | Everything on the phone: the scanner runs in a background service, the screen is the same UI as the desktop. No PC or server. | Phone notifications, plus Telegram if enabled |
-| **Telegram bot** | Inside the Android app, or headless with `obscan bot` (on a PC, a server, or the phone itself under Termux) | Telegram messages; commands like `/near` and `/zones SBIN` |
+| **Telegram bot** | Inside the Android app, or headless with `obscan bot` (on a PC, a server, or the phone itself under Termux) | Telegram messages; commands like `/picks`, `/near` and `/zones SBIN` |
 | **Desktop browser** | `obscan serve` on your PC, UI at `http://127.0.0.1:8000` | Browser notifications |
 
 All three use the same Python engine and the same settings, and they support **Upstox** and
@@ -22,7 +49,7 @@ All three use the same Python engine and the same settings, and they support **U
 
 ## Android app
 
-<img src="docs/phone.png" alt="obscan on a phone (simulated data)" width="280" align="right">
+<img src="docs/phone.png" alt="obscan on a phone: market screen and decision card (practice data)" width="440" align="right">
 
 **Get the APK.** Either run the *obscan Android APK* workflow from the repository's Actions tab
 (it shows up once the workflow file is on the default branch) and download the artifact, or build
@@ -55,8 +82,9 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings and broker tokens are stored in app-private storage with backups
 switched off.
 
-**Status.** The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators) with no
-Android lint errors. Two parts are tested: the login-redirect detection (JVM unit tests), and the
+**Status.** Version 0.3.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
+market screen, then leaves the app (the scanner keeps running). Two parts are tested: the login-redirect detection (JVM unit tests), and the
 bundled Python engine, which runs without any web framework exactly as packaged. The app has **not** been
 run on a phone or emulator yet, so expect small fixes on first launch. It is signed with a debug key: fine
 for installing yourself, not for publishing. An update installs over the old app only if it was built with
@@ -70,7 +98,9 @@ the same debug key (the same machine).
 **Zerodha Kite.** You need a Kite Connect app with market-data access (a paid subscription) from
 developers.kite.trade. Set the redirect URL to `https://127.0.0.1/obscan-login`.
 
-**Symbols.** Plain NSE names (`RELIANCE, SBIN, TMPV`). Upstox also accepts instrument keys such as
+**Symbols.** The default list is 47 liquid F&O stocks across banks, IT, auto, metals, energy, FMCG, pharma,
+capital goods and more, so the market screen has something to rank. More symbols means more data on a
+phone; trim the list in Settings if the app feels slow. Plain NSE names (`RELIANCE, SBIN, TMPV`). Upstox also accepts instrument keys such as
 `NSE_INDEX|Nifty 50`; Kite accepts `NFO:NIFTY26DECFUT`. TATAMOTORS no longer trades under that name;
 use TMPV. Prefer **spot** for structure: real volume, no expiry roll.
 
@@ -87,11 +117,13 @@ been run against a live account yet.
    On the command line: `obscan config set telegram.bot_token` (prompts, hidden), then `obscan telegram-detect`,
    then `obscan config set telegram.chat_id=<id> telegram.enabled=true`.
 
-Alerts are batched every few seconds. You get zone events at or above your score, sweeps of major
-levels, and PDH/PDL breakouts; minor BOS/CHoCH events are left out. The bot answers only your chat id.
+Alerts are batched every few seconds. You get zone events at or above your score (with the grade and
+plan when the zone is the stock's entry zone), sweeps of major levels, and PDH/PDL breakouts; minor
+BOS/CHoCH events are left out. The bot answers only your chat id.
 
 | Command | |
 |---|---|
+| `/picks` | the best setups right now, with grade, entry, stop and target |
 | `/status` | feed state and any problem (e.g. expired login) |
 | `/near` | symbols trading in or near a zone |
 | `/zones SBIN` | the nearest active zones for one symbol |
@@ -110,7 +142,7 @@ cd orderblock-scanner
 pip install -e .[dev]          # Python 3.11+
 obscan serve                   # simulator until you log in to a broker → http://127.0.0.1:8000
 obscan login upstox            # daily; or use Settings in the UI
-pytest --cov                   # 111 tests, ~98% coverage
+pytest --cov                   # 122 tests, ~98% coverage
 ```
 
 Other feeds: `obscan serve --feed replay --csv RELIANCE=reliance_1m.csv` (1-minute
@@ -152,6 +184,43 @@ What that means:
 Check it on your own symbols: `obscan evaluate --dir data --rr 2`. The control `obscan evaluate --profile random_walk`
 must show no edge, and does (+0.001R ± 0.042).
 
+## Setup grade: what the A/B/C means
+
+The 0-100 zone score above didn't separate good trades from bad ones. So the grade was built from the
+other direction: take every first touch in the same real data (18,394 of them), record a set of simple
+yes/no facts at the moment of the touch, and keep only the facts that **made a difference in both halves
+of the year** (Dec 2025-Jun 2026 and Jun-Dec 2026, judged separately so a fluke in one half can't sneak in).
+The result is measured as edge over random entries at the same time of day, at a 2R target, **before costs**.
+
+| Check | Held up? | Edge when it passes vs fails (first half / second half) |
+|-------|----------|-------------------------------------------------|
+| Touch between **13:00 and 15:30** | yes, strongest | +0.129R / +0.118R vs +0.039R / +0.042R |
+| **Room of 2R or more** to the first opposing level | yes | +0.120R / +0.114R vs +0.051R / +0.042R |
+| Zone on the **fast (5m)** timeframe | yes | +0.098R / +0.082R vs +0.015R / +0.045R |
+| Price on the **right side of VWAP** for the trade | weakly | +0.078R / +0.087R vs +0.045R / +0.053R (gap ≈ the error bars) |
+| Higher-timeframe trend agrees | **no** | no difference, dropped |
+| Market breadth agrees | **no** | no difference, dropped |
+| Stock stronger/weaker than the market | **no** | no difference, dropped |
+| Day's move agrees | **no** | no difference, dropped |
+
+Mornings were the surprise: touches between 10:00 and 12:00 had about **zero** edge. The grade:
+
+- **A**: in the 13:00-15:30 window **and** at least two of (5m zone, VWAP side, room).
+- **B**: in the window, **or** at least two of those three.
+- **C**: the rest. A zone that has already been tested is never better than C. (That last rule is a
+  judgement call: the study only covers first touches, so retests were not measured.)
+
+| Grade | First half | Second half | Share of touches |
+|-------|-----------|-------------|------------------|
+| A | **+0.172R** ± 0.027 (n = 2,222) | **+0.155R** ± 0.028 (n = 2,054) | about 23% |
+| B | +0.061R ± 0.019 (n = 4,437) | +0.068R ± 0.019 (n = 4,398) | about 49% |
+| C | +0.023R ± 0.025 (n = 2,462) | +0.018R ± 0.024 (n = 2,821) | about 28% |
+
+So an A is worth roughly 0.16R per trade on the underlying, against 0.02R for a C. That is still small;
+costs, slippage and option decay come out of it. Rerun it on your own data with
+`obscan calibrate --dir data` (per-check table plus the grade table, split by half; about 50 seconds for a
+year of 16 stocks on a laptop).
+
 ## How detection works
 
 All logic is **causal**: a detector only reads bars that have already closed. `tests/test_causality.py`
@@ -179,7 +248,17 @@ checks this: a run on any prefix of the data reproduces the full run's events ex
   bought option through theta and IV crush. Prefer zones that react fast, or structures that don't bleed.
 - The zone panel shows the distance from price to the invalidation level. Multiply by your option's delta
   to estimate the premium at risk before entering.
-- Option chain / OI confluence is **not** implemented yet.
+- Option chain / OI confluence is **not** implemented yet. That includes the "long build-up / short covering"
+  tags order-block.com shows: they need futures open-interest subscriptions on both brokers.
+- Grades come from trades on the underlying, before costs. A grade-A setup can still lose on the option.
+
+## Credits
+
+The market screen's "since the open" chart, sector chips and live-tile layout borrow ideas from
+[Market Lab](https://github.com/heysanjeevv/market-lab) (MIT), and `obscan/sectors.py` adapts its sector
+grouping. Market Lab's *Swing Lab* (23 strategies x 7 exits on five years of daily data) is **not** included:
+it is a laptop tool for delivery swing trades, not intraday options, and choosing the best of 161 backtests
+on the same data mostly finds luck. It could come back as a separate tab with walk-forward testing.
 
 ## Layout
 
@@ -187,6 +266,10 @@ checks this: a run on any prefix of the data reproduces the full run's events ex
 obscan/
   bars.py structure.py orderblocks.py liquidity.py zones.py scoring.py engine.py   detection (causal)
   evaluate.py        edge test vs random entries
+  calibrate.py       which checks separate winning touches, by half; grade table
+  session.py         day open/high/low, VWAP, path from the open
+  insights.py        per-stock setup: bias, entry zone, stop, targets, checks, grade, plain-English action
+  pulse.py sectors.py  market snapshot: ranked tiles, breadth, sectors, picks, since-open paths
   runtime.py         feed -> engine loop, alert fan-out (no web framework)
   controller.py      owns the runtime, restarts on settings change, API routes shared by desktop and phone
   settings.py live.py  saved settings, token expiry, broker login
@@ -195,6 +278,7 @@ obscan/
   server.py          FastAPI + WebSocket for the desktop
   net.py             stdlib HTTP client
   feeds/             simulator, CSV replay, upstox(+_rest), kite, socket runner, protowire
-  web/               vanilla JS UI (+ transport.js: HTTP/WebSocket or Android bridge)
+  web/               vanilla JS UI: market.js (tiles, chips, picks), since.js (since-open chart),
+                     card.js (decision card), chart.js, fx.js (tweens, FLIP), transport.js (HTTP/WebSocket or Android bridge)
 android/             Kotlin shell: foreground service, WebView, broker login screen
 ```

@@ -24,6 +24,7 @@ from .models import (
     Zone,
 )
 from .orderblocks import build_order_block
+from .session import SessionStats
 from .structure import StructureTracker, SwingDetector
 from .timeutil import in_session, ist_day, ist_seconds_of_day, session_open_ts
 from .zones import ZoneBook
@@ -81,11 +82,7 @@ class SymbolEngine:
         self.zones = ZoneBook(cfg)
         self.last_price: float | None = None
         self.last_ts: int | None = None
-        self.prev_close: float | None = None
-        self._day: int | None = None
-        self._day_high = float("-inf")
-        self._day_low = float("inf")
-        self._day_close: float | None = None
+        self.session = SessionStats(cfg.session_open_min)
         self._or_high = float("-inf")
         self._or_low = float("inf")
         self._or_done = False
@@ -135,10 +132,17 @@ class SymbolEngine:
     def forming(self, tf: int) -> Bar | None:
         return combine(self.resamplers[tf].partial(), self.aggregator.current(), tf, self.cfg.session_open_min)
 
+    @property
+    def prev_close(self) -> float | None:
+        return self.session.prev_close
+
     def change_pct(self) -> float | None:
         if self.last_price is None or not self.prev_close:
             return None
         return (self.last_price - self.prev_close) / self.prev_close * 100
+
+    def forming_1m(self) -> Bar | None:
+        return self.aggregator.current()
 
     # ----- internals ----------------------------------------------------------------
     def _process_closed(self, closed: dict[int, list[Bar]]) -> list[Event]:
@@ -158,21 +162,16 @@ class SymbolEngine:
 
     def _session_levels(self, bar: Bar) -> list[Event]:
         events: list[Event] = []
-        day = ist_day(bar.start)
-        if day != self._day:
-            if self._day is not None and self._day_close is not None:
-                self.prev_close = self._day_close
+        new_day = self.session.day != ist_day(bar.start)
+        rolled = self.session.on_bar(bar)
+        if new_day:
+            if rolled is not None:
                 open_ts = session_open_ts(bar.start, self.cfg.session_open_min)
                 for frame in self.frames.values():
-                    events.extend(frame.liquidity.set_reference("PDH", self._day_high, open_ts))
-                    events.extend(frame.liquidity.set_reference("PDL", self._day_low, open_ts))
-            self._day = day
-            self._day_high, self._day_low = float("-inf"), float("inf")
+                    events.extend(frame.liquidity.set_reference("PDH", rolled.high, open_ts))
+                    events.extend(frame.liquidity.set_reference("PDL", rolled.low, open_ts))
             self._or_high, self._or_low = float("-inf"), float("inf")
             self._or_done = False
-        self._day_high = max(self._day_high, bar.high)
-        self._day_low = min(self._day_low, bar.low)
-        self._day_close = bar.close
         or_end_sec = (self.cfg.session_open_min + self.cfg.opening_range_min) * 60
         if not self._or_done and ist_seconds_of_day(bar.start) < or_end_sec:
             self._or_high = max(self._or_high, bar.high)

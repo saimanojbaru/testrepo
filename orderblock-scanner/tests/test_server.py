@@ -48,14 +48,15 @@ def test_rest_endpoints():
         assert client.get("/static/vendor/lightweight-charts.standalone.production.js").status_code == 200
 
 
-def test_websocket_hello_and_overview():
+def test_websocket_hello_then_pulse_with_paths():
     with make_client() as client:
         wait_for(client)
         with client.websocket_connect("/ws") as ws:
             hello = ws.receive_json()
             assert hello["type"] == "hello" and hello["meta"]["feed"] == "simulated"
-            overview = ws.receive_json()
-            assert overview["type"] == "overview" and len(overview["rows"]) == 2
+            pulse = ws.receive_json()
+            assert pulse["type"] == "pulse" and len(pulse["tiles"]) == 2
+            assert set(pulse["paths"]) == {t["symbol"] for t in pulse["tiles"]}
 
 
 def test_hub_drops_oldest_for_slow_clients():

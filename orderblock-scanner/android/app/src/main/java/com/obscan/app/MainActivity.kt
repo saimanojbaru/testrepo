@@ -65,7 +65,15 @@ class MainActivity : ComponentActivity() {
         setContentView(buildWebView())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                moveTaskToBack(true) // keep scanning in the background
+                // The page closes its open sheet or returns to the market first; only when it
+                // has nothing left to close does Back leave (the engine keeps scanning).
+                if (!::web.isInitialized) {
+                    moveTaskToBack(true)
+                    return
+                }
+                web.evaluateJavascript("Boolean(window.__obscanBack && window.__obscanBack())") { handled ->
+                    if (handled != "true") moveTaskToBack(true)
+                }
             }
         })
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

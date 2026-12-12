@@ -119,7 +119,7 @@ def create_app(
         send_task = asyncio.create_task(sender())
         try:
             await socket.send_text(json.dumps(controller.hello()))
-            await socket.send_text(json.dumps(controller.runtime.overview_message()))
+            await socket.send_text(json.dumps(controller.runtime.pulse_message(with_paths=True)))
             while True:
                 await socket.receive_text()  # we only listen to notice disconnects
         except WebSocketDisconnect:

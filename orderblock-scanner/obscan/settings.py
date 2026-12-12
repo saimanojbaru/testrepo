@@ -22,9 +22,14 @@ BROKERS = ("upstox", "kite")
 # Broker tokens die overnight: Upstox at 03:30 IST, Kite at 06:00 IST.
 TOKEN_RESET_MIN = {"upstox": 3 * 60 + 30, "kite": 6 * 60}
 DEFAULT_REDIRECT = "https://127.0.0.1/obscan-login"
+# A spread of liquid F&O stocks across sectors, so breadth, sector chips and ranks mean something.
 DEFAULT_LIVE_SYMBOLS = (
     "RELIANCE", "HDFCBANK", "ICICIBANK", "SBIN", "INFY", "TCS", "AXISBANK", "KOTAKBANK",
     "BHARTIARTL", "ITC", "LT", "BAJFINANCE", "MARUTI", "TMPV", "SUNPHARMA", "HINDUNILVR",
+    "WIPRO", "HCLTECH", "TECHM", "BANKBARODA", "PNB", "CANBK", "TATASTEEL", "JSWSTEEL",
+    "HINDALCO", "VEDL", "ONGC", "BPCL", "NTPC", "POWERGRID", "TATAPOWER", "CIPLA",
+    "DRREDDY", "EICHERMOT", "M&M", "BAJAJ-AUTO", "TVSMOTOR", "HAL", "BEL", "DLF",
+    "TITAN", "ASIANPAINT", "NESTLEIND", "ULTRACEMCO", "ADANIPORTS", "ANGELONE", "BSE",
 )
 FILE_MODE = 0o600
 

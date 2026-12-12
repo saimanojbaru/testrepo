@@ -38,6 +38,7 @@ ARROW = {"bull": "▲", "bear": "▼"}
 HELP = (
     "obscan commands:\n"
     "/status - feed and scanner state\n"
+    "/picks - best setups right now, with entry, stop and target\n"
     "/near - symbols trading in or near a zone\n"
     "/zones SYMBOL - active zones for one symbol\n"
     "/score N - only alert on zones scoring N or more\n"
@@ -85,7 +86,8 @@ def detect_chats(client: TelegramClient) -> list[dict[str, str]]:
 
 
 def format_alert(alert: dict[str, Any]) -> str:
-    return f"{ARROW.get(alert.get('direction', ''), '•')} {alert['time']} {alert['symbol']}: {alert['text']}"
+    line = f"{ARROW.get(alert.get('direction', ''), '•')} {alert['time']} {alert['symbol']}: {alert['text']}"
+    return f"{line}\n{alert['plan']}" if alert.get("plan") else line
 
 
 def wanted(alert: dict[str, Any], min_score: int) -> bool:
@@ -146,7 +148,8 @@ class TelegramBot:
         command, *args = text.split()
         command = command.split("@", 1)[0].lower()
         handlers: dict[str, Callable[[list[str]], str]] = {
-            "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/near": self._near,
+            "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/picks": self._picks,
+            "/near": self._near,
             "/zones": self._zones, "/score": self._score, "/mute": self._mute, "/unmute": self._unmute,
         }
         handler = handlers.get(command)
@@ -163,6 +166,22 @@ class TelegramBot:
         lines.append(f"Alert score: {self.min_score}+")
         if self._clock() < self.muted_until:
             lines.append(f"Muted until {fmt_ist(int(self.muted_until))}")
+        return "\n".join(lines)
+
+    def _picks(self, _args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        pulse = rt.pulse_message()
+        tiles = {t["symbol"]: t for t in pulse["tiles"]}
+        b = pulse["breadth"]
+        lines = [f"Breadth {b['up']} up / {b['down']} down of {b['n']}"]
+        for symbol in pulse["picks"]:
+            t = tiles[symbol]
+            s = t["setup"]
+            lines.append(f"{ARROW.get(s['bias'], '•')} {symbol} {t['price']:.2f} grade {s['grade']}: {s['action']}")
+        if len(lines) == 1:
+            lines.append("No graded setup is in or near its zone right now.")
         return "\n".join(lines)
 
     def _near(self, _args: list[str]) -> str:

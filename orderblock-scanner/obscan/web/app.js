@@ -1,222 +1,166 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
+import { renderCard } from "./card.js";
+import { tweenNumber } from "./fx.js";
+import { MarketView, esc, fmtPx } from "./market.js";
 import { wireSettings } from "./settings.js";
+import { SinceChart } from "./since.js";
 import { api, isNative, subscribe } from "./transport.js";
 
-const NEAR_PCT = 0.35;
-const FACTOR_LABELS = {
-  displacement: "Displacement", fvg: "Fair value gap", volume: "Volume", delta: "Buy/sell delta",
-  sweep: "Liquidity sweep", htf: "HTF trend", freshness: "Freshness",
-};
-const STATUS_RANK = { in_demand: 0, in_supply: 0, near_demand: 1, near_supply: 1, "": 2 };
+const PHONE = window.matchMedia("(max-width: 900px)");
+const SESSION_OPEN_MIN = 9 * 60 + 15;
+const SWIPE_CLOSE_PX = 80;
 
 const state = {
-  meta: null,
-  tf: 5,
-  minScore: 40,
-  selected: null,
-  rows: [],
-  frames: null,
-  price: null,
-  alerts: [],
-  notify: false,
-  search: "",
+  meta: null, tf: 5, selected: null, frames: null, price: null, alerts: [], unseen: 0,
+  tiles: {}, count: 0, sheetOpen: false,
 };
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmt = (n, d = 2) => (n === null || n === undefined ? "—" : Number(n).toFixed(d));
-const istTime = (t, withDate = false) => {
-  const d = new Date((t + IST_OFFSET) * 1000).toISOString();
-  return withDate ? `${d.slice(0, 10)} ${d.slice(11, 16)}` : d.slice(11, 16);
-};
-const scoreClass = (s) => (s >= 70 ? "hi" : s >= 50 ? "mid" : "lo");
-
-function distancePct(z, price) {
-  if (price >= z.bottom && price <= z.top) return 0;
-  if (z.direction === "bull") return (price - (price > z.top ? z.top : z.bottom)) / price * 100;
-  return ((price < z.bottom ? z.bottom : z.top) - price) / price * 100;
-}
+const istClock = (t) => new Date((t + IST_OFFSET) * 1000).toISOString().slice(11, 19);
+const minuteOf = (ts) => Math.floor(((ts + IST_OFFSET) % 86400) / 60) - SESSION_OPEN_MIN;
 
 const chart = new ZoneChart($("chart"));
+const market = new MarketView({
+  tiles: $("tiles"), picks: $("picks"), sectors: $("sectors"),
+  bUp: $("bUp"), bDown: $("bDown"), bUpBar: $("bUpBar"), bDownBar: $("bDownBar"),
+}, (symbol) => select(symbol, true));
+const since = new SinceChart($("sinceCanvas"), (symbol) => select(symbol, true));
 
-// ----- scanner table ------------------------------------------------------------------
-function nearestQualified(row, direction) {
-  const zones = (row.zones || []).filter((z) => z.direction === direction && z.score >= state.minScore);
-  return zones.sort((a, b) => Math.abs(a.dist) - Math.abs(b.dist))[0] || null;
+// ----- selection, card, sheet ------------------------------------------------------------
+function select(symbol, fromUser = false) {
+  if (!symbol) return;
+  const changed = symbol !== state.selected;
+  state.selected = symbol;
+  market.setSelected(symbol);
+  since.selected = symbol;
+  since.draw();
+  renderCards();
+  if (fromUser && PHONE.matches) openSheet();
+  if (changed) {
+    state.frames = null;
+    loadChart();
+  }
 }
 
-function rowStatus(demand, supply) {
-  if (demand && demand.dist === 0) return "in_demand";
-  if (supply && supply.dist === 0) return "in_supply";
-  if (demand && demand.dist > 0 && demand.dist <= NEAR_PCT) return "near_demand";
-  if (supply && supply.dist > 0 && supply.dist <= NEAR_PCT) return "near_supply";
-  return "";
+function renderCards() {
+  const t = state.tiles[state.selected];
+  renderCard($("cardDesk"), t, state.count);
+  if (state.sheetOpen || !PHONE.matches) renderCard($("cardSheet"), t, state.count);
 }
 
-function zoneCell(z) {
-  if (!z) return '<span class="muted">—</span>';
-  const where = z.dist === 0 ? "<b>IN</b>" : `${fmt(z.dist)}%`;
-  return `<span class="zcell">${where}<span class="score ${scoreClass(z.score)}">${z.score}</span>`
-    + `<span class="muted">${z.tf}m</span></span>`;
+function openSheet() {
+  state.sheetOpen = true;
+  renderCard($("cardSheet"), state.tiles[state.selected], state.count);
+  $("sheet").classList.add("open");
+  $("sheet").setAttribute("aria-hidden", "false");
 }
 
-function trendCell(trends) {
-  const arrows = Object.entries(trends || {}).map(([tf, t]) => {
-    const cls = t === "up" ? "up" : t === "down" ? "down" : "muted";
-    const glyph = t === "up" ? "▲" : t === "down" ? "▼" : "•";
-    return `<span class="${cls}" title="${tf}m trend: ${t}">${glyph}</span>`;
+function closeSheet() {
+  state.sheetOpen = false;
+  $("sheet").classList.remove("open");
+  $("sheet").setAttribute("aria-hidden", "true");
+  $("sheet").querySelector(".sheet-body").style.transform = "";
+}
+
+function wireSheet() {
+  const sheet = $("sheet");
+  const body = sheet.querySelector(".sheet-body");
+  sheet.addEventListener("click", (e) => {
+    if (e.target.closest("[data-close]")) closeSheet();
+    const chartBtn = e.target.closest("[data-chart]");
+    if (chartBtn) { closeSheet(); showView("chart"); }
   });
-  return arrows.join(" ");
+  $("cardDesk").addEventListener("click", (e) => {
+    if (e.target.closest("[data-chart]")) $("chart").scrollIntoView({ behavior: "smooth" });
+  });
+  let startY = null;
+  const grab = sheet.querySelector(".grab");
+  grab.addEventListener("pointerdown", (e) => { startY = e.clientY; grab.setPointerCapture(e.pointerId); });
+  grab.addEventListener("pointermove", (e) => {
+    if (startY === null) return;
+    body.style.transform = `translateY(${Math.max(0, e.clientY - startY)}px)`;
+  });
+  grab.addEventListener("pointerup", (e) => {
+    const dy = startY === null ? 0 : e.clientY - startY;
+    startY = null;
+    if (dy > SWIPE_CLOSE_PX) closeSheet(); else body.style.transform = "";
+  });
 }
 
-function renderTable() {
-  const term = state.search.trim().toUpperCase();
-  const prepared = state.rows
-    .filter((r) => !term || r.symbol.includes(term))
-    .map((r) => {
-      const demand = nearestQualified(r, "bull");
-      const supply = nearestQualified(r, "bear");
-      const near = Math.min(...[demand, supply].filter(Boolean).map((z) => Math.abs(z.dist)), 99);
-      return { r, demand, supply, status: rowStatus(demand, supply), near };
-    })
-    .sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || a.near - b.near);
-  $("scanTable").querySelector("tbody").innerHTML = prepared.map(({ r, demand, supply, status }) => {
-    const chg = r.change_pct;
-    const chgCls = chg > 0 ? "up" : chg < 0 ? "down" : "muted";
-    const sel = r.symbol === state.selected ? " selected" : "";
-    return `<tr data-symbol="${esc(r.symbol)}" class="${status}${sel}">
-      <td><b>${esc(r.symbol)}</b></td>
-      <td class="num">${fmt(r.price)}</td>
-      <td class="num ${chgCls}">${chg === null ? "—" : fmt(chg)}</td>
-      <td>${trendCell(r.trends)}</td>
-      <td>${zoneCell(demand)}</td>
-      <td>${zoneCell(supply)}</td></tr>`;
-  }).join("") || '<tr><td colspan="6" class="empty">Waiting for data…</td></tr>';
+// Android back button: close the sheet, then return to the market, then leave the app.
+window.__obscanBack = () => {
+  if (state.sheetOpen) { closeSheet(); return true; }
+  if (document.body.dataset.view !== "market") { showView("market"); return true; }
+  return false;
+};
+
+function showView(view) {
+  document.body.dataset.view = view;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  if (view === "side") { state.unseen = 0; paintAlertBadge(); }
+  if (view === "chart" && !state.frames) loadChart();
 }
 
-// ----- zone detail ---------------------------------------------------------------------
-function maxPoints() {
-  const w = state.meta?.weights || {};
-  const total = Object.values(w).reduce((a, b) => a + b, 0) || 1;
-  return Object.fromEntries(Object.entries(w).map(([k, v]) => [k, (v * 100) / total]));
-}
-
-function renderZones() {
-  const box = $("zoneList");
-  if (!state.frames || state.price === null) {
-    box.innerHTML = '<div class="empty">Select a symbol.</div>';
-    return;
-  }
-  const price = state.price;
-  const caps = maxPoints();
-  const zones = state.frames.zones
-    .filter((z) => z.state === "broken" || z.score >= state.minScore)
-    .map((z) => ({ ...z, dist: distancePct(z, price) }))
-    .sort((a, b) => (a.state === "broken") - (b.state === "broken") || Math.abs(a.dist) - Math.abs(b.dist));
-  if (!zones.length) {
-    box.innerHTML = `<div class="empty">No zones at score ≥ ${state.minScore}.</div>`;
-    return;
-  }
-  box.innerHTML = zones.map((z) => {
-    const side = z.direction === "bull" ? "Demand" : "Supply";
-    const distal = z.direction === "bull" ? z.bottom : z.top;
-    const riskPct = Math.abs(price - distal) / price * 100;
-    const where = z.state === "broken" ? `broken ${istTime(z.broken_time)}` : z.dist === 0 ? "price inside" : `${fmt(z.dist)}% away`;
-    const factors = Object.entries(z.factors).map(([k, pts]) => {
-      const cap = caps[k] || 1;
-      return `<span>${FACTOR_LABELS[k] || k}</span><span class="bar"><i style="width:${Math.min(100, (pts / cap) * 100)}%"></i></span><span>${fmt(pts, 1)}</span>`;
-    }).join("");
-    return `<div class="zone ${z.direction} ${z.state}">
-      <div class="row"><span><span class="tag ${z.direction}">${z.tf}m ${side}</span> ${fmt(z.bottom)} – ${fmt(z.top)}</span>
-        <span class="score ${scoreClass(z.score)}">${z.score}</span></div>
-      <div class="meta">${esc(z.kind)} · ${esc(z.state)}${z.touches ? ` · ${z.touches} touch` : ""} · ${where}</div>
-      <div class="meta">Invalid on a close ${z.direction === "bull" ? "below" : "above"} ${fmt(distal)}
-        (${fmt(riskPct)}% from price) · formed ${istTime(z.ob_time, true)}</div>
-      <div class="factors">${factors}</div></div>`;
-  }).join("");
-}
-
-// ----- alerts ----------------------------------------------------------------------------
-function renderAlerts() {
-  const shown = state.alerts.filter((a) => a.score === undefined || a.score >= state.minScore);
-  $("alerts").innerHTML = shown.slice(0, 120).map((a) =>
-    `<div class="alert ${esc(a.severity)}" data-symbol="${esc(a.symbol)}">
-      <span class="t">${esc(a.time)}</span><span class="s ${a.direction === "bull" ? "up" : "down"}">${esc(a.symbol)}</span>${esc(a.text)}</div>`
-  ).join("") || '<div class="empty">No alerts yet.</div>';
-}
-
-let audio;
-function beep() {
-  try {
-    audio = audio || new AudioContext();
-    const osc = audio.createOscillator();
-    const gain = audio.createGain();
-    osc.frequency.value = 880;
-    gain.gain.value = 0.05;
-    osc.connect(gain).connect(audio.destination);
-    osc.start();
-    osc.stop(audio.currentTime + 0.15);
-  } catch (err) {
-    // audio is optional; browsers may block it until a user gesture
-  }
-}
-
-function onAlert(alert) {
-  state.alerts.unshift(alert);
-  state.alerts.length = Math.min(state.alerts.length, 300);
-  renderAlerts();
-  const worthy = alert.severity === "high" && (alert.score === undefined || alert.score >= state.minScore);
-  if (state.notify && worthy) {
-    beep();
-    if ("Notification" in window && Notification.permission === "granted") {
-      new Notification(`${alert.symbol} · ${alert.tf}m`, { body: alert.text, tag: `${alert.symbol}-${alert.kind}` });
-    }
-  }
-}
-
-// ----- chart -------------------------------------------------------------------------------
+// ----- chart ---------------------------------------------------------------------------------
 let chartRequest = 0;
 async function loadChart() {
   if (!state.selected) return;
   const request = ++chartRequest;
   const res = await api("GET", `/api/chart/${encodeURIComponent(state.selected)}?tf=${state.tf}&limit=600`);
   if (!res.ok || request !== chartRequest) return;
-  const data = res.body;
-  state.frames = data;
-  state.price = data.price;
-  chart.load(data.bars, state.tf);
-  chart.setStructure(data, state.minScore, data.price);
-  $("chartTitle").textContent = `${state.selected} · ${state.tf}m`;
-  updateTrendPill(data.trend);
-  renderZones();
+  state.frames = res.body;
+  state.price = res.body.price;
+  chart.load(res.body.bars, state.tf);
+  chart.setStructure(res.body, 0, res.body.price);
+  paintChartHead();
 }
 
-function updateTrendPill(trend) {
-  const pill = $("chartTrend");
-  pill.textContent = `structure: ${trend}`;
-  pill.className = `pill ${trend === "up" ? "up" : trend === "down" ? "down" : ""}`;
+function paintChartHead() {
+  const t = state.tiles[state.selected];
+  $("chartTitle").textContent = t ? t.name : state.selected || "—";
+  tweenNumber($("chartPrice"), state.price ?? t?.price, fmtPx);
+  const trend = state.frames?.trend;
+  $("chartTrend").textContent = trend ? `${state.tf}m ${trend}` : "";
+  $("chartTrend").className = `pill ${trend === "up" ? "up" : trend === "down" ? "down" : ""}`;
+  chart.setPlan(t?.setup);
+  const s = t?.setup;
+  $("planStrip").innerHTML = s ? `<span class="grade g${s.grade}">${s.grade === "-" ? "·" : s.grade}</span>${esc(s.action)}` : "";
 }
 
-function showView(view) {
-  document.body.dataset.view = view;
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+function buildTfSeg(timeframes) {
+  $("tfSeg").innerHTML = timeframes.map((tf) => `<button type="button" data-tf="${tf}" class="${tf === state.tf ? "on" : ""}">${tf}m</button>`).join("");
 }
 
-function select(symbol, fromUser = false) {
-  if (fromUser && window.matchMedia("(max-width: 900px)").matches) showView("chart");
-  if (!symbol || symbol === state.selected) return;
-  state.selected = symbol;
-  state.frames = null;
-  renderTable();
-  loadChart();
+// ----- alerts --------------------------------------------------------------------------------
+function renderAlerts() {
+  $("alerts").innerHTML = state.alerts.slice(0, 120).map((a) => `
+    <button class="alert ${esc(a.severity)}" data-symbol="${esc(a.symbol)}">
+      <span class="a-top"><b class="${a.direction === "bull" ? "up" : "down"}">${esc(a.symbol)}</b>
+        ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}<span class="t">${esc(a.time)}</span></span>
+      <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
+    </button>`).join("") || '<div class="empty">No alerts yet. Zone touches, sweeps and breakouts land here with their plan.</div>';
 }
 
-// ----- websocket -----------------------------------------------------------------------------
+function paintAlertBadge() {
+  const badge = $("alertBadge");
+  badge.hidden = state.unseen === 0;
+  badge.textContent = state.unseen > 9 ? "9+" : String(state.unseen);
+}
+
+function onAlert(alert) {
+  state.alerts.unshift(alert);
+  state.alerts.length = Math.min(state.alerts.length, 300);
+  if (document.body.dataset.view !== "side" && alert.severity === "high") state.unseen += 1;
+  paintAlertBadge();
+  renderAlerts();
+}
+
+// ----- live messages ---------------------------------------------------------------------------
 function setBadge(meta, status, error, feedError) {
   const badge = $("feedBadge");
-  const label = meta?.simulated ? "SIMULATED DATA" : (meta?.feed || "").toUpperCase();
+  const label = meta?.simulated ? "PRACTICE DATA" : (meta?.feed || "").toUpperCase();
   const problem = error || feedError;
-  badge.textContent = problem ? `${label} · ${problem}` : `${label} · ${status}`;
+  badge.textContent = problem ? `${label} · ${problem}` : status === "live" ? label : `${label} · ${status}`;
   badge.title = badge.textContent;
   badge.className = `badge ${problem ? "error" : meta?.simulated ? "sim" : status === "live" ? "live" : ""}`;
 }
@@ -226,14 +170,28 @@ function applyMeta(meta) {
   state.meta = meta;
   if (changed) {
     if (!meta.timeframes.includes(state.tf)) state.tf = meta.timeframes[0];
-    $("tfSelect").innerHTML = meta.timeframes.map((tf) => `<option value="${tf}">${tf}m</option>`).join("");
-    $("tfSelect").value = String(state.tf);
+    buildTfSeg(meta.timeframes);
   }
   if (state.selected && !meta.symbols.includes(state.selected)) {
     state.selected = null;
     state.frames = null;
   }
   setBadge(meta, meta.status, meta.error, meta.feed_error);
+}
+
+function onPulse(msg) {
+  state.tiles = Object.fromEntries(msg.tiles.map((t) => [t.symbol, t]));
+  state.count = msg.breadth.n;
+  document.body.classList.toggle("warming", msg.status !== "live" && msg.status !== "ended");
+  setBadge(state.meta, msg.status, msg.error, msg.feed_error);
+  if (msg.ts) $("clock").textContent = istClock(msg.ts);
+  market.update(msg);
+  if (msg.paths) since.paths = msg.paths;
+  since.visible = market.visibleSet();
+  since.setLive(msg.tiles, minuteOf);
+  if (!state.selected && msg.tiles.length) select(msg.picks[0] || market.tiles[0]?.symbol);
+  renderCards();
+  if (state.frames) paintChartHead();
 }
 
 function handle(msg) {
@@ -244,17 +202,14 @@ function handle(msg) {
       renderAlerts();
       if (state.selected) loadChart();
       break;
-    case "overview":
-      state.rows = msg.rows;
-      setBadge(state.meta, msg.status, msg.error, msg.feed_error);
-      if (!state.selected && msg.rows.length) select(msg.rows[0].symbol);
-      renderTable();
+    case "pulse":
+      onPulse(msg);
       break;
     case "ticks":
       for (const item of msg.items) {
-        if (item.ts) $("dataTime").textContent = `data ${istTime(item.ts, true)} IST`;
         if (item.symbol !== state.selected) continue;
         state.price = item.price;
+        tweenNumber($("chartPrice"), item.price, fmtPx);
         const bar = item.forming[String(state.tf)];
         if (bar && state.frames) chart.update(bar);
       }
@@ -265,9 +220,8 @@ function handle(msg) {
     case "structure":
       if (msg.symbol === state.selected && state.frames) {
         state.frames = { ...state.frames, ...msg.frames[String(state.tf)] };
-        chart.setStructure(state.frames, state.minScore, state.price);
-        updateTrendPill(state.frames.trend);
-        renderZones();
+        chart.setStructure(state.frames, 0, state.price);
+        paintChartHead();
       }
       break;
     case "alert":
@@ -278,37 +232,35 @@ function handle(msg) {
   }
 }
 
-function connect() {
-  subscribe(handle, (up) => $("connDot").classList.toggle("ok", up));
-}
-
-// ----- controls -------------------------------------------------------------------------------
+// ----- controls ----------------------------------------------------------------------------------
 function wireControls() {
-  $("tfSelect").addEventListener("change", (e) => { state.tf = Number(e.target.value); loadChart(); });
-  $("minScore").addEventListener("input", (e) => {
-    state.minScore = Number(e.target.value);
-    $("minScoreOut").textContent = state.minScore;
-    renderTable();
-    renderZones();
-    renderAlerts();
-    if (state.frames) chart.setStructure(state.frames, state.minScore, state.price);
-  });
-  $("search").addEventListener("input", (e) => { state.search = e.target.value; renderTable(); });
-  $("scanTable").addEventListener("click", (e) => select(e.target.closest("tr[data-symbol]")?.dataset.symbol, true));
-  $("alerts").addEventListener("click", (e) => select(e.target.closest("[data-symbol]")?.dataset.symbol, true));
   $("tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) showView(v); });
-  $("notifyBtn").addEventListener("click", async () => {
-    state.notify = !state.notify;
-    if (state.notify && "Notification" in window && Notification.permission === "default") {
-      await Notification.requestPermission();
-    }
-    $("notifyBtn").classList.toggle("on", state.notify);
-    $("notifyBtn").textContent = state.notify ? "Alerts on" : "Enable alerts";
-    if (state.notify) beep();
+  $("chartBack").addEventListener("click", () => showView("market"));
+  $("sortSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sort]");
+    if (!b) return;
+    $("sortSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    market.setSort(b.dataset.sort);
   });
+  $("search").addEventListener("input", (e) => {
+    market.setSearch(e.target.value);
+    since.visible = market.visibleSet();
+    since.draw();
+  });
+  $("sectors").addEventListener("click", () => setTimeout(() => { since.visible = market.visibleSet(); since.draw(); }));
+  $("tfSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tf]");
+    if (!b) return;
+    state.tf = Number(b.dataset.tf);
+    buildTfSeg(state.meta.timeframes);
+    loadChart();
+  });
+  $("alerts").addEventListener("click", (e) => select(e.target.closest("[data-symbol]")?.dataset.symbol, true));
+  wireSheet();
 }
 
 async function init() {
+  document.body.classList.add("warming");
   let res = await api("GET", "/api/meta");
   while (!res.ok) {  // the engine may still be starting (app launch)
     $("feedBadge").textContent = "starting…";
@@ -317,14 +269,11 @@ async function init() {
   }
   state.tf = res.body.timeframes[0];
   applyMeta(res.body);
-  showView("scanner");
   wireControls();
   wireSettings();
-  if (isNative) $("notifyBtn").hidden = true;  // the app raises system notifications itself
-  renderTable();
-  renderZones();
+  document.body.classList.toggle("native", isNative);
   renderAlerts();
-  connect();
+  subscribe(handle, (up) => $("connDot").classList.toggle("ok", up));
 }
 
 init();

@@ -67,7 +67,7 @@ export function subscribe(onMessage, onConnection) {
     window.__obscanPush = (text) => onMessage(JSON.parse(text));
     onConnection(true);
     api("GET", "/api/hello").then((r) => r.ok && onMessage(r.body));
-    api("GET", "/api/overview").then((r) => r.ok && onMessage(r.body));
+    api("GET", "/api/pulse?paths=1").then((r) => r.ok && onMessage(r.body));
     bridge.ready();
     return;
   }

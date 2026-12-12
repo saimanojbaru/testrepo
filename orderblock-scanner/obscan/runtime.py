@@ -18,6 +18,7 @@ from typing import Any
 from .config import ScannerConfig
 from .engine import Scanner
 from .feeds.base import Feed, FeedEvent
+from .insights import Setup, build_setup
 from .models import (
     Bar,
     BarClosed,
@@ -28,6 +29,7 @@ from .models import (
     Tick,
     ZoneEvent,
 )
+from .pulse import snapshot
 from .serialize import (
     alert_for,
     bar_dict,
@@ -37,7 +39,8 @@ from .serialize import (
 
 log = logging.getLogger(__name__)
 TICK_PUSH_SEC = 0.25
-OVERVIEW_PUSH_SEC = 1.0
+PULSE_PUSH_SEC = 1.0
+PATHS_PUSH_SEC = 15.0
 CLIENT_QUEUE = 2000
 WARMUP_YIELD_EVERY = 2000
 
@@ -109,6 +112,7 @@ class Runtime:
         self._structure_dirty: set[str] = set()
         self._clock_offset = 0.0  # exchange time minus local time
         self._latest_tick_ts = 0
+        self.setups: dict[str, Setup] = {}
 
     async def run(self) -> None:
         try:
@@ -157,6 +161,7 @@ class Runtime:
             self._structure_dirty.add(symbol)
         alert = alert_for(ev, self.alert_score)
         if alert:
+            alert = self._with_plan(alert)
             self.alerts.append(alert)
             self.hub.broadcast({"type": "alert", "alert": alert})
             for sink in self.sinks:
@@ -164,6 +169,21 @@ class Runtime:
                     sink(alert)
                 except Exception:  # a broken notifier must not stop the scanner
                     log.exception("alert sink failed")
+
+    def _with_plan(self, alert: dict[str, Any]) -> dict[str, Any]:
+        """A touch alert carries the trade plan when the touched zone is the setup's entry zone."""
+        if alert["kind"] != "zone_touched":
+            return alert
+        engine = self.scanner.engines.get(alert["symbol"])
+        if engine is None:
+            return alert
+        setup = build_setup(engine)
+        self.setups[engine.symbol] = setup
+        if setup.zone is None or setup.zone.id != alert.get("zone_id") or setup.stop is None:
+            return alert
+        target = f", target {setup.targets[0]:.2f} (1:{setup.rr:.1f})" if setup.targets and setup.rr else ""
+        plan = f"Grade {setup.grade} · stop {setup.stop:.2f}{target}"
+        return {**alert, "grade": setup.grade, "plan": plan}
 
     async def _wall_clock(self) -> None:
         """Close bars on time for quiet symbols. The clock follows exchange timestamps, so a
@@ -176,8 +196,9 @@ class Runtime:
         return int(time.time() + self._clock_offset)
 
     async def pump(self) -> None:
-        """Throttled pushes: forming candles 4x/second, overview once a second."""
-        last_overview = 0.0
+        """Throttled pushes: forming candles 4x/second, the market pulse once a second and the
+        since-the-open paths every 15 seconds."""
+        last_pulse = last_paths = 0.0
         while True:
             await asyncio.sleep(TICK_PUSH_SEC)
             if self.hub.size == 0:
@@ -186,9 +207,20 @@ class Runtime:
                 continue
             self.flush_dirty()
             now = time.monotonic()
-            if now - last_overview >= OVERVIEW_PUSH_SEC:
-                last_overview = now
-                self.hub.broadcast(self.overview_message())
+            if now - last_pulse >= PULSE_PUSH_SEC:
+                last_pulse = now
+                paths = now - last_paths >= PATHS_PUSH_SEC
+                if paths:
+                    last_paths = now
+                self.hub.broadcast(self.pulse_message(with_paths=paths))
+
+    def refresh_setups(self) -> dict[str, Setup]:
+        self.setups = {s: build_setup(e) for s, e in self.scanner.engines.items()}
+        return self.setups
+
+    def pulse_message(self, with_paths: bool = False) -> dict[str, Any]:
+        return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error,
+                **snapshot(self.scanner, self.refresh_setups(), with_paths)}
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes

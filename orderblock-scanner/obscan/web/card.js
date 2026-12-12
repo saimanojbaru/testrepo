@@ -1,0 +1,134 @@
+// The decision card: one stock's plan in the order a trader reads it.
+// Side, grade, the action sentence, a price ladder (stop / zone / entry / price / targets),
+// the checklist behind the grade and the numbers that matter for an options entry.
+// The layout is built once per stock/state; live numbers are patched in place every second,
+// so buttons never disappear under a finger and nothing re-animates.
+import { STATE_TEXT, esc, fmtPct, fmtPx } from "./market.js";
+import { sparkPath, sparkZero, tweenNumber } from "./fx.js";
+
+const GRADE_NOTE = "Grade from 13 months of NSE 1-minute data, 18,394 zone touches: A averaged +0.16R, "
+  + "B +0.07R, C +0.02R per trade over random entries, before costs and option effects.";
+
+export function renderCard(host, t, count) {
+  if (!t) {
+    host._key = null;
+    host.innerHTML = '<div class="empty">Tap a stock to see its plan.</div>';
+    return;
+  }
+  const s = t.setup;
+  const key = [t.symbol, s.bias, s.state, s.grade, s.zone?.id, s.targets.length,
+    s.checks.map((c) => c.ok).join(), s.reasons.join()].join("|");
+  if (host._key !== key) {
+    const animate = host._symbol !== t.symbol;
+    host.innerHTML = shell(t, animate);
+    host._key = key;
+    host._symbol = t.symbol;
+  }
+  fill(host, t, count);
+}
+
+function shell(t, animate) {
+  const s = t.setup;
+  const bull = s.bias === "bull";
+  const side = s.bias === "neutral" ? "NO SIDE" : bull ? "BULLISH" : "BEARISH";
+  const hasPlan = s.entry != null && s.stop != null;
+  return `
+    <div class="card ${s.bias}${animate ? " enter" : ""}">
+      <div class="c-head">
+        <div><b class="c-name">${esc(t.name)}</b><small>${esc(t.sector)}</small></div>
+        <button class="icon c-close" type="button" data-close aria-label="close">✕</button>
+      </div>
+      <div class="c-price"><span class="num big" data-k="price"></span><span class="num" data-k="chg"></span>
+        <small data-k="move"></small></div>
+      <div class="c-tags"><span class="bias-tag ${s.bias}">${side}</span>
+        ${s.grade !== "-" ? `<span class="grade g${s.grade}">Grade ${s.grade}</span>` : ""}
+        <span class="state s-${s.state}">${STATE_TEXT[s.state] || ""}</span><small data-k="rank"></small></div>
+      <p class="c-action" data-k="action"></p>
+      ${hasPlan ? '<div class="ladder" data-k="ladder"></div>' : ""}
+      <div class="c-grid">
+        ${hasPlan ? cell("Entry", "entry") + cell("Stop", "stop", "down") + cell("Target 1", "t1", "up")
+          + cell("Target 2", "t2", "up") + cell("Risk : reward", "rr") + cell("Risk", "risk") : ""}
+        ${cell("VWAP", "vwap")}${cell("Day range", "range")}
+        ${cell("Zone", "zone")}${cell("Options", "opt")}
+      </div>
+      ${checks(s)}
+      <div class="c-why">${s.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
+      <div class="c-spark"><small>Today from the open</small><svg viewBox="0 0 100 40" preserveAspectRatio="none">
+        <line x1="0" x2="100" class="zero"/><path/></svg></div>
+      <button class="primary c-chart" type="button" data-chart="${esc(t.symbol)}">Open chart with plan</button>
+    </div>`;
+}
+
+const cell = (label, k, cls = "") => `<div class="cell"><small>${label}</small><b class="num ${cls}" data-k="${k}"></b></div>`;
+
+function fill(host, t, count) {
+  const s = t.setup;
+  const set = (k, html) => { const el = host.querySelector(`[data-k="${k}"]`); if (el && el._h !== html) { el.innerHTML = html; el._h = html; } };
+  const priceEl = host.querySelector('[data-k="price"]');
+  if (priceEl) tweenNumber(priceEl, t.price, fmtPx);
+  set("chg", fmtPct(t.chg));
+  host.querySelector('[data-k="chg"]')?.setAttribute("class", `num ${t.chg >= 0 ? "up" : "down"}`);
+  set("move", t.move == null ? "" : `${fmtPct(t.move)} from open`);
+  set("rank", t.rank ? `#${t.rank} of ${count} by strength` : "");
+  set("action", esc(s.action));
+  set("entry", fmtPx(s.entry));
+  set("stop", fmtPx(s.stop));
+  set("t1", fmtPx(s.targets[0]));
+  set("t2", fmtPx(s.targets[1]));
+  set("rr", s.rr ? `1 : ${s.rr.toFixed(1)}` : "—");
+  set("risk", riskPct(s, t.price));
+  const vwapWord = t.above_vwap == null ? "" : t.above_vwap ? "above" : "below";
+  set("vwap", `${fmtPx(t.vwap)} <small>${vwapWord}</small>`);
+  set("range", `${fmtPx(t.low)} – ${fmtPx(t.high)}`);
+  set("zone", s.zone ? `${s.zone.tf}m · score ${s.zone.score} · ${esc(s.zone.state)}` : "—");
+  set("opt", s.bias === "neutral" ? "wait" : s.bias === "bull" ? "calls (CE)" : "puts (PE)");
+  set("ladder", ladder(t));
+  paintSpark(host, t);
+}
+
+function riskPct(s, price) {
+  if (s.entry == null || s.stop == null || !price) return "—";
+  return `${(Math.abs(s.entry - s.stop) / price * 100).toFixed(2)}% of price`;
+}
+
+function checks(s) {
+  if (!s.checks.length) return "";
+  const rows = s.checks.map((c) => {
+    const mark = c.ok === null ? "·" : c.ok ? "✓" : "✕";
+    return `<li class="${c.ok === null ? "na" : c.ok ? "ok" : "no"}"><i>${mark}</i>${esc(c.label)}</li>`;
+  }).join("");
+  return `<div class="c-checks"><div class="c-sub">Why grade ${s.grade}</div><ul>${rows}</ul>
+    <small class="note">${GRADE_NOTE}</small></div>`;
+}
+
+/** A vertical price ladder: where price sits between stop, zone, entry and targets. */
+function ladder(t) {
+  const s = t.setup;
+  if (s.entry == null || s.stop == null || t.price == null) return "";
+  const marks = [
+    { p: s.stop, label: "stop", cls: "stop" },
+    { p: s.entry, label: "entry", cls: "entry" },
+    { p: t.price, label: "now", cls: "now" },
+    ...s.targets.map((p, i) => ({ p, label: `T${i + 1}`, cls: "tgt" })),
+  ];
+  const prices = [...marks.map((m) => m.p), s.zone?.top, s.zone?.bottom].filter((p) => p != null);
+  const lo = Math.min(...prices);
+  const hi = Math.max(...prices);
+  const pos = (p) => (hi === lo ? 50 : ((p - lo) / (hi - lo)) * 100).toFixed(1);
+  const band = s.zone ? `<div class="l-zone ${s.zone.direction}" style="bottom:${pos(s.zone.bottom)}%;
+    height:${Math.max(2, pos(s.zone.top) - pos(s.zone.bottom))}%"></div>` : "";
+  const ticks = marks.map((m) => `<div class="l-mark ${m.cls}" style="bottom:${pos(m.p)}%">
+    <span>${m.label}</span><b class="num">${fmtPx(m.p)}</b></div>`).join("");
+  return `<div class="l-rail">${band}</div>${ticks}`;
+}
+
+function paintSpark(host, t) {
+  const path = host.querySelector(".c-spark path");
+  if (!path) return;
+  const z = sparkZero(t.spark, 40);
+  path.setAttribute("d", sparkPath(t.spark, 100, 40));
+  path.setAttribute("class", (t.move || 0) >= 0 ? "up" : "down");
+  const line = host.querySelector(".c-spark line");
+  line.setAttribute("y1", z);
+  line.setAttribute("y2", z);
+}

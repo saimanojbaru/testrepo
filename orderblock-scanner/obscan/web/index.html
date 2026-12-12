@@ -3,65 +3,76 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>obscan · order blocks &amp; liquidity</title>
+  <meta name="theme-color" content="#0b0e13">
+  <title>obscan · live order blocks &amp; decisions</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body data-view="market">
   <header>
-    <div class="brand">obscan <span>order blocks · liquidity · F&amp;O</span></div>
-    <div id="feedBadge" class="badge">connecting…</div>
-    <div class="controls">
-      <label>TF <select id="tfSelect"></select></label>
-      <label>Min score
-        <input id="minScore" type="range" min="0" max="90" step="5" value="40">
-        <output id="minScoreOut">40</output>
-      </label>
-      <button id="notifyBtn" type="button">Enable alerts</button>
-      <button id="settingsBtn" type="button" title="Data feed, broker login, Telegram">⚙ Settings</button>
+    <div class="brand">obscan</div>
+    <div class="live"><span id="connDot" class="dot" title="connection"></span><span id="clock">--:--</span></div>
+    <div id="breadth" class="breadth" title="advancing vs declining (vs yesterday's close)">
+      <span class="b-up">▲ <b id="bUp">0</b></span>
+      <div class="b-bar"><i id="bUpBar"></i><i id="bDownBar"></i></div>
+      <span class="b-down"><b id="bDown">0</b> ▼</span>
     </div>
-    <div class="status"><span id="dataTime">—</span><span id="connDot" class="dot" title="connection"></span></div>
+    <div id="feedBadge" class="badge">connecting…</div>
+    <button id="settingsBtn" class="icon" type="button" title="Data feed, broker login, Telegram" aria-label="settings">⚙</button>
   </header>
 
   <main>
-    <section class="panel scanner">
-      <div class="panel-head">
-        <span>Scanner</span>
-        <input id="search" type="search" placeholder="filter symbols" autocomplete="off">
+    <section class="panel market" aria-label="market">
+      <div id="sectors" class="chips" role="tablist" aria-label="sectors"></div>
+      <div class="since">
+        <div class="since-head"><span>Since the open</span><small id="sinceInfo">every stock's move from 09:15</small></div>
+        <canvas id="sinceCanvas" aria-label="every stock's move since the open"></canvas>
       </div>
-      <div class="table-wrap">
-        <table id="scanTable">
-          <thead>
-            <tr><th>Symbol</th><th class="num">LTP</th><th class="num">Chg%</th><th>Bias</th><th>Demand</th><th>Supply</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
+      <div class="picks-head"><span>Setups now</span><small>graded A/B · in or near the zone</small></div>
+      <div id="picks" class="picks"></div>
+      <div class="tiles-head">
+        <div class="seg" id="sortSeg">
+          <button type="button" data-sort="strength" class="on">Strongest</button>
+          <button type="button" data-sort="setups">Setups</button>
+          <button type="button" data-sort="weakest">Weakest</button>
+        </div>
+        <input id="search" type="search" placeholder="find" autocomplete="off" aria-label="find a symbol">
       </div>
+      <div id="tiles" class="tiles"></div>
     </section>
 
-    <section class="panel chart-panel">
-      <div class="panel-head">
-        <span id="chartTitle">—</span>
+    <section class="panel chart-panel" aria-label="chart">
+      <div class="chart-head">
+        <button id="chartBack" class="icon back" type="button" aria-label="back to market">‹</button>
+        <b id="chartTitle">—</b>
+        <span id="chartPrice" class="num"></span>
+        <div class="seg" id="tfSeg"></div>
         <span id="chartTrend" class="pill"></span>
-        <span class="legend">
-          <i class="sw bull"></i>demand <i class="sw bear"></i>supply <i class="sw broken"></i>broken
-          · ★ fresh · T tested · ½ through midpoint
-        </span>
       </div>
+      <div id="planStrip" class="plan-strip"></div>
       <div id="chart"></div>
+      <div class="legend"><i class="sw bull"></i>demand <i class="sw bear"></i>supply · dashed: entry / stop / targets
+        · dotted: resting liquidity</div>
     </section>
 
-    <aside class="panel side">
-      <div class="panel-head"><span>Zones</span><small>nearest first · why the score</small></div>
-      <div id="zoneList" class="zone-list"></div>
-      <div class="panel-head"><span>Alerts</span><small>click to open chart</small></div>
+    <aside class="panel side" aria-label="decision and alerts">
+      <div id="cardDesk" class="card-host"></div>
+      <div class="feed-head"><span>Insights</span><small>tap to open</small></div>
       <div id="alerts" class="alerts"></div>
     </aside>
   </main>
 
+  <div id="sheet" class="sheet" aria-hidden="true">
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-body" role="dialog" aria-label="setup">
+      <div class="grab" data-close></div>
+      <div id="cardSheet" class="card-host"></div>
+    </div>
+  </div>
+
   <nav id="tabs" aria-label="views">
-    <button type="button" data-view="scanner" class="on">Scanner</button>
-    <button type="button" data-view="chart">Chart</button>
-    <button type="button" data-view="side">Zones &amp; alerts</button>
+    <button type="button" data-view="market" class="on"><span>◉</span>Market</button>
+    <button type="button" data-view="chart"><span>▤</span>Chart</button>
+    <button type="button" data-view="side"><span>✦</span>Insights<i id="alertBadge" hidden></i></button>
   </nav>
 
   <dialog id="settings">
@@ -125,8 +136,8 @@
   </dialog>
 
   <footer>
-    Personal decision-support tool, not investment advice. Zones are drawn on the underlying; an option's premium also
-    depends on time decay and IV. Run <code>obscan evaluate</code> on your own history before trusting a score.
+    Personal decision-support tool, not investment advice. Grades come from a backtest on the underlying before costs;
+    an option's premium also depends on time decay and IV.
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>

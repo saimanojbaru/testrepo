@@ -140,6 +140,7 @@ export class ZoneChart {
     this.series.attachPrimitive(this.zones);
     this.markers = LWC.createSeriesMarkers(this.series, []);
     this.priceLines = [];
+    this.planLines = [];
     this.times = [];
     this.tf = 5;
     this.structure = null;
@@ -183,6 +184,19 @@ export class ZoneChart {
       axisLabelVisible: lv.source !== "swing",
       title: lv.source === "swing" ? "" : `${lv.source}${lv.count > 1 ? "×" + lv.count : ""}`,
     }));
+  }
+
+  /** Entry, stop and targets of the current setup, so the plan sits on the chart itself. */
+  setPlan(setup) {
+    this.planLines.forEach((line) => this.series.removePriceLine(line));
+    this.planLines = [];
+    if (!setup || setup.entry == null || setup.stop == null) return;
+    const line = (price, color, title, style = LWC.LineStyle.Dashed) => this.series.createPriceLine({
+      price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title,
+    });
+    this.planLines.push(line(setup.entry, "#5b9cf5", "entry"));
+    this.planLines.push(line(setup.stop, "#ef5350", "stop"));
+    setup.targets.forEach((t, i) => this.planLines.push(line(t, "#26a69a", `T${i + 1}`, LWC.LineStyle.LargeDashed)));
   }
 
   drawMarkers(breaks, sweeps) {

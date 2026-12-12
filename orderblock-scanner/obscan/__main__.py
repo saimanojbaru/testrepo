@@ -1,4 +1,4 @@
-"""Command line: ``obscan serve | login | config | bot | evaluate | fetch``."""
+"""Command line: ``obscan serve | login | config | bot | evaluate | calibrate | fetch``."""
 
 from __future__ import annotations
 
@@ -36,8 +36,10 @@ def _feed_factory(args: argparse.Namespace):
     if args.feed == "sim":
         from .feeds.simulator import SimulatedFeed
 
-        symbols = args.symbols.split(",") if args.symbols else None
-        return lambda: SimulatedFeed(symbols=symbols, seed=args.seed, speed=args.speed)
+        if args.symbols:
+            symbols = args.symbols.split(",")
+            return lambda: SimulatedFeed(symbols=symbols, seed=args.seed, speed=args.speed)
+        return lambda: SimulatedFeed.market(seed=args.seed, speed=args.speed)
     if args.feed == "replay":
         from .feeds.replay import ReplayFeed
 
@@ -61,9 +63,7 @@ def cmd_serve(args: argparse.Namespace) -> None:
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
-def cmd_evaluate(args: argparse.Namespace) -> None:
-    from .evaluate import EvalConfig, evaluate
-
+def _load_bars(args: argparse.Namespace) -> tuple[list, list[str], str]:
     if args.csv or args.dir:
         from .feeds.replay import load_csv, load_dir
 
@@ -77,6 +77,13 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         symbols = (args.symbols.split(",") if args.symbols else list(DEFAULT_SYMBOLS))
         bars = SimulatedFeed(symbols=symbols, seed=args.seed, warmup_days=0, profile=args.profile).bars(args.days)
         source = f"SIMULATED {args.profile} data, {args.days} days (not real prices)"
+    return bars, symbols, source
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    from .evaluate import EvalConfig, evaluate
+
+    bars, symbols, source = _load_bars(args)
     cfg = EvalConfig(rr=args.rr, min_score=args.min_score, max_hold_min=args.max_hold)
     report = evaluate(bars, symbols, ScannerConfig(timeframes=_timeframes(args.tf)), cfg)
     print(f"Source: {source}; {len(bars)} one-minute bars; target {args.rr}R\n")
@@ -84,6 +91,16 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     if args.json:
         Path(args.json).write_text(json.dumps(report.as_dict(), indent=2))
         print(f"\nTrades written to {args.json}")
+
+
+def cmd_calibrate(args: argparse.Namespace) -> None:
+    from .calibrate import collect, report
+    from .evaluate import EvalConfig
+
+    bars, symbols, source = _load_bars(args)
+    touches = collect(bars, symbols, ScannerConfig(timeframes=_timeframes(args.tf)), EvalConfig(rr=args.rr))
+    print(f"Source: {source}; {len(bars)} one-minute bars; target {args.rr}R\n")
+    print(report(touches))
 
 
 def cmd_fetch(args: argparse.Namespace) -> None:
@@ -223,6 +240,16 @@ def cmd_telegram_detect(_args: argparse.Namespace) -> None:
         print(f"{chat['chat_id']}  {chat['name']}   -> obscan config set telegram.chat_id={chat['chat_id']}")
 
 
+def _data_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--csv", action="append", help="SYMBOL=path.csv of 1-minute bars (repeatable)")
+    p.add_argument("--dir", help="folder of SYMBOL.csv files, e.g. from `obscan fetch`")
+    p.add_argument("--symbols", help="simulated symbols, comma-separated")
+    p.add_argument("--days", type=int, default=20)
+    p.add_argument("--profile", choices=("market", "random_walk"), default="market")
+    p.add_argument("--seed", type=int, default=3)
+    p.add_argument("--rr", type=float, default=2.0)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="obscan", description="Live order-block & liquidity scanner")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -242,18 +269,17 @@ def build_parser() -> argparse.ArgumentParser:
     serve.set_defaults(func=cmd_serve)
 
     ev = sub.add_parser("evaluate", help="measure zone first-touch results against random entries")
-    ev.add_argument("--csv", action="append", help="SYMBOL=path.csv of 1-minute bars (repeatable)")
-    ev.add_argument("--dir", help="folder of SYMBOL.csv files, e.g. from `obscan fetch`")
-    ev.add_argument("--symbols", help="simulated symbols, comma-separated")
-    ev.add_argument("--days", type=int, default=20)
-    ev.add_argument("--profile", choices=("market", "random_walk"), default="market")
-    ev.add_argument("--seed", type=int, default=3)
-    ev.add_argument("--rr", type=float, default=2.0)
+    _data_args(ev)
     ev.add_argument("--min-score", type=int, default=0)
     ev.add_argument("--max-hold", type=int, default=120, help="minutes")
     ev.add_argument("--tf", default="5,15")
     ev.add_argument("--json", help="write every simulated trade to this file")
     ev.set_defaults(func=cmd_evaluate)
+
+    cal = sub.add_parser("calibrate", help="which setup-card checks separate winning zone touches")
+    _data_args(cal)
+    cal.add_argument("--tf", default="5,15")
+    cal.set_defaults(func=cmd_calibrate)
 
     fetch = sub.add_parser("fetch", help="download real 1-minute NSE history from Upstox (no login needed)")
     fetch.add_argument("--symbols", required=True, help="comma-separated NSE symbols, e.g. RELIANCE,SBIN")
