@@ -2,7 +2,8 @@
 
 Market data needs a paid Kite Connect app (api_key + api_secret from developers.kite.trade).
 The access token comes from the daily login (``obscan login kite``) and expires around 06:00.
-Symbols are plain NSE names (``RELIANCE``) or ``EXCHANGE:TRADINGSYMBOL`` (``NFO:NIFTY26DECFUT``).
+Symbols are plain NSE names (``RELIANCE``), index names (``NIFTY``, ``SENSEX``; see indices.py)
+or ``EXCHANGE:TRADINGSYMBOL`` (``NFO:NIFTY26DECFUT``).
 
 The binary layout mirrors the official kiteconnect client (``KiteTicker._parse_binary``):
 big-endian, a 2-byte packet count, then per packet a 2-byte length and the packet.
@@ -24,6 +25,7 @@ from typing import Any
 
 from ..bars import bar_from_ohlcv
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
+from ..indices import BY_SYMBOL, canonical_index
 from ..models import Bar, Tick
 from ..net import BrokerError, Http, UrllibHttp, get_json
 from ..timeutil import IST, in_session, parse_timestamp
@@ -138,7 +140,11 @@ def _headers(api_key: str, access_token: str) -> dict[str, str]:
 
 
 def instrument_name(requested: str) -> tuple[str, str]:
-    """``RELIANCE`` -> (``NSE:RELIANCE``, ``RELIANCE``); ``NFO:X`` -> (``NFO:X``, ``X``)."""
+    """``RELIANCE`` -> (``NSE:RELIANCE``, ``RELIANCE``); ``NFO:X`` -> (``NFO:X``, ``X``);
+    ``SENSEX`` -> (``BSE:SENSEX``, ``SENSEX``) and likewise for the other option indices."""
+    index = canonical_index(requested)
+    if index:
+        return BY_SYMBOL[index].kite, index
     text = requested.strip().upper()
     full = text if ":" in text else f"NSE:{text}"
     return full, full.split(":", 1)[1]

@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .net import BrokerError, Http, UrllibHttp
+from .sectors import is_index
 from .timeutil import fmt_ist
 
 if TYPE_CHECKING:
@@ -35,10 +36,21 @@ DEFAULT_MUTE_MIN = 60
 ZONES_SHOWN = 6
 ARROW = {"bull": "▲", "bear": "▼"}
 
+
+def _index_line(indices: list[dict[str, Any]]) -> str:
+    """``NIFTY 26,012.40 +0.41% ▲ · SENSEX ...``: price, day change, structure direction."""
+    parts = []
+    for t in indices:
+        if t["price"] is None:
+            continue
+        chg = f" {t['chg']:+.2f}%" if t["chg"] is not None else ""
+        parts.append(f"{t['symbol']} {t['price']:,.2f}{chg} {ARROW.get(t['setup']['bias'], '•')}")
+    return " · ".join(parts)
+
 HELP = (
     "obscan commands:\n"
     "/status - feed and scanner state\n"
-    "/picks - best setups right now, with entry, stop and target\n"
+    "/picks - the indices, then the best stock setups with entry, stop and target\n"
     "/near - symbols trading in or near a zone\n"
     "/zones SYMBOL - active zones for one symbol\n"
     "/score N - only alert on zones scoring N or more\n"
@@ -94,7 +106,8 @@ def wanted(alert: dict[str, Any], min_score: int) -> bool:
     """Phone-worthy alerts only: zone events above the score bar, major sweeps, PDH/PDL breaks."""
     kind = alert.get("kind", "")
     if kind.startswith("zone_"):
-        return int(alert.get("score", 0)) >= min_score
+        # Zone trades lost money on indices in the backtest, so an index zone never buzzes the phone.
+        return not is_index(str(alert.get("symbol", ""))) and int(alert.get("score", 0)) >= min_score
     if kind == "sweep":
         return alert.get("severity") == "high"
     return kind == "breakout"
@@ -175,12 +188,14 @@ class TelegramBot:
         pulse = rt.pulse_message()
         tiles = {t["symbol"]: t for t in pulse["tiles"]}
         b = pulse["breadth"]
-        lines = [f"Breadth {b['up']} up / {b['down']} down of {b['n']}"]
+        lines = [_index_line(pulse["indices"])] if pulse["indices"] else []
+        lines.append(f"Breadth {b['up']} up / {b['down']} down of {b['n']}")
+        head = len(lines)
         for symbol in pulse["picks"]:
             t = tiles[symbol]
             s = t["setup"]
             lines.append(f"{ARROW.get(s['bias'], '•')} {symbol} {t['price']:.2f} grade {s['grade']}: {s['action']}")
-        if len(lines) == 1:
+        if len(lines) == head:
             lines.append("No graded setup is in or near its zone right now.")
         return "\n".join(lines)
 

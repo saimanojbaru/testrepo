@@ -108,9 +108,12 @@ def candles(day: str, rows: list[tuple[str, float]]):
 
 def test_resolve_instruments():
     http = FakeHttp({"NSE.json.gz": gz_json(MASTER)})
-    assert upstox_rest.resolve_instruments(http, ["reliance", "NSE_INDEX|Nifty 50"]) == {
-        "RELIANCE": RELIANCE_KEY, "Nifty 50": "NSE_INDEX|Nifty 50"}
+    assert upstox_rest.resolve_instruments(http, ["reliance", "NSE_INDEX|Nifty 50", "NSE_FO|12345"]) == {
+        "RELIANCE": RELIANCE_KEY, "NIFTY": "NSE_INDEX|Nifty 50", "12345": "NSE_FO|12345"}
     assert upstox_rest.resolve_instruments(FakeHttp(), ["NSE_FO|1|x"]) == {"1|x": "NSE_FO|1|x"}
+    # Index names need no instrument master download, on either exchange.
+    assert upstox_rest.resolve_instruments(FakeHttp(), ["sensex", "BANKEX", "midcpnifty"]) == {
+        "SENSEX": "BSE_INDEX|SENSEX", "BANKEX": "BSE_INDEX|BANKEX", "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT"}
     with pytest.raises(BrokerError, match="TMPV"):
         upstox_rest.resolve_instruments(http, ["TATAMOTORS"])
 

@@ -14,9 +14,11 @@ import math
 import random
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from statistics import fmean
 
 from ..bars import TickAggregator
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
+from ..indices import BY_SYMBOL, INDEX_SYMBOLS, canonical_index
 from ..models import Bar, Heartbeat, Tick
 from ..sectors import sector_of
 from ..timeutil import day_start_utc, ist_day
@@ -41,6 +43,20 @@ MARKET_SYMBOLS = {
     "ASIANPAINT": 2400.0, "NESTLEIND": 1200.0, "ULTRACEMCO": 12000.0, "ADANIPORTS": 1450.0,
     "ANGELONE": 2600.0, "BSE": 2400.0,
 }
+# Practice indices are equal-weighted price relatives of the simulated stocks they contain.
+# Real index weights are not modelled; the point is that an index moves with its members.
+_BANKS = ("BANK", "PSU BANK")
+INDEX_MEMBERS: dict[str, tuple[str, ...] | None] = {
+    "NIFTY": None,  # every simulated stock
+    "SENSEX": tuple("RELIANCE HDFCBANK ICICIBANK INFY TCS SBIN AXISBANK BHARTIARTL LT ITC KOTAKBANK TMPV "
+                    "MARUTI BAJFINANCE HINDUNILVR SUNPHARMA HCLTECH TECHM TATASTEEL NTPC POWERGRID M&M TITAN "
+                    "ASIANPAINT ULTRACEMCO ADANIPORTS BEL NESTLEIND".split()),
+    "BANKNIFTY": _BANKS,
+    "BANKEX": _BANKS,
+    "FINNIFTY": (*_BANKS, "NBFC", "INSURANCE", "CAP MKTS"),
+    "MIDCPNIFTY": tuple("PNB CANBK BANKBARODA TVSMOTOR DLF HAL BEL ANGELONE BSE VEDL TATAPOWER".split()),
+}
+INDEX_TICK_OFFSETS = (8, 20, 32, 44, 56)  # seconds into each minute
 BASE_MINUTE_VOL = 0.0006  # with drift, impulses and market moves: ~1.8% daily, like a liquid large cap
 MARKET_SHOCK = 0.45   # share of a stock's per-minute volatility that the whole market shares
 SECTOR_SHOCK = 0.35   # and that its sector shares
@@ -59,6 +75,7 @@ class _SymbolState:
     impulse_drift: float = 0.0
     cum_volume: float = 0.0
     day: int | None = None
+    has_volume: bool = True
 
 
 def _round_tick(price: float) -> float:
@@ -93,7 +110,10 @@ class SimulatedFeed:
         self.warmup_days = warmup_days
         self.live_days = live_days
         self._rng = random.Random(seed)
-        self._states = {s: self._new_state(s) for s in self.symbols}
+        stocks = [s for s in self.symbols if not canonical_index(s)]
+        self._members = {s: m for s in self.symbols if canonical_index(s) and (m := _members_of(s, stocks))}
+        self._states = {s: self._new_state(s) for s in self.symbols if s not in self._members}
+        self._base_px = {s: st.price for s, st in self._states.items()}
         self._sector = {s: sector_of(s) for s in self.symbols}
         self._market_drift = 0.0
         self._aggs = {s: TickAggregator(s, NSE_OPEN_MIN, NSE_CLOSE_MIN) for s in self.symbols}
@@ -103,8 +123,8 @@ class SimulatedFeed:
 
     @classmethod
     def market(cls, **kwargs) -> SimulatedFeed:
-        """The wider practice universe, so breadth, sectors and ranks have something to show."""
-        return cls(symbols=list(MARKET_SYMBOLS), **kwargs)
+        """The wider practice universe and the six indices, so the market screen has something to show."""
+        return cls(symbols=[*INDEX_SYMBOLS, *MARKET_SYMBOLS], **kwargs)
 
     async def history(self) -> list[Bar]:
         return self.bars(self.warmup_days)
@@ -141,6 +161,10 @@ class SimulatedFeed:
 
     # ----- generation ---------------------------------------------------------------
     def _new_state(self, symbol: str) -> _SymbolState:
+        index = canonical_index(symbol)
+        if index:  # an index without simulated members: its own random walk, no volume
+            return _SymbolState(symbol, BY_SYMBOL[index].level, BASE_MINUTE_VOL * 0.6, BASE_MINUTE_VOL * 0.6,
+                                has_volume=False)
         price = MARKET_SYMBOLS.get(symbol, 100 + self._rng.random() * 2000)
         per_minute_vol = BASE_MINUTE_VOL
         return _SymbolState(symbol, price, per_minute_vol, per_minute_vol)
@@ -163,14 +187,31 @@ class SimulatedFeed:
         ticks: list[Tick] = []
         session_minutes = NSE_CLOSE_MIN - NSE_OPEN_MIN
         common = self._common_moves()
+        before = {s: st.price for s, st in self._states.items()}
         for state in self._states.values():
             if state.day != day:
                 state.day, state.cum_volume = day, 0.0
             self._evolve_regime(state)
             shared = common.get("", 0.0) + common.get(self._sector[state.symbol], 0.0)
             ticks.extend(self._ticks_for(state, start, minute / session_minutes, shared))
+        if self._members:
+            ticks.extend(self._index_ticks(start, before, ticks))
         ticks.sort(key=lambda t: t.ts)
         return ticks
+
+    def _index_ticks(self, start: int, before: dict[str, float], ticks: list[Tick]) -> list[Tick]:
+        """Index prints a few times a minute from its members' latest prices. No volume, like a real index."""
+        paths: dict[str, list[Tick]] = {}
+        for t in ticks:
+            paths.setdefault(t.symbol, []).append(t)
+        out = []
+        for off in INDEX_TICK_OFFSETS:
+            cut = start + off
+            now = {s: _price_at(paths.get(s, ()), cut, before[s]) for s in self._base_px}
+            for index, members in self._members.items():
+                rel = fmean(now[m] / self._base_px[m] for m in members)
+                out.append(Tick(index, cut, _round_tick(BY_SYMBOL[canonical_index(index)].level * rel)))
+        return out
 
     def _common_moves(self) -> dict[str, float]:
         """This minute's market-wide ("") and per-sector log moves; zero for the random walk."""
@@ -212,6 +253,9 @@ class SimulatedFeed:
             step = (drift + shared) / n + s.vol / math.sqrt(n) * rng.gauss(0, 1)
             s.price = max(TICK_SIZE, s.price * math.exp(step))
             price = _round_tick(s.price)
+            if not s.has_volume:
+                ticks.append(Tick(s.symbol, start + off, price))
+                continue
             s.cum_volume += max(1.0, round(minute_volume / n * rng.uniform(0.5, 1.5)))
             spread = TICK_SIZE * rng.choice((1, 1, 2))
             at_ask = step > 0 if rng.random() < 0.7 else step <= 0
@@ -220,3 +264,19 @@ class SimulatedFeed:
             ticks.append(Tick(s.symbol, start + off, price, cum_volume=s.cum_volume,
                               bid=round(bid, 2), ask=round(ask, 2)))
         return ticks
+
+
+def _members_of(index_symbol: str, stocks: list[str]) -> tuple[str, ...]:
+    spec = INDEX_MEMBERS[canonical_index(index_symbol) or ""]
+    if spec is None:
+        return tuple(stocks)
+    return tuple(s for s in stocks if s in spec or sector_of(s) in spec)
+
+
+def _price_at(path, cut: int, default: float) -> float:
+    price = default
+    for t in path:
+        if t.ts > cut:
+            break
+        price = t.price
+    return price

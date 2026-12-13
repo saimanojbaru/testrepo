@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from .indices import INDEX_SYMBOLS, canonical_index
 from .timeutil import IST_OFFSET_SEC, SECONDS_PER_DAY
 
 FEEDS = ("sim", "upstox", "kite")
@@ -24,12 +25,19 @@ TOKEN_RESET_MIN = {"upstox": 3 * 60 + 30, "kite": 6 * 60}
 DEFAULT_REDIRECT = "https://127.0.0.1/obscan-login"
 # A spread of liquid F&O stocks across sectors, so breadth, sector chips and ranks mean something.
 DEFAULT_LIVE_SYMBOLS = (
+    *INDEX_SYMBOLS,  # NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY, MIDCPNIFTY: market context
     "RELIANCE", "HDFCBANK", "ICICIBANK", "SBIN", "INFY", "TCS", "AXISBANK", "KOTAKBANK",
     "BHARTIARTL", "ITC", "LT", "BAJFINANCE", "MARUTI", "TMPV", "SUNPHARMA", "HINDUNILVR",
     "WIPRO", "HCLTECH", "TECHM", "BANKBARODA", "PNB", "CANBK", "TATASTEEL", "JSWSTEEL",
     "HINDALCO", "VEDL", "ONGC", "BPCL", "NTPC", "POWERGRID", "TATAPOWER", "CIPLA",
     "DRREDDY", "EICHERMOT", "M&M", "BAJAJ-AUTO", "TVSMOTOR", "HAL", "BEL", "DLF",
     "TITAN", "ASIANPAINT", "NESTLEIND", "ULTRACEMCO", "ADANIPORTS", "ANGELONE", "BSE",
+)
+# Earlier releases' defaults. A saved list equal to one of them was never customised, so it
+# follows the new default (which adds the indices); a hand-edited list is left alone.
+_OLD_DEFAULTS = (
+    DEFAULT_LIVE_SYMBOLS[len(INDEX_SYMBOLS):len(INDEX_SYMBOLS) + 16],  # 0.1-0.2: 16 stocks
+    DEFAULT_LIVE_SYMBOLS[len(INDEX_SYMBOLS):],                         # 0.3: 47 stocks
 )
 FILE_MODE = 0o600
 
@@ -93,6 +101,8 @@ def from_dict(data: dict[str, Any]) -> Settings:
     base["telegram"] = TelegramSettings(**_known(TelegramSettings, data.get("telegram")))
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])
+        if base["symbols"] in _OLD_DEFAULTS:
+            base["symbols"] = DEFAULT_LIVE_SYMBOLS
     if "timeframes" in base:
         base["timeframes"] = tuple(sorted({int(x) for x in base["timeframes"]}))
     return Settings(**base)
@@ -103,7 +113,8 @@ def clean_symbols(value: Any) -> tuple[str, ...]:
     out: list[str] = []
     for item in items:
         text = str(item).strip()
-        name = text if "|" in text else text.upper()  # Upstox keys like "NSE_INDEX|Nifty 50" keep case
+        # One name per index for both brokers; other Upstox keys like "NSE_FO|12345" keep case.
+        name = canonical_index(text) or (text if "|" in text else text.upper())
         if name and name not in out:
             out.append(name)
     return tuple(out)

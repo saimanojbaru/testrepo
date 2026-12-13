@@ -11,6 +11,7 @@ from obscan.config import ScannerConfig
 from obscan.controller import Controller
 from obscan.engine import Scanner, SymbolEngine
 from obscan.feeds.simulator import MARKET_SYMBOLS, SimulatedFeed
+from obscan.indices import INDEX_SYMBOLS
 from obscan.models import BreakKind, Direction, Trend, Zone, ZoneState
 from obscan.pulse import setup_dict, snapshot
 from obscan.runtime import IdleFeed, Runtime
@@ -155,7 +156,7 @@ def test_snapshot_breadth_ranks_sectors_and_paths():
 
 def test_market_feed_has_correlated_sectors():
     feed = SimulatedFeed.market(seed=2, warmup_days=0)
-    assert len(feed.symbols) == len(MARKET_SYMBOLS) and "TATAMOTORS" not in feed.symbols
+    assert feed.symbols == [*INDEX_SYMBOLS, *MARKET_SYMBOLS] and "TATAMOTORS" not in feed.symbols
     with pytest.raises(ValueError):
         SimulatedFeed(profile="nope")
 

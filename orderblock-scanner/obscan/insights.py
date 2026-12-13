@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 
 from .engine import SymbolEngine
 from .models import Direction, LevelState, Trend, Zone
+from .sectors import is_index
 from .timeutil import ist_seconds_of_day
 
 NEAR_PCT = 0.35          # within this % of the zone counts as "approaching"
@@ -35,6 +36,12 @@ CHECK_LABELS = {
 }
 CORE_CHECKS = ("tf_low", "vwap", "room")
 AFTERNOON_SEC = 13 * 3600
+
+# Indices get no trade plan: the same zone rules lost to random entries on all six of them
+# (README, "Indices"), so an index is shown for direction and levels only.
+INDEX_NOTE = ("Market context, not a trade signal. On 13 months of 1-minute data, zone trades on all six "
+              "indices lost to random entries (-0.06R at a 2R target, 7,390 touches), while the same "
+              "rules made +0.08R on stocks.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +73,8 @@ class Setup:
     vwap: float | None = None
     move_open: float | None = None
     distance_pct: float | None = None
+    support: Zone | None = None     # indices: nearest demand at or below price
+    resistance: Zone | None = None  # indices: nearest supply at or above price
 
 
 # ----- pure helpers (also used by the calibration study) ------------------------------
@@ -161,6 +170,8 @@ def build_setup(engine: SymbolEngine) -> Setup:
     base = {"symbol": engine.symbol, "price": price, "bias": bias, "bias_score": score, "reasons": reasons,
             "vwap": vwap, "move_open": move_open}
     active = engine.zones.active()
+    if is_index(engine.symbol):
+        return _index_context(base, active, price)
     if bias == "neutral":
         inside = _containing(active, price)
         return Setup(**base, state="mixed", zone=inside, action=_mixed_text(reasons, inside))
@@ -179,6 +190,23 @@ def build_setup(engine: SymbolEngine) -> Setup:
     setup = Setup(**base, state=state, zone=zone, entry=entry, stop=stop, targets=targets, rr=rr,
                   checks=checks, grade=grade_of(checks), distance_pct=dist)
     return _with_action(setup, against)
+
+
+def _index_context(base: dict, zones: list[Zone], price: float) -> Setup:
+    """Direction and the nearest levels either side, without entry, stop, targets or grade."""
+    support = min((z for z in zones if z.direction is Direction.BULL and z.bottom <= price),
+                  key=lambda z: z.distance_pct(price), default=None)
+    resistance = min((z for z in zones if z.direction is Direction.BEAR and z.top >= price),
+                     key=lambda z: z.distance_pct(price), default=None)
+    head = {"bull": "Up", "bear": "Down"}.get(base["bias"], "Mixed")
+    why = ", ".join(base["reasons"]) or "no structure yet"
+    parts = [f"{head}: {why}."]
+    for label, z in (("Support", support), ("Resistance", resistance)):
+        if z is not None:
+            where = "price is inside" if z.bottom <= price <= z.top else f"{z.distance_pct(price):.2f}% away"
+            kind = "demand" if z.direction is Direction.BULL else "supply"
+            parts.append(f"{label} {_px(z.bottom)}–{_px(z.top)} ({z.tf}m {kind}, {where}).")
+    return Setup(**base, state="index", support=support, resistance=resistance, action=" ".join(parts))
 
 
 def _containing(zones: list[Zone], price: float, opposite_of: str | None = None) -> Zone | None:

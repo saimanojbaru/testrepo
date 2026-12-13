@@ -30,7 +30,7 @@ from tests.helpers import ts
 def test_store_round_trip_is_private(tmp_path):
     store = SettingsStore(tmp_path / "sub" / "settings.json")
     assert store.load() == Settings()
-    settings = Settings(feed="upstox", symbols=("SBIN", "NSE_INDEX|Nifty 50")).with_auth(
+    settings = Settings(feed="upstox", symbols=("SBIN", "NIFTY", "NSE_FO|12345")).with_auth(
         "upstox", api_key="k", api_secret="s", access_token="t", token_time=5)
     store.save(settings)
     assert store.load() == settings
@@ -63,7 +63,7 @@ def test_validation():
 def test_from_dict_ignores_unknown_keys_and_cleans():
     settings = from_dict({"symbols": " sbin, ,SBIN,NSE_INDEX|Nifty 50", "timeframes": [15, 5, 5],
                           "upstox": {"api_key": "k", "bogus": 1}, "nope": True, "telegram": "bad"})
-    assert settings.symbols == ("SBIN", "NSE_INDEX|Nifty 50") and settings.timeframes == (5, 15)
+    assert settings.symbols == ("SBIN", "NIFTY") and settings.timeframes == (5, 15)
     assert settings.upstox.api_key == "k" and settings.telegram == TelegramSettings()
     assert clean_symbols(["a", "A", "b"]) == ("A", "B")
     assert [display_symbol(s) for s in ("NSE_INDEX|Nifty 50", "nfo:x", "sbin")] == ["Nifty 50", "X", "SBIN"]

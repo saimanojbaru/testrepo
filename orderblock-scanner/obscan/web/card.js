@@ -1,6 +1,7 @@
 // The decision card: one stock's plan in the order a trader reads it.
 // Side, grade, the action sentence, a price ladder (stop / zone / entry / price / targets),
 // the checklist behind the grade and the numbers that matter for an options entry.
+// An index gets a context card instead: direction, support and resistance, and why there is no plan.
 // The layout is built once per stock/state; live numbers are patched in place every second,
 // so buttons never disappear under a finger and nothing re-animates.
 import { STATE_TEXT, esc, fmtPct, fmtPx } from "./market.js";
@@ -16,11 +17,11 @@ export function renderCard(host, t, count) {
     return;
   }
   const s = t.setup;
-  const key = [t.symbol, s.bias, s.state, s.grade, s.zone?.id, s.targets.length,
+  const key = [t.symbol, s.bias, s.state, s.grade, s.zone?.id, s.support?.id, s.resistance?.id, s.targets.length,
     s.checks.map((c) => c.ok).join(), s.reasons.join()].join("|");
   if (host._key !== key) {
     const animate = host._symbol !== t.symbol;
-    host.innerHTML = shell(t, animate);
+    host.innerHTML = s.state === "index" ? indexShell(t, animate) : shell(t, animate);
     host._key = key;
     host._symbol = t.symbol;
   }
@@ -59,6 +60,35 @@ function shell(t, animate) {
     </div>`;
 }
 
+function indexShell(t, animate) {
+  const s = t.setup;
+  const dir = s.bias === "bull" ? "UP" : s.bias === "bear" ? "DOWN" : "MIXED";
+  return `
+    <div class="card ${s.bias}${animate ? " enter" : ""}">
+      <div class="c-head">
+        <div><b class="c-name">${esc(t.name)}</b><small>${esc(t.full_name || "index")}</small></div>
+        <button class="icon c-close" type="button" data-close aria-label="close">✕</button>
+      </div>
+      <div class="c-price"><span class="num big" data-k="price"></span><span class="num" data-k="chg"></span>
+        <small data-k="move"></small></div>
+      <div class="c-tags"><span class="bias-tag ${s.bias}">${dir}</span>
+        <span class="state s-index">${STATE_TEXT.index}</span></div>
+      <p class="c-action" data-k="action"></p>
+      <div class="ladder" data-k="ladder"></div>
+      <div class="c-grid">
+        ${cell("Support", "sup", "up")}${cell("Resistance", "res", "down")}
+        ${cell("Day range", "range")}${cell("Prev close", "pc")}
+        ${cell("Structure", "struct")}${cell("Last event", "event")}
+      </div>
+      <div class="c-checks"><div class="c-sub">Why no grade or trade plan</div>
+        <small class="note">${esc(s.note || "")}</small></div>
+      <div class="c-why">${s.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
+      <div class="c-spark"><small>Today from the open</small><svg viewBox="0 0 100 40" preserveAspectRatio="none">
+        <line x1="0" x2="100" class="zero"/><path/></svg></div>
+      <button class="primary c-chart" type="button" data-chart="${esc(t.symbol)}">Open chart</button>
+    </div>`;
+}
+
 const cell = (label, k, cls = "") => `<div class="cell"><small>${label}</small><b class="num ${cls}" data-k="${k}"></b></div>`;
 
 function fill(host, t, count) {
@@ -82,8 +112,26 @@ function fill(host, t, count) {
   set("range", `${fmtPx(t.low)} – ${fmtPx(t.high)}`);
   set("zone", s.zone ? `${s.zone.tf}m · score ${s.zone.score} · ${esc(s.zone.state)}` : "—");
   set("opt", s.bias === "neutral" ? "wait" : s.bias === "bull" ? "calls (CE)" : "puts (PE)");
-  set("ladder", ladder(t));
+  if (s.state === "index") {
+    set("sup", zoneText(s.support, t.price));
+    set("res", zoneText(s.resistance, t.price));
+    set("pc", fmtPx(t.prev_close));
+    set("struct", Object.entries(t.trends).map(([tf, v]) => `${tf}m ${esc(v)}`).join(" · "));
+    set("event", t.sweep ? `sweep ${esc(t.sweep.source)}` : t.brk
+      ? `${esc(t.brk.kind)} ${t.brk.direction === "bull" ? "↑" : "↓"}` : "—");
+    set("ladder", indexLadder(t));
+  } else {
+    set("ladder", ladder(t));
+  }
   paintSpark(host, t);
+}
+
+function zoneText(z, price) {
+  if (!z) return "—";
+  const inside = price != null && z.bottom <= price && price <= z.top;
+  const away = price ? Math.min(Math.abs(price - z.top), Math.abs(price - z.bottom)) / price * 100 : null;
+  const where = inside ? "inside" : away == null ? "" : `${away.toFixed(2)}% away`;
+  return `${fmtPx(z.bottom)} – ${fmtPx(z.top)} <small>${z.tf}m · ${where}</small>`;
 }
 
 function riskPct(s, price) {
@@ -105,21 +153,34 @@ function checks(s) {
 function ladder(t) {
   const s = t.setup;
   if (s.entry == null || s.stop == null || t.price == null) return "";
-  const marks = [
+  return ladderHtml([
     { p: s.stop, label: "stop", cls: "stop" },
     { p: s.entry, label: "entry", cls: "entry" },
     { p: t.price, label: "now", cls: "now" },
     ...s.targets.map((p, i) => ({ p, label: `T${i + 1}`, cls: "tgt" })),
-  ];
-  const prices = [...marks.map((m) => m.p), s.zone?.top, s.zone?.bottom].filter((p) => p != null);
+  ], s.zone ? [s.zone] : []);
+}
+
+/** For an index: price between the nearest support and resistance zones. */
+function indexLadder(t) {
+  const s = t.setup;
+  if (t.price == null || (!s.support && !s.resistance)) return "";
+  const marks = [{ p: t.price, label: "now", cls: "now" }];
+  if (s.resistance) marks.push({ p: s.resistance.bottom, label: "resistance", cls: "stop" });
+  if (s.support) marks.push({ p: s.support.top, label: "support", cls: "tgt" });
+  return ladderHtml(marks, [s.support, s.resistance].filter(Boolean));
+}
+
+function ladderHtml(marks, zones) {
+  const prices = [...marks.map((m) => m.p), ...zones.flatMap((z) => [z.top, z.bottom])].filter((p) => p != null);
   const lo = Math.min(...prices);
   const hi = Math.max(...prices);
   const pos = (p) => (hi === lo ? 50 : ((p - lo) / (hi - lo)) * 100).toFixed(1);
-  const band = s.zone ? `<div class="l-zone ${s.zone.direction}" style="bottom:${pos(s.zone.bottom)}%;
-    height:${Math.max(2, pos(s.zone.top) - pos(s.zone.bottom))}%"></div>` : "";
+  const bands = zones.map((z) => `<div class="l-zone ${z.direction}" style="bottom:${pos(z.bottom)}%;
+    height:${Math.max(2, pos(z.top) - pos(z.bottom))}%"></div>`).join("");
   const ticks = marks.map((m) => `<div class="l-mark ${m.cls}" style="bottom:${pos(m.p)}%">
     <span>${m.label}</span><b class="num">${fmtPx(m.p)}</b></div>`).join("");
-  return `<div class="l-rail">${band}</div>${ticks}`;
+  return `<div class="l-rail">${bands}</div>${ticks}`;
 }
 
 function paintSpark(host, t) {

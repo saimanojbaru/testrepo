@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 from ..bars import bar_from_ohlcv
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
+from ..indices import BY_SYMBOL, canonical_index
 from ..models import Bar
 from ..net import BrokerError, Http, get_json
 from ..timeutil import in_session, parse_timestamp
@@ -28,20 +29,23 @@ MAX_RANGE_DAYS = 28  # the API caps minute candles at about one month per reques
 def resolve_instruments(http: Http, symbols: list[str]) -> dict[str, str]:
     """Map display symbols to Upstox instrument keys.
 
-    ``RELIANCE`` resolves to the NSE equity; an explicit key such as ``NSE_INDEX|Nifty 50``
-    or ``NSE_FO|12345`` is used as given (display name = the part after ``|``).
+    ``RELIANCE`` resolves to the NSE equity, ``NIFTY`` / ``SENSEX`` and the other option indices
+    to their index keys, and an explicit key such as ``NSE_FO|12345`` is used as given
+    (display name = the part after ``|``).
     """
-    explicit = {s.split("|", 1)[1]: s for s in symbols if "|" in s}
-    plain = [s.strip().upper() for s in symbols if "|" not in s]
+    indices = {name: BY_SYMBOL[name].upstox for s in symbols if (name := canonical_index(s))}
+    rest = [s for s in symbols if not canonical_index(s)]
+    explicit = {s.split("|", 1)[1]: s for s in rest if "|" in s}
+    plain = [s.strip().upper() for s in rest if "|" not in s]
     if not plain:
-        return explicit
+        return {**indices, **explicit}
     rows = json.loads(gzip.decompress(http.get(INSTRUMENTS_URL)))
     table = {r["trading_symbol"]: r["instrument_key"] for r in rows
              if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ"}
     missing = [s for s in plain if s not in table]
     if missing:
         raise BrokerError(f"unknown NSE symbols for Upstox: {missing} (check spelling; e.g. TATAMOTORS is now TMPV)")
-    return {**{s: table[s] for s in plain}, **explicit}
+    return {**indices, **{s: table[s] for s in plain}, **explicit}
 
 
 def _candles_to_bars(symbol: str, candles: list[list]) -> list[Bar]:

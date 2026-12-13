@@ -1,4 +1,4 @@
-// The market screen: breadth, sector chips, "setups now" cards and one live tile per stock.
+// The market screen: the index strip, breadth, sector chips, "setups now" cards and one live tile per stock.
 import { flash, flipOrder, sparkPath, sparkZero, tweenNumber } from "./fx.js";
 
 export const fmtPx = (v) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -6,7 +6,7 @@ export const fmtPct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${Number(v
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const STATE_TEXT = {
   in_zone: "IN ZONE", approaching: "NEAR ZONE", extended: "EXTENDED", no_zone: "NO ZONE",
-  mixed: "MIXED", caution: "CAUTION", waiting: "WAITING",
+  mixed: "MIXED", caution: "CAUTION", waiting: "WAITING", index: "INDEX · CONTEXT",
 };
 const STATE_ORDER = { in_zone: 0, approaching: 1, caution: 2, extended: 3, no_zone: 4, mixed: 5, waiting: 6 };
 const GRADE_ORDER = { A: 0, B: 1, C: 2, "-": 3 };
@@ -27,6 +27,7 @@ export class MarketView {
     this.onSelect = onSelect;
     this.nodes = new Map();      // symbol -> tile element
     this.chipNodes = new Map();  // sector -> chip element
+    this.indexNodes = new Map(); // index symbol -> strip card
     this.tiles = [];
     this.sort = "strength";
     this.sector = null;
@@ -47,6 +48,7 @@ export class MarketView {
     }
     els.tiles.addEventListener("click", (e) => this.pickFrom(e));
     els.picks.addEventListener("click", (e) => this.pickFrom(e));
+    els.indices?.addEventListener("click", (e) => this.pickFrom(e));
     els.sectors.addEventListener("click", (e) => {
       const chip = e.target.closest("[data-sector]");
       if (!chip) return;
@@ -65,6 +67,7 @@ export class MarketView {
   setSelected(symbol) {
     this.selected = symbol;
     for (const [s, node] of this.nodes) node.classList.toggle("sel", s === symbol);
+    for (const [s, node] of this.indexNodes) node.classList.toggle("sel", s === symbol);
   }
 
   /** Symbols the filters let through, for the since-open chart. */
@@ -80,6 +83,7 @@ export class MarketView {
   update(pulse) {
     this.tiles = pulse.tiles;
     this.byId = Object.fromEntries(pulse.tiles.map((t) => [t.symbol, t]));
+    this.renderIndices(pulse.indices || []);
     this.renderBreadth(pulse.breadth);
     this.renderSectors(pulse.sectors);
     this.renderPicks(pulse.picks);
@@ -121,6 +125,25 @@ export class MarketView {
   }
 
   held(now) { return now < this.holdUntil; }
+
+  /** Indices in a fixed order (the server's): context for every stock below, never re-sorted. */
+  renderIndices(list) {
+    const box = this.els.indices;
+    if (!box) return;
+    box.hidden = !list.length;
+    const keep = new Set(list.map((t) => t.symbol));
+    for (const [s, node] of this.indexNodes) if (!keep.has(s)) { node.remove(); this.indexNodes.delete(s); }
+    for (const t of list) {
+      if (!this.indexNodes.has(t.symbol)) {
+        const node = indexNode(t.symbol);
+        this.indexNodes.set(t.symbol, node);
+        box.appendChild(node);
+      }
+      const node = this.indexNodes.get(t.symbol);
+      paintIndex(node, t);
+      node.classList.toggle("sel", t.symbol === this.selected);
+    }
+  }
 
   renderPicks(picks) {
     const box = this.els.picks;
@@ -177,6 +200,39 @@ function chip(name) {
   el.dataset.sector = name;
   el.innerHTML = '<b></b><span class="c-pct"></span><span class="c-bar"><i></i></span>';
   return el;
+}
+
+function indexNode(symbol) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "idx";
+  el.dataset.symbol = symbol;
+  el.innerHTML = `<div class="i-top"><b></b><span class="t-bias"></span></div>
+    <div class="i-px num"></div><div class="i-chg num"></div>
+    <svg class="t-spark" viewBox="0 0 100 20" preserveAspectRatio="none"><line x1="0" x2="100" class="zero"/><path/></svg>`;
+  return el;
+}
+
+function paintIndex(node, t) {
+  const q = (sel) => node.querySelector(sel);
+  q("b").textContent = t.name;
+  node.title = t.full_name || t.name;
+  const prev = node._price;
+  node._price = t.price;
+  tweenNumber(q(".i-px"), t.price, fmtPx);
+  if (prev != null && t.price != null && prev !== t.price) flash(node, t.price - prev);
+  const chg = q(".i-chg");
+  chg.textContent = fmtPct(t.chg);
+  chg.className = `i-chg num ${t.chg > 0 ? "up" : t.chg < 0 ? "down" : ""}`;
+  node.dataset.dir = (t.chg || 0) >= 0 ? "up" : "down";
+  const bias = t.setup.bias;
+  q(".t-bias").textContent = bias === "bull" ? "▲" : bias === "bear" ? "▼" : "•";
+  q(".t-bias").className = `t-bias ${bias}`;
+  const zeroY = sparkZero(t.spark, 20);
+  q(".t-spark path").setAttribute("d", sparkPath(t.spark, 100, 20));
+  q(".t-spark path").setAttribute("class", (t.move || 0) >= 0 ? "up" : "down");
+  q(".t-spark line").setAttribute("y1", zeroY);
+  q(".t-spark line").setAttribute("y2", zeroY);
 }
 
 function tileNode(symbol) {

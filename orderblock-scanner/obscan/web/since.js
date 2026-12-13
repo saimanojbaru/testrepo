@@ -1,5 +1,6 @@
 // "Since the open": every stock's % move from 09:15 as one line, strongest and weakest labelled,
-// the current spread of moves as a strip on the right. Tap a line (or a dot) to pick that stock.
+// the current spread of moves as a strip on the right, and the lead index (NIFTY) as a dashed
+// reference line, so "beating the market" is visible at a glance. Tap a line (or a dot) to pick it.
 
 const SESSION_MIN = 375;           // 09:15 -> 15:30
 const AFTERNOON_MIN = 225;         // 13:00, start of the backtest's strongest window
@@ -10,7 +11,8 @@ const LABELLED = 3;                // strongest and weakest lines get a name
 const LABEL_FONT = "10px system-ui, sans-serif";
 const TICK_GAP = 46;               // px between time labels
 const PICK_RADIUS = 14;
-const COLORS = { up: "38,166,154", down: "239,83,80", sel: "#f0b429", grid: "rgba(255,255,255,.06)", text: "#7d8794" };
+const COLORS = { up: "38,166,154", down: "239,83,80", sel: "#f0b429", grid: "rgba(255,255,255,.06)", text: "#7d8794",
+  ref: "rgba(230,236,243,.85)" };
 const TIME_TICKS = [[0, "09:15"], [45, "10:00"], [105, "11:00"], [165, "12:00"], [225, "13:00"],
   [285, "14:00"], [345, "15:00"], [375, "15:30"]];
 
@@ -23,6 +25,8 @@ export class SinceChart {
     this.live = {};        // symbol -> [minute, pct] from the latest pulse
     this.selected = null;
     this.visible = null;   // Set of symbols to draw, or null for all
+    this.ref = null;       // the index drawn as the dashed reference line
+    this.indices = new Set();  // index symbols: never drawn as stock lines
     new ResizeObserver(() => this.resize()).observe(canvas);
     canvas.addEventListener("click", (e) => this.pick(e));
   }
@@ -41,6 +45,11 @@ export class SinceChart {
 
   setPaths(paths) { this.paths = paths; this.draw(); }
 
+  setReference(ref, indices) {
+    this.ref = ref || null;
+    this.indices = indices || new Set();
+  }
+
   setLive(tiles, minuteOf) {
     for (const t of tiles) if (t.move !== null && t.ts) this.live[t.symbol] = [minuteOf(t.ts), t.move];
     this.draw();
@@ -57,11 +66,13 @@ export class SinceChart {
 
   layout() {
     const symbols = Object.keys({ ...this.paths, ...this.live })
-      .filter((s) => !this.visible || this.visible.has(s));
+      .filter((s) => !this.indices.has(s) && (!this.visible || this.visible.has(s)));
     const lines = symbols.map((s) => ({ s, pts: this.series(s) })).filter((l) => l.pts.length);
+    const refPts = this.ref ? this.series(this.ref) : [];
+    const ref = refPts.length ? { s: this.ref, pts: refPts } : null;
     let span = 0.6;
     let now = 0;
-    for (const l of lines) {
+    for (const l of ref ? [...lines, ref] : lines) {
       for (const [, v] of l.pts) span = Math.max(span, Math.abs(v));
       now = Math.max(now, l.pts[l.pts.length - 1][0]);
     }
@@ -71,7 +82,7 @@ export class SinceChart {
     const plotW = Math.max(10, this.w - this.gutter(lines));
     const x = (m) => (Math.max(0, Math.min(end, m)) / end) * plotW;
     const y = (v) => this.h / 2 - (v / span) * (this.h / 2 - 8);
-    return { lines, span, end, plotW, x, y };
+    return { lines, ref, span, end, plotW, x, y };
   }
 
   gutter(lines) {
@@ -94,7 +105,8 @@ export class SinceChart {
     const loud = new Set([...ranked.slice(0, LABELLED), ...ranked.slice(-LABELLED)].map((l) => l.s));
     for (const l of L.lines) if (!loud.has(l.s) && l.s !== this.selected) this.line(L, l, 0.22, 1);
     for (const l of L.lines) if (loud.has(l.s) && l.s !== this.selected) this.line(L, l, 0.85, 1.6);
-    const sel = L.lines.find((l) => l.s === this.selected);
+    if (L.ref) this.drawRef(L);
+    const sel = [...L.lines, L.ref].find((l) => l && l.s === this.selected);
     if (sel) this.line(L, sel, 1, 2.6, COLORS.sel);
     this.drawStrip(L, ranked, loud);
   }
@@ -141,6 +153,25 @@ export class SinceChart {
     if (label) ctx.fillText(label, x0 + 4, 11);
   }
 
+  drawRef(L) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    this.line(L, L.ref, 1, 1.8, COLORS.ref);
+    ctx.restore();
+    const [m, v] = L.ref.pts[L.ref.pts.length - 1];
+    ctx.font = LABEL_FONT;
+    ctx.fillStyle = COLORS.ref;
+    const label = `${short(L.ref.s)} ${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+    const width = ctx.measureText(label).width;
+    const tx = Math.max(2, Math.min(L.x(m) - width - 4, L.plotW - width));
+    const ty = Math.max(22, Math.min(this.h - 16, L.y(v) - 6));
+    ctx.fillStyle = "rgba(22,27,34,.88)";  // a backing so the label reads over the stock lines
+    ctx.fillRect(tx - 3, ty - 10, width + 6, 13);
+    ctx.fillStyle = COLORS.ref;
+    ctx.fillText(label, tx, ty);
+  }
+
   line(L, l, alpha, width, color) {
     const { ctx } = this;
     const up = last(l) >= 0;
@@ -181,7 +212,7 @@ export class SinceChart {
     const py = e.clientY - r.top;
     let best = null;
     let bestD = PICK_RADIUS;
-    for (const l of L.lines) {
+    for (const l of L.ref ? [...L.lines, L.ref] : L.lines) {
       const pt = px > L.plotW ? l.pts[l.pts.length - 1] : nearest(l.pts, (px / L.plotW) * L.end);
       const d = Math.abs(L.y(pt[1]) - py);
       if (d < bestD) { bestD = d; best = l.s; }

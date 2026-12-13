@@ -8,6 +8,8 @@ stocks apart from NBFCs); the idea and several group lists are adapted from Mark
 
 from __future__ import annotations
 
+from .indices import INDEX_SYMBOLS, canonical_index
+
 INDEX = "INDEX"
 OTHER = "OTHER"
 
@@ -42,7 +44,7 @@ _GROUPS: dict[str, str] = {
     "CONGLOMERATE": "ADANIENT",
 }
 SECTOR_OF: dict[str, str] = {sym: group for group, names in _GROUPS.items() for sym in names.split()}
-_INDEX_WORDS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX")
+_INDEX_WORDS = INDEX_SYMBOLS  # also matches their futures and options, e.g. NFO:NIFTY26DECFUT
 
 
 def _bare(symbol: str) -> str:
@@ -52,7 +54,8 @@ def _bare(symbol: str) -> str:
 
 def is_index(symbol: str) -> bool:
     up = symbol.upper()
-    return up.startswith(("NSE_INDEX|", "BSE_INDEX|")) or _bare(symbol).startswith(_INDEX_WORDS)
+    return (up.startswith(("NSE_INDEX|", "BSE_INDEX|")) or canonical_index(symbol) is not None
+            or _bare(symbol).startswith(_INDEX_WORDS))
 
 
 def sector_of(symbol: str) -> str:

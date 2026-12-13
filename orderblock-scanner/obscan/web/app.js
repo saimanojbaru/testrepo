@@ -21,7 +21,7 @@ const minuteOf = (ts) => Math.floor(((ts + IST_OFFSET) % 86400) / 60) - SESSION_
 
 const chart = new ZoneChart($("chart"));
 const market = new MarketView({
-  tiles: $("tiles"), picks: $("picks"), sectors: $("sectors"),
+  tiles: $("tiles"), picks: $("picks"), sectors: $("sectors"), indices: $("indices"),
   bUp: $("bUp"), bDown: $("bDown"), bUpBar: $("bUpBar"), bDownBar: $("bDownBar"),
 }, (symbol) => select(symbol, true));
 const since = new SinceChart($("sinceCanvas"), (symbol) => select(symbol, true));
@@ -180,7 +180,8 @@ function applyMeta(meta) {
 }
 
 function onPulse(msg) {
-  state.tiles = Object.fromEntries(msg.tiles.map((t) => [t.symbol, t]));
+  const indices = msg.indices || [];
+  state.tiles = Object.fromEntries([...msg.tiles, ...indices].map((t) => [t.symbol, t]));
   state.count = msg.breadth.n;
   document.body.classList.toggle("warming", msg.status !== "live" && msg.status !== "ended");
   setBadge(state.meta, msg.status, msg.error, msg.feed_error);
@@ -188,7 +189,9 @@ function onPulse(msg) {
   market.update(msg);
   if (msg.paths) since.paths = msg.paths;
   since.visible = market.visibleSet();
-  since.setLive(msg.tiles, minuteOf);
+  since.setReference(indices[0]?.symbol, new Set(indices.map((t) => t.symbol)));
+  $("sinceRef").textContent = indices.length ? `· dashed: ${indices[0].name}` : "";
+  since.setLive([...msg.tiles, ...indices], minuteOf);
   if (!state.selected && msg.tiles.length) select(msg.picks[0] || market.tiles[0]?.symbol);
   renderCards();
   if (state.frames) paintChartHead();

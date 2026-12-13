@@ -22,9 +22,10 @@
 
   <main>
     <section class="panel market" aria-label="market">
+      <div id="indices" class="indices" aria-label="indices" hidden></div>
       <div id="sectors" class="chips" role="tablist" aria-label="sectors"></div>
       <div class="since">
-        <div class="since-head"><span>Since the open</span><small id="sinceInfo">every stock's move from 09:15</small></div>
+        <div class="since-head"><span>Since the open</span><small id="sinceInfo">every stock's move from 09:15</small><small class="ref-key" id="sinceRef"></small></div>
         <canvas id="sinceCanvas" aria-label="every stock's move since the open"></canvas>
       </div>
       <div class="picks-head"><span>Setups now</span><small>graded A/B · in or near the zone</small></div>

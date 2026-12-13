@@ -1,6 +1,7 @@
 # obscan: live order blocks & liquidity for NSE F&O underlyings
 
-A personal scanner in the spirit of order-block.com. It watches the F&O stocks, finds
+A personal scanner in the spirit of order-block.com. It watches the F&O stocks and the six option
+indices (NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY, MIDCPNIFTY), finds
 **order blocks** (supply/demand zones), **liquidity pools** (swing highs/lows, equal highs/lows,
 previous-day and opening-range levels) and **liquidity sweeps**, and turns each stock into **one plan**:
 which way, where to enter, where the stop and targets are, and a **grade** whose meaning was measured
@@ -14,10 +15,14 @@ on a year of real NSE data.
 
 **The market screen** answers "where is the action?" in one glance, live:
 
+- **Indices** first: NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY and MIDCPNIFTY with price, day change, structure
+  direction and a sparkline. Tap one for its context card: direction, the nearest support and resistance zones,
+  day range and the last sweep or break. Indices get **no grade and no trade plan** (see *Indices* below for why).
 - **Breadth** in the header: how many stocks are up vs down since yesterday's close.
 - **Sector chips**, strongest first, each with its up/down split. Tap one to filter everything below.
-- **Since the open**: every stock's move from 09:15 as a line; the three strongest and weakest are named,
-  and a dot strip on the right shows today's spread. The 13:00-15:30 band is marked because it is where
+- **Since the open**: every stock's move from 09:15 as a line, with NIFTY as a dashed reference line so you can
+  see who is beating the market; the three strongest and weakest are named, and a dot strip on the right shows
+  today's spread. The 13:00-15:30 band is marked because it is where
   zone trades did best in the backtest (see *Setup grade*). Tap a line to open that stock.
 - **Setups now**: the stocks with an A or B setup that are in or near their zone, with entry, stop and target.
 - **Tiles** for every stock, sortable by strongest, best setup or weakest: price, % change, sparkline,
@@ -82,7 +87,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings and broker tokens are stored in app-private storage with backups
 switched off.
 
-**Status.** Version 0.3.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.4.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Two parts are tested: the login-redirect detection (JVM unit tests), and the
 bundled Python engine, which runs without any web framework exactly as packaged. The app has **not** been
@@ -98,7 +103,14 @@ the same debug key (the same machine).
 **Zerodha Kite.** You need a Kite Connect app with market-data access (a paid subscription) from
 developers.kite.trade. Set the redirect URL to `https://127.0.0.1/obscan-login`.
 
-**Symbols.** The default list is 47 liquid F&O stocks across banks, IT, auto, metals, energy, FMCG, pharma,
+**Indices.** Type `NIFTY`, `SENSEX`, `BANKNIFTY`, `BANKEX`, `FINNIFTY` or `MIDCPNIFTY` (or their long names, like
+`Nifty 50` or `NIFTY MID SELECT`). Each broker gets its own key: `NSE_INDEX|Nifty 50` / `BSE_INDEX|SENSEX` on Upstox,
+`NSE:NIFTY 50` / `BSE:SENSEX` on Kite, checked against both brokers' instrument lists. The six are in the default list.
+If you saved settings in an earlier version without changing the symbols, they are added for you; if you edited the
+list, add them in Settings. An index has no traded volume, so it has no VWAP and its zones score without the volume
+points. If you want volume, add the future as well (`NFO:NIFTY26DECFUT` on Kite).
+
+**Symbols.** The default list is the six indices plus 47 liquid F&O stocks across banks, IT, auto, metals, energy, FMCG, pharma,
 capital goods and more, so the market screen has something to rank. More symbols means more data on a
 phone; trim the list in Settings if the app feels slow. Plain NSE names (`RELIANCE, SBIN, TMPV`). Upstox also accepts instrument keys such as
 `NSE_INDEX|Nifty 50`; Kite accepts `NFO:NIFTY26DECFUT`. TATAMOTORS no longer trades under that name;
@@ -119,11 +131,12 @@ been run against a live account yet.
 
 Alerts are batched every few seconds. You get zone events at or above your score (with the grade and
 plan when the zone is the stock's entry zone), sweeps of major levels, and PDH/PDL breakouts; minor
-BOS/CHoCH events are left out. The bot answers only your chat id.
+BOS/CHoCH events are left out. Zone touches on an **index** never send a notification (they lost money in the
+backtest); index sweeps and PDH/PDL breakouts still do. The bot answers only your chat id.
 
 | Command | |
 |---|---|
-| `/picks` | the best setups right now, with grade, entry, stop and target |
+| `/picks` | the indices, breadth, then the best stock setups with grade, entry, stop and target |
 | `/status` | feed state and any problem (e.g. expired login) |
 | `/near` | symbols trading in or near a zone |
 | `/zones SBIN` | the nearest active zones for one symbol |
@@ -221,6 +234,36 @@ costs, slippage and option decay come out of it. Rerun it on your own data with
 `obscan calibrate --dir data` (per-check table plus the grade table, split by half; about 50 seconds for a
 year of 16 stocks on a laptop).
 
+## Indices: shown, not graded
+
+Most option volume in India is on index options, so the obvious question is whether the zones work on the
+indices too. They don't. Same test as above (first touches, 2R target, against random entries at the same minute),
+same 13 months, on each index's 1-minute data:
+
+| Index | Zone touches | Edge over random entries |
+|-------|--------------|--------------------------|
+| NIFTY | 1,259 | −0.057R ± 0.036 |
+| SENSEX | 1,265 | **−0.088R** ± 0.035 |
+| BANKNIFTY | 1,186 | −0.041R ± 0.037 |
+| BANKEX | 1,203 | **−0.089R** ± 0.037 |
+| FINNIFTY | 1,189 | −0.024R ± 0.037 |
+| MIDCPNIFTY | 1,288 | **−0.088R** ± 0.036 |
+| **All six** | 7,390 | **−0.063R ± 0.015** (−0.046R ± 0.011 at 1R) |
+
+- **Every index is negative**, three of them clearly; the total is about four standard errors below zero, and it is
+  negative in both halves of the year (−0.049R and −0.078R).
+- **The grade doesn't rescue it.** On indices, grade A did worst (−0.08R and −0.10R by half), and the
+  13:00-15:30 window made no difference.
+- **It isn't the missing volume.** Indices have no volume, so the same stock data was rerun with every volume set
+  to zero: the stock edge stayed at +0.075R. The zones are drawn from price alone; the difference is the instrument.
+  A plausible reason: a stock zone marks where real orders in *that* stock sat, while an index is an average of
+  many stocks, and nobody's orders rest at an index level.
+
+So the app shows the indices for **direction and levels**, which is what an options trader reads first, but gives
+them no grade, no entry/stop/target and no zone notifications. Check it yourself:
+`obscan fetch --symbols NIFTY,SENSEX,BANKNIFTY,BANKEX,FINNIFTY,MIDCPNIFTY --months 13 --out idx` (public Upstox
+data, no login), then `obscan evaluate --dir idx --rr 2` and `obscan calibrate --dir idx`.
+
 ## How detection works
 
 All logic is **causal**: a detector only reads bars that have already closed. `tests/test_causality.py`
@@ -251,6 +294,8 @@ checks this: a run on any prefix of the data reproduces the full run's events ex
 - Option chain / OI confluence is **not** implemented yet. That includes the "long build-up / short covering"
   tags order-block.com shows: they need futures open-interest subscriptions on both brokers.
 - Grades come from trades on the underlying, before costs. A grade-A setup can still lose on the option.
+- Index options: the app gives indices no trade plan (see *Indices*). Their weekly expiries also make time decay
+  much faster near expiry, which no grade here accounts for.
 
 ## Credits
 
@@ -269,7 +314,8 @@ obscan/
   calibrate.py       which checks separate winning touches, by half; grade table
   session.py         day open/high/low, VWAP, path from the open
   insights.py        per-stock setup: bias, entry zone, stop, targets, checks, grade, plain-English action
-  pulse.py sectors.py  market snapshot: ranked tiles, breadth, sectors, picks, since-open paths
+  pulse.py sectors.py  market snapshot: ranked tiles, indices, breadth, sectors, picks, since-open paths
+  indices.py         the six option indices: one name, each broker's key
   runtime.py         feed -> engine loop, alert fan-out (no web framework)
   controller.py      owns the runtime, restarts on settings change, API routes shared by desktop and phone
   settings.py live.py  saved settings, token expiry, broker login
