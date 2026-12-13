@@ -71,14 +71,15 @@ def feed_to_tick(symbol: str, feed: pw.Fields, fallback_ms: int) -> Tick | None:
         return None
     ts_ms = pw.int64(ltpc, 2) or fallback_ms
     prev_close = pw.double(ltpc, 4) or None  # LTPC.cp: the previous session's close
-    bid = ask = cum = oi = None
+    bid = ask = cum = oi = atp = None
     if market is not None:
         bid, ask = _best_quote(market)
+        atp = pw.double(market, 5) or None  # MarketFullFeed.atp: average traded price today
         vtt = pw.int64(market, 6)
         cum = float(vtt) if vtt is not None else None
         oi = pw.double(market, 7) or None
     return Tick(symbol=symbol, ts=int(ts_ms // 1000), price=ltp, cum_volume=cum, bid=bid, ask=ask, oi=oi,
-                prev_close=prev_close)
+                prev_close=prev_close, atp=atp)
 
 
 def decode_frame(frame: bytes, symbols_by_key: dict[str, str], now_ms: int | None = None) -> list[Tick]:

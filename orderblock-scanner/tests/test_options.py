@@ -208,24 +208,12 @@ def sim_runtime():
     return rt
 
 
-def test_option_inputs_for_an_index_and_a_stock():
+def test_an_index_has_levels_not_a_plan_and_a_stock_prices_its_plan():
     from obscan.options import NoPlan, option_inputs, option_text, price_inputs
 
     rt = sim_runtime()
-    nifty = rt.scanner.engines["NIFTY"]
-    for side in ("CE", "PE"):
-        inputs = option_inputs(nifty, side)
-        bull = side == "CE"
-        assert inputs["grade"] is None and "not a tested signal" in inputs["source"]
-        assert (inputs["stop"] < inputs["spot"]) == bull
-        if inputs["target"] is not None:
-            assert (inputs["target"] > inputs["spot"]) == bull
-        plan = price_inputs(rt.options, inputs, {"NIFTY"}, risk_per_trade=10_000)
-        assert plan["kind"] == side and plan["practice"] and plan["edge_r"] is None
-        text = option_text(plan)
-        assert text.startswith(f"[Practice] NIFTY {side}") and "risk ₹" in text and "practice" in text
-    with pytest.raises(ValueError):
-        option_inputs(nifty, "XX")
+    with pytest.raises(NoPlan, match="levels, not a plan"):  # F-76: nothing on an index is priced as a trade
+        option_inputs(rt.scanner.engines["NIFTY"])
     for symbol in ("SBIN", "INFY"):
         engine = rt.scanner.engines[symbol]
         try:
@@ -255,7 +243,7 @@ def test_option_route_and_telegram_command():
     import asyncio
 
     from obscan.controller import ApiError, Controller
-    from obscan.telegram import OptionRequest, TelegramBot, TelegramClient
+    from obscan.telegram import ChainRequest, OptionRequest, TelegramBot, TelegramClient
     from tests.test_telegram import TOKEN, message
 
     rt = sim_runtime()
@@ -263,21 +251,24 @@ def test_option_route_and_telegram_command():
     controller.runtime = rt
 
     async def body():
-        plan = await controller.dispatch("GET", "/api/option/NIFTY?side=PE")
-        assert plan["kind"] == "PE" and plan["contracts"]
         codes = []
-        for path in ("/api/option/NOPE", "/api/option/NIFTY?side=XX"):
+        for path in ("/api/option/NOPE", "/api/option/NIFTY"):  # an index has no plan to price: 409
             with pytest.raises(ApiError) as info:
                 await controller.dispatch("GET", path)
             codes.append(info.value.status)
         bot = TelegramBot(TelegramClient(TOKEN, FakeHttp()), "4242", lambda: rt)
-        request = bot.handle_update(message("/option nifty ce"))
-        assert isinstance(request, OptionRequest)
+        request = bot.handle_update(message("/option nifty"))
+        assert isinstance(request, ChainRequest)  # /option on an index answers with its levels
         reply = await request.answer()
-        assert reply.startswith("[Practice] NIFTY CE")
-        assert bot.handle_update(message("/option")) == "Usage: /option SYMBOL [CE|PE]"
+        assert reply.startswith("[Practice] NIFTY options") and "Levels, not a plan." in reply
+        for symbol in ("SBIN", "INFY"):
+            answer = bot.handle_update(message(f"/option {symbol}"))
+            if isinstance(answer, OptionRequest):
+                assert (await answer.answer()).startswith(f"[Practice] {symbol} ")
+            else:
+                assert "no plan right now" in answer
+        assert bot.handle_update(message("/option")) == "Usage: /option SYMBOL"
         assert "not on the watchlist" in bot.handle_update(message("/option ZZZ"))
-        assert bot.handle_update(message("/option NIFTY XX")) == "side must be CE or PE"
         rt.options = OptionDesk("upstox", FakeHttp({}), token="T", clock=lambda: NOW)
         broken = await bot.handle_update(message("/option NIFTY")).answer()
         assert broken.startswith("Option quotes unavailable")
@@ -285,7 +276,7 @@ def test_option_route_and_telegram_command():
         assert idle.handle_update(message("/option NIFTY")) == "Starting..."
         return codes
 
-    assert asyncio.run(body()) == [404, 400]
+    assert asyncio.run(body()) == [404, 409]
 
 
 def test_overlay_states_costs_against_the_options_own_move_and_its_volatility_risk():

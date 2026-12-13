@@ -62,6 +62,46 @@ def test_runtime_follows_the_alerts_option_to_its_outcome(tmp_path):
     assert result["r"] is not None and result["r"] > 0 and result["stock_r"] == 2.0 and result["practice"]
 
 
+def test_expiry_day_stock_option_is_sold_by_1525_never_held_to_settlement(tmp_path):
+    """F-80: a stock option in the money at 15:30 on its expiry day settles by delivery of the shares. The
+    forward test never holds one that long: the plan closes at 15:25 at the latest and its option leg is
+    sold at the bid read then, even when the stock sends no bar in its last minutes."""
+    from obscan.models import BarClosed
+
+    close = expiry_ts("2026-12-29")  # RELIANCE's monthly expiry, 15:30 IST
+    clock = {"now": close - 3600}    # 14:30
+    journal = Journal(tmp_path)
+    rt = Runtime(IdleFeed(["RELIANCE", "SBIN"]), ScannerConfig(), 0, journal=journal)
+    rt.option_watch = sim_watch(clock)
+    rt.option_watch.price_many([ITEM], {"RELIANCE"})
+    option = rt.option_watch.cached("RELIANCE", "bull")
+    assert option["expiry_today"] and option["expiry"] == "29 Dec"
+    alert = {"ts": int(clock["now"]), "symbol": "RELIANCE", "grade": "A", "tier": "high", "plan": "p",
+             "entry": 1460.0, "stop": 1455.0, "direction": "bull", "option": option}
+
+    async def session():
+        rt.tracker.watch(alert)
+        rt._option_alerts[("RELIANCE", alert["ts"])] = alert
+        await rt._option_entry(alert)
+        for minute in range(1, 60):  # 14:31 to 15:29; RELIANCE goes quiet after 15:10
+            start = close - 3600 + minute * 60
+            clock["now"] = start + 60
+            symbols = ("RELIANCE", "SBIN") if start < close - 20 * 60 else ("SBIN",)
+            for symbol in symbols:
+                rt.scanner.handle(bar(start, 1461, 1462, 1459, 1461, symbol=symbol))
+                rt._route(BarClosed(bar(start, 1461, 1462, 1459, 1461, symbol=symbol)))
+            await asyncio.sleep(0)
+            while rt._tasks:
+                await asyncio.gather(*list(rt._tasks))
+
+    asyncio.run(session())
+    outcome = journal.rows("outcome")[0]
+    result = journal.rows("option_outcome")[0]
+    assert outcome["outcome"] == "timeout" and outcome["exit_ts"] == close - 5 * 60  # 15:25, by the clock
+    assert result["exit_ts"] <= close - 5 * 60 and result["exit_bid"] is not None and result["r"] is not None
+    assert rt.tracker.pending() == 0 and not rt._option_alerts
+
+
 def test_runtime_pushes_the_digest_to_its_channel_only():
     seen = []
     phone = Router(NotifyPrefs("low", digest_min=15))

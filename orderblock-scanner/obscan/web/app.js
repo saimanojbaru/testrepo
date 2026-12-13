@@ -1,5 +1,6 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
 import { renderCard, setContext, setWatched } from "./card.js";
+import { FlowView } from "./flow.js";
 import { tweenNumber } from "./fx.js";
 import { MarketView, esc, fmtPx, fmtR, rTone } from "./market.js";
 import { wireSettings } from "./settings.js";
@@ -53,6 +54,14 @@ const market = new MarketView({
   bUp: $("bUp"), bDown: $("bDown"), bUpBar: $("bUpBar"), bDownBar: $("bDownBar"),
 }, (symbol) => select(symbol, true));
 const since = new SinceChart($("sinceCanvas"), (symbol) => select(symbol, true));
+// The Flow tab reads only: a row opens the stock's existing card, a risk chip opens the dialog it names.
+const flow = new FlowView($("flow"), {
+  onPick: (symbol) => { if (state.tiles[symbol]) select(symbol, true); },
+  onHealth: () => openHealth(),
+  canPick: (symbol) => Boolean(state.tiles[symbol]),
+});
+/** Flow is a phone tab, and on a wider screen it takes the left column's place. */
+const flowShown = () => (PHONE.matches ? document.body.dataset.view === "flow" : document.body.dataset.left === "flow");
 
 // ----- selection, card, sheet ------------------------------------------------------------
 function select(symbol, fromUser = false) {
@@ -131,6 +140,13 @@ function showView(view) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   if (view === "side") { state.unseen = 0; paintAlertBadge(); }
   if (view === "chart" && !state.frames) loadChart();
+  flow.setVisible(flowShown());
+}
+
+function showLeft(left) {
+  document.body.dataset.left = left;
+  $("leftSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.left === left));
+  flow.setVisible(flowShown());
 }
 
 // ----- chart ---------------------------------------------------------------------------------
@@ -156,6 +172,7 @@ function paintChartHead() {
   $("chartTrend").className = `tag ${trend === "up" ? "up" : trend === "down" ? "down" : ""}`;
   chart.setPlan(t?.setup);
   const s = t?.setup;
+  $("planKey").hidden = !(s && s.entry != null);  // an index has levels, no plan lines
   const own = t?.costs?.rows?.[state.instrument];
   const net = own ? `<span class="tag ${rTone(own.net_r)}" title="an estimate, not a forecast">${fmtR(own.net_r)} after costs</span>` : "";
   $("planStrip").innerHTML = s ? `<span class="grade g${s.grade}">${s.grade === "-" ? "" : s.grade}</span>`
@@ -557,6 +574,8 @@ function openHealth() {
 function wireControls() {
   $("tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) showView(v); });
   $("chartBack").addEventListener("click", () => showView("market"));
+  $("leftSeg").addEventListener("click", (e) => { const v = e.target.closest("[data-left]")?.dataset.left; if (v) showLeft(v); });
+  PHONE.addEventListener("change", () => flow.setVisible(flowShown()));
   $("sortSeg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sort]");
     if (!b) return;

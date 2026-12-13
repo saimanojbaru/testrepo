@@ -254,6 +254,20 @@ def test_make_feed_adds_the_watched_indices_members() -> None:
     assert feed.symbols == ["NIFTY", "RELIANCE"] and "HDFCBANK" in feed.extras
     off = make_feed(Settings(symbols=("NIFTY", "RELIANCE"), index_members=False))
     assert off.extras == []
+    assert "INDIAVIX" not in feed.extras  # the practice feed has no India VIX: the Flow tab shows the bundled close
+
+
+def test_real_brokers_also_stream_india_vix() -> None:
+    from obscan.live import make_feed
+    from obscan.settings import Settings
+    from tests.fakes import FakeHttp
+    from tests.helpers import ts
+
+    now = ts(4, 10, 0)
+    for broker in ("upstox", "kite"):
+        settings = Settings(feed=broker, symbols=("RELIANCE",), index_members=False).with_auth(
+            broker, api_key="k", access_token="t", token_time=now - 60)
+        assert make_feed(settings, FakeHttp(), now=now).extras == ["INDIAVIX"]
 
 
 # ----- runtime, Telegram, settings, CLI --------------------------------------------------------

@@ -76,6 +76,7 @@ class _SymbolState:
     impulse_left: int = 0
     impulse_drift: float = 0.0
     cum_volume: float = 0.0
+    traded_value: float = 0.0  # price x volume today, for the average traded price a real feed reports
     day: int | None = None
     has_volume: bool = True
 
@@ -220,7 +221,7 @@ class SimulatedFeed:
         for state in self._states.values():
             if state.day is not None:
                 self._prev_close[state.symbol] = _round_tick(state.price)
-            state.day, state.cum_volume = day, 0.0
+            state.day, state.cum_volume, state.traded_value = day, 0.0, 0.0
         self._index_prev = dict(self._index_last)
         if self._prev_close:
             for index, b in self._baskets.items():
@@ -292,13 +293,16 @@ class SimulatedFeed:
             if not s.has_volume:
                 ticks.append(Tick(s.symbol, start + off, price, prev_close=prev))
                 continue
-            s.cum_volume += max(1.0, round(minute_volume / n * rng.uniform(0.5, 1.5)))
+            qty = max(1.0, round(minute_volume / n * rng.uniform(0.5, 1.5)))
+            s.cum_volume += qty
+            s.traded_value += qty * price
             spread = TICK_SIZE * rng.choice((1, 1, 2))
             at_ask = step > 0 if rng.random() < 0.7 else step <= 0
             bid = price - spread if at_ask else price
             ask = price if at_ask else price + spread
             ticks.append(Tick(s.symbol, start + off, price, cum_volume=s.cum_volume,
-                              bid=round(bid, 2), ask=round(ask, 2), prev_close=prev))
+                              bid=round(bid, 2), ask=round(ask, 2), prev_close=prev,
+                              atp=round(s.traded_value / s.cum_volume, 2)))
         return ticks
 
 

@@ -13,7 +13,7 @@ previous-day and opening-range levels) and **liquidity sweeps**, and turns each 
 which way, where to enter, where the stop and targets are, and a **grade** whose meaning was measured
 on two years of real NSE data.
 
-![obscan 0.8.0 on practice data: fitness banner, market screen, chart, and a grade-A card with the option estimate and the after-cost rows](docs/screenshot.png)
+![obscan 0.9.0 on practice data: fitness banner, the Market | Flow switch, market screen, chart, and a grade-A card with the after-cost rows](docs/screenshot.png)
 
 > The screenshots show **practice (simulated)** data. Nothing here is investment advice.
 
@@ -109,7 +109,16 @@ rules, what it can and cannot show, and where it stands.
   target or stop would do to each index it is in, in points (see *Stock to index*).
 
 **The index card** adds **What it takes**: for each heavyweight, how far it alone would have to move to shift the
-index by a set number of points, and whether it is sitting at a zone that could support or cap it.
+index by a set number of points, and whether it is sitting at a zone that could support or cap it. Its **Option
+levels** (tap *Read levels*) show the walls, max pain, the straddle and on expiry day the pin, labelled *levels,
+not a plan* and *not a tested signal on indices*: an index never gets an entry, a stop or a target, in any form
+(see *Flow*).
+
+**The Flow tab** (between Market and the chart on the phone; *Market | Flow* above the left column on the desktop)
+says where today's money is going and what it does to each index: stocks by traded value with relative volume,
+delta and heavy minutes, each index's move split into its top five and the rest, the option levels around the
+money, India VIX against its past year, and a risk strip. All of it is description: see *Flow* for each number,
+how it was tested where it could be, and why none of it changes an alert.
 
 **Alerts** (the right-hand column; a tab on the phone) lists alerts by tier, each with why it got that tier and
 whether it went to the phone, desktop or Telegram (or was held back, and why); digests of held-back alerts
@@ -132,7 +141,7 @@ priority rules (see *Priority updates*), so by default only critical and high al
 
 ## Android app
 
-<img src="docs/phone.png" alt="obscan 0.8.0 on a phone (practice data): fitness banner, data line, index tiles, sector chips and the since-the-open chart" width="260" align="right">
+<img src="docs/phone.png" alt="obscan 0.9.0 on a phone (practice data): fitness banner, data line, index tiles, sector chips, the since-the-open chart, and the Market, Flow, Chart and Alerts tabs" width="260" align="right">
 
 **Get the APK.** Either run the *obscan Android APK* workflow from the repository's Actions tab
 (it shows up once the workflow file is on the default branch) and download the artifact, or build
@@ -165,7 +174,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.8.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.9.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -223,7 +232,9 @@ your chat id.
 | `/near` | symbols trading in or near a zone |
 | `/zones SBIN` | the nearest active zones for one symbol |
 | `/flip BANKNIFTY 100` | how far each heavyweight alone would have to move to shift the index 100 points, and which sit at a zone |
-| `/option SBIN`, `/option NIFTY PE` | the plan in option terms: contract, spread, risk per lot, costs in R, edge minus costs |
+| `/option SBIN` | a stock's plan in option terms: contract, spread, risk per lot, costs in R, edge minus costs (on an index it answers with `/chain`) |
+| `/chain NIFTY`, `/chain SBIN` | option levels: open interest and its change, walls, max pain, the straddle, the expiry-day pin (levels, not a plan) |
+| `/flow`, `/flow BANKNIFTY` | where today's money is going and what moved the index (description, not a signal) |
 | `/priority` | today's critical and high alerts |
 | `/digest` | alerts held back by the cooldown or the hourly cap |
 | `/level high` | which tiers reach this chat (critical, high, medium, low) |
@@ -635,6 +646,69 @@ price and previous close only, with no history download and no zone detection. W
 is 50 extra instruments; all six baskets together are 89. Turn it off with *Index drivers* in Settings
 (`index_members`); the index cards then show only what your own watch list covers.
 
+## Flow: where today's money is going
+
+A description of the session, not a signal: nothing on the tab changes an alert, a tier, a grade or the forward
+test. A test runs the same practice feed through two scanners, one with the Flow book fed and read while alerts
+are made and one without, and checks the alerts come out identical; another checks that no module on the alert
+path imports the Flow modules, even indirectly. Every number says where it comes from: *live* (prices and the
+exchange's traded value), *every 30 s* (option quotes), *last 5 sessions* (relative volume), *daily* or *close*
+(the VIX percentile). Index impacts are marked *est., all else unchanged*. There are no buy or sell buttons.
+
+<img src="docs/flow.png" alt="The Flow tab on a phone (practice data). Left: the sources, the India VIX line and stocks by traded value. Right: option levels for NIFTY on its expiry day: the walls, max pain, the straddle, the pin and open interest around the money" width="560">
+
+**Stocks**, biggest traded value first (filter: all, your *core* symbols from Settings → Notifications, active,
+or one sector; tap a row for the stock's card):
+
+| Column | What it is |
+|---|---|
+| Value, ₹ cr | today's traded value: the exchange's average traded price × volume when the feed sends them (Kite's quote and full modes, Upstox's full feed), else typical price × volume over today's bars |
+| Rel vol | today's volume so far ÷ the **median** of the last five sessions' volume by the same minute (the warm-up loads about five sessions; the median, so one results day in the baseline does not hide today); none with fewer than three |
+| Delta, est. | (buy − sell) ÷ volume today. Live minutes split each snapshot's volume by the quote rule (at the ask = buy) or the tick rule; warm-up minutes by where the bar closed in its range. The brokers send no trade-by-trade data, so this is an estimate, not aggressor flow |
+| Heavy, ₹ cr est. | buy − sell traded value in minutes that traded at least **5×** the stock's usual volume for that part of the day. The feeds carry no trade sizes, so a "large trade" cannot be picked out; a heavy minute is the nearest thing the bars show |
+| VWAP % away | distance from the session VWAP the card shows |
+
+**Active** marks relative volume above 1.5 with |delta| above 0.25, the design brief's thresholds. It was then
+tested (`scripts/flow_study.py`): 102 held-out stocks, checkpoints every 30 minutes from 10:00 to 14:30, the next
+30 minutes' return in the delta's direction, standard errors clustered by day.
+
+| Period | Active checkpoints | Next 30 min, delta's way | Active − not active |
+|---|---|---|---|
+| 1 Dec 2025 - 11 Dec 2026 | 5,188 on 252 days | +0.37 bp ± 0.73 | +0.37 bp ± 0.69 |
+| 2 Dec 2024 - 28 Nov 2025 | 5,325 on 243 days | −0.02 bp ± 0.68 | −0.37 bp ± 0.63 |
+
+No direction in either year, and a round trip in cash costs about 5.5 bps. The flag says a stock is busy, not
+which way it goes next; the tab says so under the table and `/flow` under its list.
+
+**Index impact** (six indices): the points today the members add up to against the index's own move, the top five
+against the other members (bars and points, *est., all else unchanged*), breadth weighted by traded value, the share
+of the weight rising, the top three's share of the move, and sector points over the day, the last hour and the
+last 15 minutes. Breadth and concentration failed the pre-registered test as predictors of the next move (see
+*Index drivers*): they explain the day so far.
+
+**Option levels** (an index, or a watched stock) for the nearest expiry, two strikes either side of the money:
+open interest with bars, its change since the app's first read today (the quote endpoints the app uses report no
+previous-day figure, so the column fills from the second read; the screen says from when), implied volatility from
+the mid price, the spread and gamma for a 1% move, with the call wall (most call open interest at or above the
+price), the put wall, max pain over the strikes read, the at-the-money straddle (what the market charges for a move
+to expiry, not a forecast) and on expiry day the pin. Quotes come from the broker's REST quote endpoint, the
+option overlay's source, every 30 seconds while the tab is open. None of these was tested here as a signal, and on
+an index the zones did 0.06R a trade worse than random entries, so an index gets levels to read and never a trade.
+
+**India VIX** (NIFTY's 30-day implied volatility; Kite `NSE:INDIA VIX`, Upstox `NSE_INDEX|India VIX`, streamed
+with the watchlist): today's value against the last year's closes as a percentile, *calm* below the 25th,
+*normal* to the 75th, *elevated* to the 90th, *stressed* above (quartiles and the top decile: a convention, not a
+tested threshold), and NIFTY's range so far against its median day. India has no three-month VIX, so there is no
+term structure to read. The year of closes is bundled (`obscan/vix_history.py`, written by
+`scripts/vix_history.py` from Upstox's public daily candles); the practice feed shows the last bundled close.
+
+**Risk strip**: stale prices, gaps in the last 30 minutes, corporate-action cuts, thin option contracts, contracts at
+25% implied volatility and up (the critical tier's ceiling) and the VIX state, each counted from what the app
+already flags elsewhere and tappable to where it is handled (the data-health dialog, the stock's card, the VIX line).
+
+Not built, on purpose: a regime that gates alerts (the brief's regime line is description only), and the language-
+model committee (the brief's P3, shadow only, not started).
+
 ## Priority updates
 
 Every alert gets a **tier** and a one-line reason, from fixed rules rather than a blended score:
@@ -682,9 +756,9 @@ on the nearest expiry: implied volatility from the mid price (Black-Scholes, 6.5
 entry, stop and target, **spread** in rupees and as a share of the premium, exchange **charges** (FY2025-26 rates:
 brokerage ₹20 an order, STT 0.1% on the sell side, exchange 0.03503%, GST 18%, stamp 0.003%), **risk per lot**,
 **costs in R**, delta, time decay per day, **what one point of IV is worth in R**, lots for your *risk per trade*,
-and the grade's measured edge less the costs. Indices have no plan, so for an index the overlay uses the nearest
-support or resistance zone as the stop (or 0.3%) and the next one as the target, and says these are levels, not a
-tested signal.
+and the grade's measured edge less the costs. Indices get no plan here either (0.9.0, audit F-76): `/option NIFTY`,
+`/api/option/NIFTY` and the index card answer with the index's option levels (see *Flow*), never an entry, a stop
+or a target.
 
 - **Thin options** (no two-sided quote, or a spread above your limit, default 2% of the premium) are
   flagged on the card and the alert; when you trade options, a grade-A alert on one is *high*, never critical.
@@ -761,16 +835,18 @@ on earlier days don't change when later days are added.
   bought option through theta and IV crush. Prefer zones that react fast, or structures that don't bleed.
 - The zone panel shows the distance from price to the invalidation level. Multiply by your option's delta
   to estimate the premium at risk before entering.
-- Option **prices and costs** are now shown (see *Option overlay*). OI confluence is **not**: that includes the
-  "long build-up / short covering" tags order-block.com shows, which need futures open-interest subscriptions on
-  both brokers.
+- Option **prices and costs** are shown (see *Option overlay*), and option **open interest** as levels: walls,
+  max pain and the change since the app's first read (see *Flow*), untested as a signal. The "long build-up /
+  short covering" tags order-block.com shows are **not**: they need futures open-interest history on both brokers.
 - Grades come from trades on the underlying, before costs. Replayed as ATM options at an assumed volatility and
   spread, grade A came out between +0.05R and −0.22R a trade (−0.01 to −0.11R at a 1% spread), never above zero
   beyond the margin of error, and one point of implied volatility is worth about 0.66R: the option's result
   depends more on IV than on the setup. A grade-A setup is expected to lose on the option unless the stop is
   wide, the spread tight and IV does not fall.
 - On expiry day a quarter of grade-A trades were still open at the square-off, more than half of those in the money. A stock
-  option held to the close settles by physical delivery: close it before then.
+  option held to the close settles by physical delivery: close it before then. The forward test never holds one:
+  every plan closes at 15:25 at the latest, by the clock when the stock sends no bar in its last minutes (0.9.0,
+  audit F-80), and the option leg is sold at the bid read then. The replay's 15:25 exits use the modelled bid.
 - Index options: the app gives indices no trade plan (see *Indices*), and the index drivers explain a move
   rather than forecast the next one (see *Index drivers*). Their weekly expiries also make time decay
   much faster near expiry, which no grade here accounts for.
@@ -795,6 +871,9 @@ obscan/
   pulse.py sectors.py  market snapshot: ranked tiles, indices, breadth, sectors, picks, since-open paths
   indices.py         the six option indices: one name, each broker's key
   drivers.py         index drivers: points by stock and sector, weighted breadth, concentration, correlations
+  flow.py            the Flow tab: traded value, relative volume, delta, heavy minutes, index flow, risk strip
+  chain.py           option levels: open interest and its change, walls, max pain, straddle, pin; /chain text
+  volatility.py vix_history.py  India VIX against a bundled year of closes; NIFTY's range against its median
   index_weights.py   `obscan weights`: fits each index's share counts (NNLS, pure Python)
   index_members.py   the fitted baskets (generated)
   priority.py        alert tiers and per-channel routing: level, windows, mute, snooze, dedupe, cooldown, caps, digest
@@ -816,8 +895,9 @@ obscan/
   net.py             stdlib HTTP client
   feeds/             simulator, CSV replay, upstox(+_rest), kite, socket runner, protowire, cache (warm-up history)
   web/               vanilla JS UI: app.js (shell, alerts, evidence, health), market.js (tiles, chips, picks),
-                     since.js (since-open chart), card.js (decision card), chart.js, settings.js, fx.js (tweens, FLIP),
-                     transport.js (HTTP/WebSocket or Android bridge)
+                     since.js (since-open chart), card.js (decision card), flow.js (Flow tab, option levels), chart.js,
+                     settings.js, fx.js (tweens, FLIP), transport.js (HTTP/WebSocket or Android bridge)
+scripts/             evidence_v08.py (every measured number), flow_study.py (the active flag), vix_history.py
 tests/               pytest suite; tests/ui/smoke.cjs: browser smoke test (desktop and phone)
 docs/                forward-test protocol, audit pack, screenshots
 android/             Kotlin shell: foreground service, WebView, broker login screen, Keystore vault

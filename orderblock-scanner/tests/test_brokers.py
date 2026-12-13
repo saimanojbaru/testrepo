@@ -62,10 +62,12 @@ def entry(key, feed):
     return pw.enc_bytes(2, pw.enc_bytes(1, key) + pw.enc_bytes(2, feed))
 
 
-def market_feed(ltp, ltt_ms, bid, ask, vtt, oi=0.0):
+def market_feed(ltp, ltt_ms, bid, ask, vtt, oi=0.0, atp=0.0):
     quote = pw.enc_double(2, bid) + pw.enc_double(4, ask)
     level = pw.enc_bytes(1, quote) + pw.enc_bytes(1, pw.enc_double(2, bid - 1) + pw.enc_double(4, ask + 1))
     market = pw.enc_bytes(1, ltpc(ltp, ltt_ms)) + pw.enc_bytes(2, level) + pw.enc_varint(6, vtt)
+    if atp:
+        market += pw.enc_double(5, atp)
     if oi:
         market += pw.enc_double(7, oi)
     return pw.enc_bytes(2, pw.enc_bytes(1, market))
@@ -95,6 +97,19 @@ def test_upstox_decode_frame_variants():
     assert lone[0].ts == ts(4, 10, 0)
 
 
+def test_upstox_ticks_carry_the_exchanges_average_traded_price():
+    now_ms = ts(4, 10, 0) * 1000
+    frame = (entry(RELIANCE_KEY, market_feed(1402.5, now_ms, 1402.4, 1402.6, 98765, atp=1398.75))
+             + entry("NSE_INDEX|India VIX", pw.enc_bytes(2, pw.enc_bytes(2, pw.enc_bytes(1, ltpc(13.4, now_ms))))))
+    ticks = {t.symbol: t for t in upstox.decode_frame(frame, {RELIANCE_KEY: "RELIANCE",
+                                                               "NSE_INDEX|India VIX": "INDIAVIX"})}
+    assert ticks["RELIANCE"].atp == 1398.75 and ticks["RELIANCE"].cum_volume == 98765.0
+    assert ticks["INDIAVIX"].price == 13.4 and ticks["INDIAVIX"].atp is None  # an index trades no volume
+    plain = upstox.decode_frame(entry(RELIANCE_KEY, market_feed(1402.5, now_ms, 1402.4, 1402.6, 5)),
+                                {RELIANCE_KEY: "RELIANCE"})
+    assert plain[0].atp is None  # absent: no figure rather than zero
+
+
 def test_upstox_subscribe_message_is_json_bytes():
     msg = json.loads(upstox.subscribe_message(["A|1", "B|2"]))
     assert msg["method"] == "sub" and msg["data"] == {"mode": "full", "instrumentKeys": ["A|1", "B|2"]}
@@ -117,6 +132,9 @@ def test_resolve_instruments():
         "SENSEX": "BSE_INDEX|SENSEX", "BANKEX": "BSE_INDEX|BANKEX", "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT"}
     with pytest.raises(BrokerError, match="TMPV"):
         upstox_rest.resolve_instruments(http, ["TATAMOTORS"])
+    # India VIX rides along as a context instrument: its index key, no master download.
+    assert upstox_rest.resolve_instruments(FakeHttp(), ["NIFTY"], optional=["INDIAVIX"]) == {
+        "INDIAVIX": "NSE_INDEX|India VIX", "NIFTY": "NSE_INDEX|Nifty 50"}
 
 
 def test_fetch_history_chunks_filters_and_dedupes():
@@ -220,6 +238,18 @@ def test_kite_parse_packets():
             kite.split_frame(bad)
 
 
+def test_kite_packets_carry_the_average_traded_price():
+    t = ts(4, 10, 0)
+    full = bytearray(kite_full_packet(738561, 140250, 123456, 140240, 140260, t))
+    struct.pack_into(">I", full, 12, 140125)  # average traded price, paise
+    quote = struct.pack(">IIIIIIIIIII", 2953217, 380000, 1, 379050, 777, 0, 0, 0, 0, 0, 0)
+    vix = struct.pack(">IIIIIIII", 264969, 1340, 0, 0, 0, 1310, 0, t)  # index packet: ltp, ..., close at 20
+    names = {738561: "RELIANCE", 2953217: "TCS", 264969: "INDIAVIX"}
+    ticks = {x.symbol: x for x in kite.decode_frame(frame_of(bytes(full), quote, vix), names, now=t)}
+    assert ticks["RELIANCE"].atp == 1401.25 and ticks["TCS"].atp == 3790.5
+    assert ticks["INDIAVIX"].price == 13.4 and ticks["INDIAVIX"].prev_close == 13.1 and ticks["INDIAVIX"].atp is None
+
+
 def test_kite_rest_helpers():
     assert kite.login_url("key1") == "https://kite.zerodha.com/connect/login?api_key=key1&v=3"
     http = FakeHttp({"/session/token": {"status": "success", "data": {"access_token": "acc"}}})
@@ -231,6 +261,11 @@ def test_kite_rest_helpers():
                                     "k", "s", "r")
     assert kite.instrument_name("reliance") == ("NSE:RELIANCE", "RELIANCE")
     assert kite.instrument_name("NFO:NIFTY26DECFUT") == ("NFO:NIFTY26DECFUT", "NIFTY26DECFUT")
+    assert kite.instrument_name("INDIAVIX") == ("NSE:INDIA VIX", "INDIAVIX")
+    csv_text = (b"instrument_token,exchange_token,tradingsymbol,name\n738561,2885,RELIANCE,RELIANCE\n"
+                b"264969,1035,INDIA VIX,INDIA VIX\n")
+    tokens = kite.resolve_tokens(FakeHttp({"/instruments/NSE": csv_text}), "k", "t", ["RELIANCE"], ["INDIAVIX"])
+    assert tokens == {"INDIAVIX": 264969, "RELIANCE": 738561}
 
 
 KITE_CSV = (b"instrument_token,exchange_token,tradingsymbol,name\n738561,2885,RELIANCE,RELIANCE INDUSTRIES\n")

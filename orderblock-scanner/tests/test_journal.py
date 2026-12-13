@@ -105,6 +105,25 @@ def test_tracker_closes_before_the_session_end_and_on_a_new_day():
     assert done[0]["outcome"] == "timeout" and done[0]["r"] is None
 
 
+def test_a_plan_whose_last_bar_never_comes_is_closed_by_the_clock():
+    t = PlanTracker()
+    t.watch(plan(at=ts(0, 15, 0)))                       # deadline 15:25
+    t.watch(plan(at=ts(0, 15, 10), symbol="OTHER"))      # deadline 15:25 too
+    t.watch(plan(at=ts(0, 14, 0), symbol="LATE"))         # deadline 15:25 (two hours would be 16:00)
+    assert t.on_bar(minute(15, 10, 100, 100.4, 99.8, 100.2)) == []
+    assert t.expire(ts(0, 15, 24), lambda s: 100.4) == []  # not due yet
+    done = t.on_bar(minute(15, 24, 100, 100.4, 99.8, 100.3, symbol="OTHER"))  # OTHER's own last bar came
+    assert [d["symbol"] for d in done] == ["OTHER"] and done[0]["exit_ts"] == ts(0, 15, 25)
+    prices = {"TEST": 100.5, "LATE": None}
+    done = t.expire(ts(0, 15, 26), prices.get)           # TEST and LATE sent nothing after 15:10: flat by the clock
+    by = {d["symbol"]: d for d in done}
+    assert set(by) == {"TEST", "LATE"} and all(d["exit_ts"] == ts(0, 15, 25) for d in done)
+    assert by["TEST"]["outcome"] == "timeout" and by["TEST"]["r"] == pytest.approx(0.5)
+    assert by["TEST"]["exit_price"] == 100.5 and by["LATE"]["r"] is None  # no price: no result, still closed
+    assert t.pending() == 0 and len(t.results) == 3
+    assert t.expire(ts(0, 15, 30), prices.get) == []    # nothing closes twice
+
+
 def test_record_by_grade_with_costs():
     rows = [{"alert_ts": ts(d, 10, 0), "grade": g, "r": r, "outcome": "win" if (r or 0) > 0 else "loss",
              "entry": 100.0, "stop": 99.0} for d, g, r in [(0, "A", 2.0), (0, "A", -1.0), (1, "A", 2.0),

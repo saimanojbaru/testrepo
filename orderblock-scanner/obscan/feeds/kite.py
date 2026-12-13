@@ -25,7 +25,7 @@ from typing import Any
 
 from ..bars import bar_from_ohlcv
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
-from ..indices import BY_SYMBOL, canonical_index
+from ..indices import BY_SYMBOL, CONTEXT, canonical_index
 from ..models import Bar, Tick
 from ..net import BrokerError, Http, UrllibHttp, get_json
 from ..timeutil import IST, in_session, parse_timestamp
@@ -66,6 +66,7 @@ def parse_packet(packet: bytes) -> dict[str, Any] | None:
             out["ts"] = _u32(packet, 28)
         return out
     if size in (44, 184):
+        out["atp"] = _price(packet, 12, divisor)  # average traded price today
         out["volume"] = _u32(packet, 16)
         out["close"] = _price(packet, 40, divisor)
         if size == 184:
@@ -108,6 +109,7 @@ def packet_to_tick(raw: dict[str, Any], symbol: str, now: float) -> Tick:
         ask=raw.get("ask") or None,
         oi=float(raw["oi"]) if raw.get("oi") else None,
         prev_close=raw.get("close") or None,
+        atp=raw.get("atp") or None,
     )
 
 
@@ -150,6 +152,8 @@ def instrument_name(requested: str) -> tuple[str, str]:
     if index:
         return BY_SYMBOL[index].kite, index
     text = requested.strip().upper()
+    if text in CONTEXT:
+        return CONTEXT[text].kite, text
     full = text if ":" in text else f"NSE:{text}"
     return full, full.split(":", 1)[1]
 

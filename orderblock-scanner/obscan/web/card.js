@@ -3,10 +3,12 @@
 // after costs (an estimate, per instrument), the price ladder, the plan's numbers, the option it maps to,
 // and the checklist behind the grade.
 // An index gets a context card instead: what is moving it (points by sector and stock, breadth),
-// direction, support and resistance, and why there is no plan.
+// direction, support and resistance, its option levels (open interest, walls, the straddle), and why
+// there is no plan. Nothing on an index card is a trade: no price to act at, no exit, no size (F-76).
 // The layout is built once per stock/state; live numbers are patched in place every second,
 // so buttons never disappear under a finger and nothing re-animates.
 import { STATE_TEXT, arrow, esc, fmtPct, fmtPx, fmtR, rSign, rTone } from "./market.js";
+import { chainHtml } from "./flow.js";
 import { sparkPath, sparkZero, tweenNumber } from "./fx.js";
 import { api, errorText } from "./transport.js";
 
@@ -18,7 +20,8 @@ const DRIVERS_NOTE = "Points are first-order estimates on fitted index weights, 
 const INSTRUMENTS = { options: "Options", futures: "Futures", cash: "Cash intraday" };
 const BREADTH_LEAN = 0.6;  // a side is "most of the market" from 60% of the watched stocks
 
-const optState = new Map(); // symbol -> { side, data, error, loading }
+const optState = new Map(); // symbol -> { data, error, loading }: a stock's plan in option terms
+const lvState = new Map();  // index -> { data, error, loading }: its option levels
 const ctx = { watched: new Set(), breadth: null, instrument: "options", evidence: null };
 let drvWin = "day"; // the index card's drivers window: "day" (vs previous close) or "15m"
 
@@ -52,7 +55,9 @@ export function renderCard(host, t, count) {
       const sym = e.target.closest("[data-sym]")?.dataset.sym;
       if (sym) host.dispatchEvent(new CustomEvent("pick", { bubbles: true, detail: sym }));
       const opt = e.target.closest("[data-opt]")?.dataset.opt;
-      if (opt) loadOption(host, opt, e.target.closest("[data-side]")?.dataset.side);
+      if (opt) loadOption(host, opt);
+      const lv = e.target.closest("[data-lv]")?.dataset.lv;
+      if (lv) loadLevels(host, lv);
     });
   }
   if (!t) {
@@ -104,7 +109,7 @@ function shell(t, animate) {
         <div class="kv">${kv("VWAP", "vwap")}${kv("Day range", "range")}${kv("Zone", "zone")}${kv("Option side", "opt")}
           ${hasPlan && t.impact?.length ? `<div class="wide"><small>Index points at target / stop (est., others unchanged)</small>
             <b class="num" data-k="impact"></b></div>` : ""}</div></div>
-      ${hasPlan ? optionsShell(t, false) : ""}
+      ${hasPlan ? optionsShell(t) : ""}
       ${checks(s)}
       <div class="c-why">${s.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
       <div class="c-spark"><small>Today from the open</small><svg viewBox="0 0 100 40" preserveAspectRatio="none">
@@ -131,7 +136,7 @@ function indexShell(t, animate) {
           ${t.moves_with?.length ? '<div class="wide"><small>Moves with (15-min correlation)</small><b class="num" data-k="mw"></b></div>' : ""}
         </div></div>
       ${t.flip ? flipShell() : ""}
-      ${optionsShell(t, true)}
+      ${levelsShell(t)}
       <div class="section"><span class="c-sub">Why no grade or trade plan</span>
         <small class="note">${esc(s.note || "")}</small></div>
       <div class="c-why">${s.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
@@ -274,23 +279,50 @@ function fillFlip(set, t) {
   }).join(""));
 }
 
-// ----- the plan in option terms -------------------------------------------------------------------------
-function optionsShell(t, index) {
-  const sideSeg = index ? `<div class="seg" data-k="opt-side"></div>` : "";
-  return `<div class="section opt"><div class="section-head"><span class="c-sub">In option terms</span>${sideSeg}
+// ----- a stock's plan in option terms ---------------------------------------------------------------------
+function optionsShell(t) {
+  return `<div class="section opt"><div class="section-head"><span class="c-sub">In option terms</span>
     <button type="button" data-opt="${esc(t.symbol)}">Price it</button></div>
     <div data-k="opt-body"></div></div>`;
 }
 
-async function loadOption(host, symbol, side) {
-  const prev = optState.get(symbol) || {};
-  const st = { ...prev, side: side || prev.side || null, loading: true, error: null };
+async function loadOption(host, symbol) {
+  const st = { ...(optState.get(symbol) || {}), loading: true, error: null };
   optState.set(symbol, st);
   if (host._t) fill(host, host._t, host._count);
-  const q = st.side ? `?side=${st.side}` : "";
-  const res = await api("GET", `/api/option/${encodeURIComponent(symbol)}${q}`);
+  const res = await api("GET", `/api/option/${encodeURIComponent(symbol)}`);
   optState.set(symbol, { ...st, loading: false, data: res.ok ? res.body : null, error: res.ok ? null : errorText(res) });
   if (host._t) fill(host, host._t, host._count);
+}
+
+// ----- an index's option levels: read, not traded --------------------------------------------------------
+function levelsShell(t) {
+  return `<div class="section opt"><div class="section-head"><span class="c-sub">Option levels</span>
+    <button type="button" data-lv="${esc(t.symbol)}">Read levels</button></div>
+    <div class="ch-tags"><span class="tag">Levels, not a plan</span><span class="tag">Not a tested signal on indices</span></div>
+    <div data-k="lv-body"></div></div>`;
+}
+
+async function loadLevels(host, symbol) {
+  const st = { ...(lvState.get(symbol) || {}), loading: true, error: null };
+  lvState.set(symbol, st);
+  if (host._t) fill(host, host._t, host._count);
+  const res = await api("GET", `/api/flow/chain/${encodeURIComponent(symbol)}`);
+  lvState.set(symbol, { ...st, loading: false, data: res.ok ? res.body : null, error: res.ok ? null : errorText(res) });
+  if (host._t) fill(host, host._t, host._count);
+}
+
+function fillLevels(set, t) {
+  const st = lvState.get(t.symbol) || {};
+  if (st.loading && !st.data) { set("lv-body", '<small class="note">Reading quotes…</small>'); return; }
+  if (st.error) { set("lv-body", `<small class="note down">${esc(st.error)}</small>`); return; }
+  if (!st.data) {
+    set("lv-body", '<small class="note">Read levels shows the nearest expiry around the money: open interest and its '
+      + "change, the call and put walls, max pain, what the straddle charges for a move, and which strikes are thin. "
+      + "The Flow tab keeps them fresh.</small>");
+    return;
+  }
+  set("lv-body", chainHtml(st.data));
 }
 
 function optRow(c, plan) {
@@ -315,12 +347,8 @@ function optRow(c, plan) {
 }
 
 function fillOption(set, t) {
+  if (t.setup.state === "index") { fillLevels(set, t); return; }
   const st = optState.get(t.symbol) || {};
-  if (t.setup.state === "index") {
-    const cur = st.side || (t.setup.bias === "bear" ? "PE" : "CE");
-    set("opt-side", ["CE", "PE"].map((k) => `<button type="button" data-opt="${esc(t.symbol)}" data-side="${k}" `
-      + `class="${k === cur ? "on" : ""}">${k}</button>`).join(""));
-  }
   if (st.loading) { set("opt-body", '<small class="note">Reading quotes…</small>'); return; }
   if (st.error) { set("opt-body", `<small class="note down">${esc(st.error)}</small>`); return; }
   const plan = st.data;
@@ -447,8 +475,8 @@ function indexLadder(t) {
   const s = t.setup;
   if (t.price == null || (!s.support && !s.resistance)) return "";
   const marks = [{ p: t.price, label: "now", cls: "now" }];
-  if (s.resistance) marks.push({ p: s.resistance.bottom, label: "resistance", cls: "stop" });
-  if (s.support) marks.push({ p: s.support.top, label: "support", cls: "tgt" });
+  if (s.resistance) marks.push({ p: s.resistance.bottom, label: "resistance", cls: "res" });
+  if (s.support) marks.push({ p: s.support.top, label: "support", cls: "sup" });
   return ladderHtml(marks, [s.support, s.resistance].filter(Boolean));
 }
 

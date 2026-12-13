@@ -159,6 +159,16 @@ same Sunday; the last session before them was Friday 11 December):
 
 Nothing in the stopping rules (looks, bounds, the unit, the instrument) changed.
 
+## Amendment 2 (13 December 2026, obscan 0.9.0)
+
+Made after the fourth-pass audit (F-80), again before any forward trade: a plan closed at 15:25 only when its own
+stock's bar ending then arrived, so a stock that went quiet or was halted in its last minutes kept the plan, and
+an option leg on it, open into the 15:30 close, where a stock option in the money settles by delivery. Now a plan
+still open when any later minute closes is closed **by the clock** at its deadline (15:25, or two hours after the
+alert if earlier) at the stock's last price, and the option leg is sold at the bid read then. When the bar does
+arrive nothing changes. The rule (exit at 2R, the stop, two hours or 15:25) is the same; only the case of a
+missing bar is new. Nothing in the stopping rules changed.
+
 ## Where to see it
 
 `/record` in Telegram, `obscan record`, `GET /api/record` (`protocol`) and the *Forward test* bar in the Alerts

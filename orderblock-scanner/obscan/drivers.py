@@ -20,6 +20,7 @@ from .sectors import sector_of
 from .timeutil import ist_day
 
 RECENT_MIN = 15          # the "now" window: what moved the index over the last 15 minutes
+HOUR_MIN = 60            # the Flow tab's sector rotation: points added over the last hour
 TOP_MOVERS = 5           # members listed on each side (adding / dragging)
 MAX_SECTORS = 8
 FLAT_PCT = 0.02          # a member within +-0.02% counts as flat for breadth
@@ -89,6 +90,7 @@ class PriceBook:
         self._day: dict[str, int] = {}
         self._close: dict[str, float] = {}       # last close of the symbol's current day
         self._minutes: dict[str, deque[tuple[int, float]]] = {}
+        self._value: dict[str, float] = {}       # today's average traded price x volume, as the feed reports
         self.latest = 0  # newest exchange time seen, epoch seconds
 
     @property
@@ -101,6 +103,8 @@ class PriceBook:
         self._close[tick.symbol] = tick.price
         if tick.prev_close:
             self.prev[tick.symbol] = tick.prev_close  # the exchange's figure beats our own
+        if tick.atp and tick.cum_volume:
+            self._value[tick.symbol] = tick.atp * tick.cum_volume
         self._mark(tick.symbol, tick.ts, tick.price)
 
     def on_bar(self, bar: Bar) -> None:
@@ -111,6 +115,10 @@ class PriceBook:
         self._close[bar.symbol] = bar.close
         self._mark(bar.symbol, bar.start + 60, bar.close)
 
+    def feed_value(self, symbol: str) -> float | None:
+        """Rupees traded today, as the exchange's average traded price times volume (when the feed sends them)."""
+        return self._value.get(symbol)
+
     def _roll(self, symbol: str, ts: int) -> None:
         day = ist_day(ts)
         seen = self._day.get(symbol)
@@ -120,11 +128,12 @@ class PriceBook:
             self.prev[symbol] = self._close[symbol]
         self._day[symbol] = day
         self._minutes.pop(symbol, None)
+        self._value.pop(symbol, None)
 
     def _mark(self, symbol: str, ts: int, price: float) -> None:
         self.latest = max(self.latest, ts)
         minute = ts // 60
-        ring = self._minutes.setdefault(symbol, deque(maxlen=RECENT_MIN + 2))
+        ring = self._minutes.setdefault(symbol, deque(maxlen=HOUR_MIN + 2))
         if ring and ring[-1][0] == minute:
             ring[-1] = (minute, price)
         else:

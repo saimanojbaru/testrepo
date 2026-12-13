@@ -28,6 +28,9 @@ def make_feed(settings: Settings, http: Http | None = None, now: float | None = 
         from .feeds.simulator import SimulatedFeed
 
         return SimulatedFeed(symbols=symbols, extras=extras)
+    from .indices import VIX
+
+    extras = [*extras, VIX.symbol]  # India VIX for the Flow tab's volatility line (the practice feed has none)
     auth = effective.auth(effective.feed)
     if not token_fresh(auth, effective.feed, time.time() if now is None else now):
         raise ValueError(f"{effective.feed} login has expired (tokens reset every night): log in again")

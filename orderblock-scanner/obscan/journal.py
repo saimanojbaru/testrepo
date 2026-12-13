@@ -25,6 +25,7 @@ import json
 import logging
 import os
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -157,6 +158,28 @@ class PlanTracker:
             self.open[bar.symbol] = still
         else:
             del self.open[bar.symbol]
+        return self._record(done)
+
+    def expire(self, now: int, last_price: Callable[[str], float | None]) -> list[dict[str, Any]]:
+        """Close plans whose deadline passed before ``now`` without the bar that ends there (a quiet or
+        halted stock sends none): flat by the clock at the last price seen. So no plan, and no option leg on
+        one, is held into the close, where a stock option in the money settles by delivery (F-80)."""
+        done = []
+        for symbol in [s for s, plans in self.open.items() if any(p.deadline <= now for p in plans)]:
+            price = last_price(symbol)
+            for p in self.open[symbol]:
+                if p.deadline > now:
+                    continue
+                move = None if price is None else (price - p.entry if p.bull else p.entry - price)
+                done.append(self._close(p, p.deadline, None if move is None else move / p.risk, "timeout", price))
+            still = [p for p in self.open[symbol] if p.deadline > now]
+            if still:
+                self.open[symbol] = still
+            else:
+                del self.open[symbol]
+        return self._record(done)
+
+    def _record(self, done: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for row in done:
             self.results.append(row)
             if self.journal is not None:

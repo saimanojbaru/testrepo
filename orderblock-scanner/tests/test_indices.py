@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 
 import pytest
 
@@ -136,7 +137,9 @@ def test_snapshot_keeps_indices_out_of_breadth_ranks_and_picks():
     assert all(s["name"] != "INDEX" for s in snap["sectors"])
     nifty = snap["indices"][0]
     assert nifty["full_name"] == "Nifty 50" and nifty["vwap"] is None and "rank" not in nifty
-    assert nifty["setup"]["state"] == "index" and "lost to random entries" in nifty["setup"]["note"]
+    assert nifty["setup"]["state"] == "index" and "worse than random ones" in nifty["setup"]["note"]
+    words = f"{nifty['setup']['note']} {nifty['setup']['action']}".lower()
+    assert not {"entry", "entries", "stop", "target"} & set(re.findall(r"[a-z]+", words))  # F-76
     assert set(snap["paths"]) == set(feed.symbols)
 
 

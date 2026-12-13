@@ -42,8 +42,8 @@ AFTERNOON_SEC = 13 * 3600
 # Indices get no trade plan: the same zone rules lost to random entries on all six of them
 # (README, "Indices"), so an index is shown for direction and levels only.
 INDEX_NOTE = ("Market context, not a trade signal. On 13 months of 1-minute data, zone trades on all six "
-              "indices lost to random entries (-0.06R at a 2R target, 7,390 touches), while the same "
-              "rules made +0.08R on stocks.")
+              "indices did 0.06R a trade worse than random ones at the same minute (7,390 touches), while the "
+              "same rules did 0.08R better on stocks.")
 
 
 @dataclass(frozen=True, slots=True)

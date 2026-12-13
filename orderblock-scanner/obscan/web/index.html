@@ -7,7 +7,7 @@
   <title>obscan · order blocks, liquidity and plans for F&amp;O stocks</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body data-view="market">
+<body data-view="market" data-left="market">
   <svg class="sprite" aria-hidden="true" focusable="false">
     <symbol id="i-logo" viewBox="0 0 24 24"><rect x="3" y="4.5" width="12" height="6" rx="1.6"/><rect x="9" y="13.5" width="12" height="6" rx="1.6"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
@@ -25,11 +25,16 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-flow" viewBox="0 0 24 24"><path d="M4 7h11M4 12h16M4 17h8"/><path d="m16.5 14.5 3 2.5-3 2.5"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5l-5 8.6a1.6 1.6 0 0 0 1.4 2.4h10.2a1.6 1.6 0 0 0 1.4-2.4l-5-8.6V3.5"/><path d="M7.8 14h8.4"/></symbol>
   </svg>
 
   <header class="appbar">
     <div class="brand" aria-label="obscan"><svg class="ico logo"><use href="#i-logo"/></svg><span>obscan</span></div>
+    <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
+      <button type="button" data-left="market" class="on">Market</button>
+      <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
+    </div>
     <div class="session" title="exchange time (IST) of the latest price">
       <span id="connDot" class="dot" aria-label="connection"></span>
       <span id="clock" class="num">--:--:--</span>
@@ -95,6 +100,8 @@
       </div>
     </section>
 
+    <section class="panel flow" id="flow" aria-label="flow"></section>
+
     <section class="panel chart-panel" aria-label="chart">
       <div class="chart-head">
         <button id="chartBack" class="icon-btn back" type="button" aria-label="back to market"><svg class="ico"><use href="#i-back"/></svg></button>
@@ -107,7 +114,7 @@
       <div id="chart"></div>
       <div class="legend"><span><i class="sw bull"></i>Demand</span><span><i class="sw bear"></i>Supply</span>
         <span><i class="sw broken"></i>Broken zone</span>
-        <span><i class="ln plan"></i>Entry, stop, targets</span><span><i class="ln liq"></i>Resting liquidity</span></div>
+        <span id="planKey"><i class="ln plan"></i>Entry, stop, targets</span><span><i class="ln liq"></i>Resting liquidity</span></div>
     </section>
 
     <aside class="panel side" aria-label="decision and alerts">
@@ -132,6 +139,7 @@
 
   <nav id="tabs" aria-label="views">
     <button type="button" data-view="market" class="on"><svg class="ico"><use href="#i-grid"/></svg>Market</button>
+    <button type="button" data-view="flow"><svg class="ico"><use href="#i-flow"/></svg>Flow</button>
     <button type="button" data-view="chart"><svg class="ico"><use href="#i-candles"/></svg>Chart</button>
     <button type="button" data-view="side"><svg class="ico"><use href="#i-bell"/></svg>Alerts<i id="alertBadge" hidden></i></button>
   </nav>

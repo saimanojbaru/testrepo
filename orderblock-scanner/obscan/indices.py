@@ -35,6 +35,11 @@ INDICES: tuple[IndexSpec, ...] = (
 BY_SYMBOL: dict[str, IndexSpec] = {s.symbol: s for s in INDICES}
 INDEX_SYMBOLS: tuple[str, ...] = tuple(s.symbol for s in INDICES)
 
+# Context instruments: priced alongside the extras (no engine, no tile, no history). India VIX is
+# NIFTY's 30-day implied volatility, for the Flow tab's volatility line.
+VIX = IndexSpec("INDIAVIX", "India VIX", "NSE_INDEX|India VIX", "NSE:INDIA VIX", 14.0)
+CONTEXT: dict[str, IndexSpec] = {VIX.symbol: VIX}
+
 
 def _squash(text: str) -> str:
     return text.replace(" ", "").replace("_", "").upper()

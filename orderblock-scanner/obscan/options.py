@@ -64,7 +64,6 @@ BSE_UNDERLYINGS = ("SENSEX", "BANKEX")
 INDEX_LOTS = {"NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120, "SENSEX": 20, "BANKEX": 30}
 WEEKLY = ("NIFTY", "SENSEX")
 THURSDAY, TUESDAY = 3, 1
-INDEX_STOP_PCT = 0.3          # an index card without a zone on that side: price a 0.3% adverse move
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +200,7 @@ def overlay(contract: Contract, quote: Quote, spot: float, entry: float, stop: f
         "volume": quote.volume, "spread": None if quote.spread is None else round(quote.spread, 2),
         "spread_pct": spread_pct, "estimate": True,
     }
-    out.update(_liquidity(quote, spread_pct, max_spread_pct))
+    out.update(liquidity_flag(quote, spread_pct, max_spread_pct))
     vol = implied_vol(mid, spot, contract.strike, t, call)
     out["iv"] = None if vol is None else round(vol * 100, 1)
     if vol is None or mid <= 0:
@@ -234,7 +233,8 @@ def overlay(contract: Contract, quote: Quote, spot: float, entry: float, stop: f
     return out
 
 
-def _liquidity(quote: Quote, spread_pct: float | None, max_spread_pct: float) -> dict[str, Any]:
+def liquidity_flag(quote: Quote, spread_pct: float | None, max_spread_pct: float) -> dict[str, Any]:
+    """Thin when there is no two-sided quote or the spread (% of mid) is wider than the user's limit."""
     if quote.bid is None or quote.ask is None or quote.spread is None:
         return {"liquidity": "thin", "liquidity_why": "no two-sided quote"}
     if spread_pct is not None and spread_pct > max_spread_pct:
@@ -354,7 +354,21 @@ def sim_quote(contract: Contract, spot: float, now: float, vol: float = 0.18) ->
     t = max(contract.expiry - now, MIN_T_SEC) / YEAR_SEC
     price = round(max(0.05, round(bs_price(spot, contract.strike, t, vol, contract.kind == "CE") / 0.05) * 0.05), 2)
     half = max(0.05, round(price * 0.004 / 0.05) * 0.05)
-    return Quote(price, round(price - half, 2), round(price + half, 2))
+    return Quote(price, round(price - half, 2), round(price + half, 2), sim_oi(contract, spot))
+
+
+SIM_OI = 2_000_000  # practice open interest at the money, in units
+
+
+def sim_oi(contract: Contract, spot: float) -> float:
+    """Practice open interest: highest near the money, heavier out of the money (where writers sell) and
+    on round strikes. A made-up shape so the practice screens have something to show; never real."""
+    step = _strike_step(spot)
+    away = (contract.strike - spot) / step
+    out_of_money = away >= 0 if contract.kind == "CE" else away <= 0
+    round_strike = abs(contract.strike / (4 * step) - round(contract.strike / (4 * step))) < 1e-9
+    size = SIM_OI * math.exp(-((away / 7) ** 2)) * (1.0 if out_of_money else 0.45) * (1.6 if round_strike else 1.0)
+    return float(round(size / contract.lot) * contract.lot)
 
 
 # ----- broker access -------------------------------------------------------------------------------
@@ -506,29 +520,22 @@ class NoPlan(ValueError):
     """The card has nothing to price right now (no zone on the bias side, or no price yet)."""
 
 
-def option_inputs(engine: SymbolEngine, side: str | None = None) -> dict[str, Any]:
-    """What to price, read from the card (call on the engine's thread). A stock uses its plan; an
-    index, which has no plan (zone trades lost money on indices), prices a move to its nearest
-    support or resistance."""
-    from .insights import build_setup, stop_for
+INDEX_LEVELS = ("{symbol} is an index: levels, not a plan. On all six indices zone trades did 0.06R a trade worse "
+                "than random ones (before costs), so nothing is priced as a trade; its option levels (open interest, "
+                "walls, max pain, the straddle) are on the Flow tab and in /chain.")
 
-    if side is not None and side not in ("CE", "PE"):
-        raise ValueError("side must be CE or PE")
+
+def option_inputs(engine: SymbolEngine) -> dict[str, Any]:
+    """What to price, read from the card (call on the engine's thread): the stock's plan. An index has
+    none (F-76): its option block shows levels instead (``obscan.chain``)."""
+    from .insights import build_setup
+
+    if is_index(engine.symbol):
+        raise NoPlan(INDEX_LEVELS.format(symbol=engine.symbol))
     setup = build_setup(engine)
     spot = engine.last_price
     if spot is None:
         raise NoPlan(f"no price for {engine.symbol} yet")
-    if setup.state == "index":
-        bull = (side or ("PE" if setup.bias == "bear" else "CE")) == "CE"
-        near, far = (setup.support, setup.resistance) if bull else (setup.resistance, setup.support)
-        stop = stop_for(near) if near is not None else spot * (1 - INDEX_STOP_PCT / 100 * (1 if bull else -1))
-        target = None
-        if far is not None:
-            edge = far.bottom if bull else far.top
-            target = edge if (edge - spot) * (1 if bull else -1) > 0 else None
-        return {"symbol": engine.symbol, "direction": "bull" if bull else "bear", "spot": spot, "entry": spot,
-                "stop": stop, "target": target, "grade": None,
-                "source": "index support and resistance (levels, not a tested signal)"}
     if setup.entry is None or setup.stop is None or setup.zone is None:
         raise NoPlan(f"{engine.symbol} has no plan right now ({setup.state.replace('_', ' ')})")
     return {"symbol": engine.symbol, "direction": setup.zone.direction.value, "spot": spot, "entry": setup.entry,

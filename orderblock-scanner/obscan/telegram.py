@@ -19,13 +19,16 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .calendar import calendar_text, today
+from .chain import chain_text, chain_view
 from .evidence import FITNESS
+from .flow import ACTIVE_DELTA, ACTIVE_RVOL
 from .indices import canonical_index
 from .journal import option_record_text, record_text
 from .linkage import flip_map, flip_text
 from .net import BrokerError, Http, UrllibHttp
 from .options import NoPlan, option_inputs, option_text, price_inputs
 from .priority import LEVELS, RANK, digest
+from .sectors import is_index
 from .timeutil import fmt_ist
 
 if TYPE_CHECKING:
@@ -44,6 +47,7 @@ COVERAGE_WARN = 0.9
 ARROW = {"bull": "▲", "bear": "▼"}
 TIER_MARK = {"critical": "‼️ ", "high": "❗ "}
 PRIORITY_SHOWN = 10
+FLOW_STOCKS_SHOWN = 8
 
 
 def _index_line(indices: list[dict[str, Any]]) -> str:
@@ -76,6 +80,56 @@ def format_drivers(index: str, d: dict[str, Any], level: float | None) -> str:
     return "\n".join(lines)
 
 
+def _num(value: float | None, fmt: str, none: str = "-") -> str:
+    return none if value is None else format(value, fmt)
+
+
+def format_flow(msg: dict[str, Any], index: str = "NIFTY") -> str:
+    """The Flow tab as one message: the index's move and who made it, where the traded value is, the
+    volatility line and the risk strip. Description only, as on the tab."""
+    lines = []
+    d = msg["indices"].get(index)
+    if d is not None:
+        move = d["actual"] if d["actual"] is not None else d["points"]
+        level = d["level"]
+        pct = f" ({move / (level - move) * 100:+.2f}%)" if level and level - move else ""
+        lines.append(f"{index} {move:+.1f} pts{pct} today")
+        if d["top"]:
+            names = ", ".join(f"{r['symbol']} {r['points']:+.1f}" for r in d["top"])
+            lines.append(f"Top {len(d['top'])} {d['top_points']:+.1f} pts ({names}); the rest "
+                         f"{d['rest_points']:+.1f} (est., all else unchanged)")
+        value = ("traded value not in yet" if d["value_breadth"] is None
+                 else f"{d['value_breadth'] * 100:.0f}% of traded value in rising stocks")
+        lines.append(f"Breadth {d['up']} up / {d['down']} down · {value} · top 3 carry "
+                     f"{d['concentration'] * 100:.0f}% of the points")
+        if d["sectors"]:
+            lines.append("Sectors, day / last hour / 15 min: " + " · ".join(
+                f"{r['sector']} {r['day']:+.1f}/{r['hour']:+.1f}/{r['m15']:+.1f}" for r in d["sectors"][:5]))
+        if d["coverage"] < COVERAGE_WARN:
+            lines.append(f"Prices for {d['coverage'] * 100:.0f}% of the index weight so far.")
+    stocks = msg["stocks"]
+    if stocks:
+        lines.append("Stocks by traded value: ₹ cr · relative volume · delta (est.) · from VWAP")
+        for r in stocks[:FLOW_STOCKS_SHOWN]:
+            rvol = "rvol -" if r["rvol"] is None else f"{r['rvol']:.1f}x"
+            mark = " · ACTIVE" if r["active"] else ""
+            lines.append(f"{r['symbol']} {_num(r['value_cr'], ',.0f')} · {rvol} · {_num(r['delta'], '+.2f')} · "
+                         f"{_num(r['vwap_dist'], '+.2f')}%{mark}")
+        active = [r["symbol"] for r in stocks if r["active"]]
+        lines.append(f"Active (relative volume over {ACTIVE_RVOL:g}, |delta| over {ACTIVE_DELTA:g}): "
+                     f"{', '.join(active) or 'none'}. {msg['active_test']}")
+    v = msg["volatility"]
+    when = "live" if v["live"] else f"close {v['as_of']}"
+    rng = (f" · NIFTY range today {v['nifty_range']:.2f}% (median {v['nifty_median_range']:.2f}%)"
+           if v["nifty_range"] is not None else "")
+    lines.append(f"India VIX {v['vix']:.2f} ({when}): {v['state']}, percentile {v['pct']} of {v['sessions']} "
+                 f"sessions{rng}")
+    flagged = [i["text"] for i in msg["risk"] if i["warn"]]
+    lines.append("Risk strip: " + (" · ".join(flagged) if flagged else "nothing flagged"))
+    lines.append(msg["note"])
+    return "\n".join(lines)
+
+
 HELP = (
     f"{FITNESS}\n\n"
     "obscan commands:\n"
@@ -85,7 +139,9 @@ HELP = (
     "/near - symbols trading in or near a zone\n"
     "/zones SYMBOL - active zones for one symbol\n"
     "/flip [INDEX] [points] - how far each heavyweight would have to move to shift an index\n"
-    "/option SYMBOL [CE|PE] - the plan in option terms: contract, spread, risk per lot, costs in R\n"
+    "/option SYMBOL - a stock's plan in option terms: contract, spread, risk per lot, costs in R\n"
+    "/chain [INDEX|SYMBOL] - option levels: open interest, walls, max pain, the straddle (levels, not a plan)\n"
+    "/flow [INDEX] - where today's money is going and what moved the index (description, not a signal)\n"
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
     "/level [critical|high|medium|low] - which alerts reach this chat\n"
@@ -151,21 +207,37 @@ def routed_to(alert: dict[str, Any], channel: str) -> bool:
     return bool((alert.get("route") or {}).get(channel, {}).get("send"))
 
 
-class OptionRequest:
-    """An /option reply that needs the network: priced in a worker thread, off the engine's loop."""
+class Deferred:
+    """A reply that needs the network: built in a worker thread, off the engine's loop."""
 
-    def __init__(self, rt: Runtime, inputs: dict[str, Any]) -> None:
-        self.rt, self.inputs = rt, inputs
+    def __init__(self, work: Callable[[], str]) -> None:
+        self.work = work
 
     async def answer(self) -> str:
-        assert self.rt.options is not None
         try:
-            plan = await asyncio.to_thread(price_inputs, self.rt.options, self.inputs,
-                                           set(self.rt.scanner.symbols), self.rt.risk_per_trade,
-                                           self.rt.max_spread_pct)
+            return await asyncio.to_thread(self.work)
         except BrokerError as exc:
             return f"Option quotes unavailable: {exc}"
-        return option_text(plan)
+
+
+class OptionRequest(Deferred):
+    """/option for a stock: its plan priced in option terms."""
+
+    def __init__(self, rt: Runtime, inputs: dict[str, Any]) -> None:
+        assert rt.options is not None
+        desk = rt.options
+        super().__init__(lambda: option_text(price_inputs(desk, inputs, set(rt.scanner.symbols),
+                                                          rt.risk_per_trade, rt.max_spread_pct)))
+
+
+class ChainRequest(Deferred):
+    """/chain (and /option for an index): the option levels, no plan."""
+
+    def __init__(self, rt: Runtime, symbol: str, spot: float) -> None:
+        assert rt.options is not None
+        desk = rt.options
+        super().__init__(lambda: chain_text(chain_view(desk, symbol, spot, set(rt.scanner.symbols),
+                                                       rt.oi_baseline, rt.max_spread_pct)))
 
 
 class TelegramBot:
@@ -202,7 +274,7 @@ class TelegramBot:
         return text
 
     # ----- commands --------------------------------------------------------------------------
-    def handle_update(self, update: dict[str, Any]) -> str | OptionRequest | None:
+    def handle_update(self, update: dict[str, Any]) -> str | Deferred | None:
         message = update.get("message") or {}
         chat = str((message.get("chat") or {}).get("id", ""))
         text = (message.get("text") or "").strip()
@@ -215,12 +287,14 @@ class TelegramBot:
         command = command.split("@", 1)[0].lower()
         if command == "/option":
             return self._option(args)
+        if command == "/chain":
+            return self._chain(args)
         handlers: dict[str, Callable[[list[str]], str]] = {
             "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/picks": self._picks,
             "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
-            "/events": self._events,
+            "/events": self._events, "/flow": self._flow,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -376,23 +450,47 @@ class TelegramBot:
         parts.append(rec["protocol"]["text"])
         return "\n".join(parts)
 
-    def _option(self, args: list[str]) -> str | OptionRequest:
+    def _option(self, args: list[str]) -> str | Deferred:
         rt = self._runtime()
         if rt is None or rt.options is None:
             return "Starting..."
         if not args:
-            return "Usage: /option SYMBOL [CE|PE]"
+            return "Usage: /option SYMBOL"
         name = args[0].upper()
         symbol = canonical_index(name) or name
         engine = rt.scanner.engines.get(symbol)
         if engine is None:
             return f"{symbol} is not on the watchlist."
-        side = args[1].upper() if len(args) > 1 else None
+        if is_index(symbol):
+            return self._chain([symbol])  # an index has levels, not a plan (F-76)
         try:
-            inputs = option_inputs(engine, side)
-        except (NoPlan, ValueError) as exc:
+            inputs = option_inputs(engine)
+        except NoPlan as exc:
             return str(exc)
         return OptionRequest(rt, inputs)
+
+    def _chain(self, args: list[str]) -> str | Deferred:
+        rt = self._runtime()
+        if rt is None or rt.options is None:
+            return "Starting..."
+        name = " ".join(args).upper() if args else "NIFTY"
+        symbol = canonical_index(name) or name
+        engine = rt.scanner.engines.get(symbol)
+        if engine is None:
+            return f"{symbol} is not on the watchlist. Usage: /chain [INDEX|SYMBOL]"
+        if engine.last_price is None:
+            return f"No price for {symbol} yet."
+        return ChainRequest(rt, symbol, engine.last_price)
+
+    def _flow(self, args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        msg = rt.flow_message()
+        index = canonical_index(" ".join(args)) if args else "NIFTY"
+        if args and index is None:
+            return f"Usage: /flow [{' | '.join(msg['indices']) or 'NIFTY'}]"
+        return format_flow(msg, index or "NIFTY")
 
     def _flip(self, args: list[str]) -> str:
         rt = self._runtime()
@@ -440,7 +538,7 @@ class TelegramBot:
             for update in updates:
                 self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
                 reply = self.handle_update(update)
-                if isinstance(reply, OptionRequest):
+                if isinstance(reply, Deferred):
                     reply = await reply.answer()
                 if reply:
                     await self._send(reply)

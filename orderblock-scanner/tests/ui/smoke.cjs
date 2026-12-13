@@ -1,7 +1,8 @@
 // UI smoke test: start the desktop server on the simulator, load the page at desktop and phone
 // sizes, and check the parts a trader relies on render without a console error: the fitness
-// statement, indices, tiles, a decision card with its after-cost table, and the evidence, health
-// and settings dialogs. Run from the project folder:  node tests/ui/smoke.cjs
+// statement, indices, tiles, a decision card with its after-cost table, the Flow tab, an index's
+// card (levels, never a plan), and the evidence, health and settings dialogs. Run from the project
+// folder:  node tests/ui/smoke.cjs
 // Needs Playwright with Chromium (in CI: npm ci --prefix tests/ui && npx --prefix tests/ui playwright install chromium).
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -44,6 +45,50 @@ async function waitForServer() {
 
 function check(ok, message) {
   if (!ok) throw new Error(message);
+}
+
+const PLAN_WORDS = /\b(entry|entries|stop|stops|target|targets)\b/i;  // F-76: none on an index or an option level
+
+async function checkFlow(page, name) {
+  const card = name === "phone" ? "#cardSheet" : "#cardDesk";
+  await page.click(name === "phone" ? '#tabs button[data-view="flow"]' : '#leftSeg button[data-left="flow"]');
+  await page.waitForSelector("#flow .fs-row[data-fsym]", { timeout: 20_000 });
+  check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden on the Flow tab`);
+  const flow = await page.textContent("#flow");
+  check(/not a tested signal/i.test(flow) && /est\., all else unchanged/.test(flow),
+    `${name}: the Flow tab does not say its numbers are estimates and not a tested signal`);
+  check(/live/.test(await page.textContent('#flow [data-k="src"]')), `${name}: the Flow numbers carry no source label`);
+  check((await page.$$("#flow button.risk")).length >= 5, `${name}: the risk strip is incomplete`);
+  const buttons = await page.$$eval("#flow button", (b) => b.map((x) => x.textContent).join(" "));
+  check(!/\b(buy|sell)\b/i.test(buttons), `${name}: the Flow tab has a buy or sell button`);
+  await page.waitForSelector('#flow [data-k="chain"] .oc', { timeout: 20_000 });
+  const levels = await page.textContent('#flow [data-k="chain"]');
+  check(!PLAN_WORDS.test(levels), `${name}: the option levels use plan words: ${levels.match(PLAN_WORDS)}`);
+  await page.click("#flow .fs-row[data-fsym]");
+  await page.waitForSelector(`${card} .card`, { timeout: 10_000 });
+  if (name === "phone") {
+    await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
+    await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
+    await page.click('#tabs button[data-view="market"]');
+  } else {
+    await page.click('#leftSeg button[data-left="market"]');
+  }
+  await page.waitForSelector("#flow", { state: "hidden", timeout: 5_000 });
+}
+
+async function checkIndexCard(page, name) {
+  const card = name === "phone" ? "#cardSheet" : "#cardDesk";
+  await page.click("#indices .idx");
+  await page.waitForSelector(`${card} .card [data-lv]`, { timeout: 10_000 });
+  await page.click(`${card} .card [data-lv]`);
+  await page.waitForSelector(`${card} .card .oc`, { timeout: 20_000 });
+  const text = await page.textContent(`${card} .card`);
+  check(/not a tested signal on indices/i.test(text), `${name}: the index card lacks its not-a-tested-signal label`);
+  check(!PLAN_WORDS.test(text), `${name}: the index card uses plan words: ${text.match(PLAN_WORDS)}`);
+  if (name === "phone") {
+    await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
+    await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
+  }
 }
 
 async function openDialog(page, button, dialog, ready) {
@@ -89,12 +134,15 @@ async function run(browser, name, options) {
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
-    for (const view of ["chart", "side", "market"]) {  // the statement and the data line stay on every screen
+    for (const view of ["chart", "side", "flow", "market"]) {  // the statement and the data line stay on every screen
       await page.click(`#tabs button[data-view="${view}"]`);
       check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
         `phone: the fitness banner or the data line is hidden on the ${view} screen`);
     }
   }
+
+  await checkFlow(page, name);
+  await checkIndexCard(page, name);
 
   await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table");
   await openDialog(page, "#healthBtn", "#health", "dl.hl");

@@ -17,12 +17,15 @@ from typing import Any
 
 from . import __version__
 from .calendar import CalendarEvent, corporate_actions, expiring, for_symbol, today
+from .chain import OiBaseline
 from .config import ScannerConfig
 from .costs import after_costs, instrument_cost_bps, stop_bps
-from .drivers import PriceBook, moves_with
+from .drivers import BASKETS, PriceBook, moves_with
 from .drivers import snapshot as drivers_snapshot
 from .engine import Scanner
 from .feeds.base import Feed, FeedEvent
+from .flow import ACTIVE_TEST, FlowBook, index_flow, risk_items, stock_rows
+from .flow import NOTE as FLOW_NOTE
 from .insights import Setup, build_setup
 from .journal import Journal, PlanTracker, option_record, option_result, record
 from .linkage import flip_map, impact_text, plan_impact
@@ -37,7 +40,7 @@ from .models import (
     ZoneEvent,
 )
 from .options import MAX_SPREAD_PCT, NoPlan, OptionDesk, option_inputs
-from .optwatch import WATCH_SEC, OptionWatch
+from .optwatch import FRESH_SEC, WATCH_SEC, OptionWatch
 from .priority import Classifier, Router, digest
 from .protocol import forward_status
 from .pulse import snapshot
@@ -50,6 +53,7 @@ from .serialize import (
     structure_payload,
 )
 from .timeutil import fmt_ist, in_session, ist_day
+from .volatility import volatility
 
 log = logging.getLogger(__name__)
 HOUR_SEC = 3600
@@ -135,6 +139,8 @@ class Runtime:
         self._latest_tick_ts = 0
         self.setups: dict[str, Setup] = {}
         self.prices = PriceBook()  # every instrument the feed sends, for the index drivers
+        self.flow = FlowBook(cfg.session_open_min, cfg.session_close_min)  # the Flow tab: reads bars, feeds no alert
+        self.oi_baseline = OiBaseline()  # first open interest read per contract today, for the Flow tab
         self.routers = routers if routers is not None else {}  # channel -> gate ("phone", "telegram")
         self.journal = journal
         self.instrument = "options"   # what the user trades the plans with: options, futures or cash
@@ -176,6 +182,7 @@ class Runtime:
             for n, bar in enumerate(history, start=1):
                 self.scanner.handle(bar)
                 self.prices.on_bar(bar)
+                self.flow.on_bar(bar)
                 if n % WARMUP_YIELD_EVERY == 0:
                     await asyncio.sleep(0)
             self.status = "live"
@@ -222,11 +229,15 @@ class Runtime:
             b = ev.bar
             if b.tf == 1:
                 self._check_gap(b)
-                for outcome in self.tracker.on_bar(b):
+                self.flow.on_bar(b)
+                # A plan ends on its own stock's bars; one whose last bar never came is closed by the clock
+                # once any later minute closes, so nothing is held into the 15:30 settlement (F-80).
+                for outcome in [*self.tracker.on_bar(b), *self.tracker.expire(b.start, self._last_price)]:
                     self.hub.broadcast({"type": "outcome", "outcome": outcome})
                     alert = self._option_alerts.pop((outcome["symbol"], outcome["alert_ts"]), None)
                     if alert is not None:
-                        self._spawn(self._option_exit(alert, outcome, b.close))
+                        spot = b.close if outcome["symbol"] == b.symbol else outcome["exit_price"]
+                        self._spawn(self._option_exit(alert, outcome, spot))
             self._tick_dirty.add(b.symbol)
             if b.tf in self.scanner.cfg.timeframes:
                 self.hub.broadcast({"type": "bar", "symbol": b.symbol, "tf": b.tf, "bar": bar_dict(b)})
@@ -242,6 +253,10 @@ class Runtime:
                 self._option_alerts[(alert["symbol"], int(alert["ts"]))] = alert
                 self._spawn(self._option_entry(alert))
             self._deliver(alert)
+
+    def _last_price(self, symbol: str) -> float | None:
+        engine = self.scanner.engines.get(symbol)
+        return engine.last_price if engine is not None else None
 
     def _deliver(self, alert: dict[str, Any]) -> None:
         if self.journal is not None:
@@ -358,11 +373,11 @@ class Runtime:
                    **q, "practice": alert["option"].get("practice", False)}
             self.journal.write("option_entry", q["at"], row)
 
-    async def _option_exit(self, alert: dict[str, Any], outcome: dict[str, Any], spot: float) -> None:
+    async def _option_exit(self, alert: dict[str, Any], outcome: dict[str, Any], spot: float | None) -> None:
         assert self.option_watch is not None
         key = (alert["symbol"], int(alert["ts"]))
         entry = self._option_entries.pop(key, None)
-        q = await asyncio.to_thread(self.option_watch.quote, alert["option"], alert["symbol"], spot)
+        q = await asyncio.to_thread(self.option_watch.quote, alert["option"], alert["symbol"], spot) if spot else None
         row = option_result(alert, entry or {}, q and q.get("bid"), q and q.get("spread"), outcome)
         if self.journal is not None:
             self.journal.write("option_outcome", int(outcome["exit_ts"]), row)
@@ -427,8 +442,7 @@ class Runtime:
         body = snapshot(self.scanner, self.refresh_setups(), with_paths)
         watched = self.scanner.engines
         now = self.exchange_now()
-        cfg = self.scanner.cfg
-        open_now = self._latest_tick_ts > 0 and in_session(int(now), cfg.session_open_min, cfg.session_close_min)
+        open_now = self._market_open(now)
         cal = today(now, self.events)
         for t in (*body["tiles"], *body["indices"]):
             last = watched[t["symbol"]].last_ts if t["symbol"] in watched else None
@@ -458,6 +472,43 @@ class Runtime:
         stale = sum(1 for t in body["tiles"] if t["stale"])
         return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error,
                 "stale": stale, "practice": self.practice, "instrument": self.instrument, "calendar": cal, **body}
+
+    def _market_open(self, now: float) -> bool:
+        cfg = self.scanner.cfg
+        return self._latest_tick_ts > 0 and in_session(int(now), cfg.session_open_min, cfg.session_close_min)
+
+    def stale_symbols(self) -> list[str]:
+        """Watched symbols without a price for ``STALE_SEC`` while the market is open."""
+        now = self.exchange_now()
+        if not self._market_open(now):
+            return []
+        return [s for s, e in self.scanner.engines.items() if e.last_ts is None or now - e.last_ts > STALE_SEC]
+
+    def fresh_options(self) -> dict[str, dict[str, Any]]:
+        """The option watch's priced contracts that are recent enough to put on an alert."""
+        watch = self.option_watch
+        if watch is None:
+            return {}
+        now = watch.clock()
+        return {s: o for s, o in watch.cache.items() if now - o["at"] <= FRESH_SEC}
+
+    def flow_message(self) -> dict[str, Any]:
+        """The Flow tab: stocks, each index's flow, the volatility line and the risk strip. Reads only:
+        nothing here goes back into an alert, a tier or the journal."""
+        engines = self.scanner.engines
+        indices = {i: d for i in BASKETS if (d := index_flow(self.prices, self.flow, i)) and d["coverage"] > 0}
+        nifty = engines.get("NIFTY")
+        session = nifty.session if nifty is not None else None
+        range_now = ((session.high, session.low, session.prev_close)
+                     if session is not None and session.prev_close and session.high != float("-inf") else None)
+        vol = volatility(self.prices, range_now)
+        health = self.health()
+        risk = risk_items(self.stale_symbols(), health["gaps_last_30m"], health["cuts_today"],
+                          self.fresh_options(), vol)
+        core = sorted({s for router in self.routers.values() for s in router.prefs.core})
+        return {"type": "flow", "status": self.status, "practice": self.practice, "ts": self.exchange_now(),
+                "stocks": stock_rows(engines, self.flow, self.prices), "indices": indices, "core": core,
+                "volatility": vol, "risk": risk, "note": FLOW_NOTE, "active_test": ACTIVE_TEST}
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes

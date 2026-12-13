@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .calendar import parse_events
+from .chain import chain_view
 from .config import ScannerConfig
 from .costs import after_costs
 from .evidence import GRADE_EDGE_R, evidence_payload
@@ -112,7 +113,7 @@ class Controller:
             routers["telegram"] = Router(_prefs(settings, settings.notify.telegram_level))
         runtime = Runtime(feed, cfg, score, hub=self.hub, sinks=sinks, routers=routers, journal=self.journal)
         n = settings.notify
-        runtime.options = _desk(settings, feed.name, self.http)
+        runtime.options = _desk(settings, feed.name, self.http, runtime.exchange_now)
         runtime.risk_per_trade = n.risk_per_trade
         runtime.max_spread_pct = n.max_spread_pct
         runtime.set_instrument(n.instrument, n.trade_value)
@@ -190,7 +191,9 @@ class Controller:
         query = dict(urllib.parse.parse_qsl(parts.query))
         try:
             if method == "GET" and route.startswith("/api/option/"):
-                return await self._option(urllib.parse.unquote(route[len("/api/option/"):]), query)
+                return await self._option(urllib.parse.unquote(route[len("/api/option/"):]))
+            if method == "GET" and route.startswith("/api/flow/chain/"):
+                return await self._chain(urllib.parse.unquote(route[len("/api/flow/chain/"):]))
             if method == "GET":
                 return self._get(route, query)
             if method == "POST":
@@ -211,6 +214,8 @@ class Controller:
             return rt.overview_message(_int(query, "min_score", 0, 0, 100))
         if route == "/api/pulse":
             return rt.pulse_message(with_paths=query.get("paths") == "1")
+        if route == "/api/flow":
+            return rt.flow_message()
         if route == "/api/alerts":
             return {"alerts": list(rt.alerts)[-_int(query, "limit", 100, 1, ALERTS_LIMIT):]}
         if route == "/api/record":
@@ -229,13 +234,13 @@ class Controller:
             return public_view(self._store().load(), time.time())
         raise ApiError(404, f"no route {route}")
 
-    async def _option(self, symbol: str, query: dict[str, str]) -> dict[str, Any]:
+    async def _option(self, symbol: str) -> dict[str, Any]:
         rt = self._rt()
         engine = rt.scanner.engines.get(symbol)
         if engine is None or rt.options is None:
             raise ApiError(404, f"unknown symbol {symbol!r}")
         try:
-            inputs = option_inputs(engine, query.get("side") or None)  # on the engine's thread
+            inputs = option_inputs(engine)  # on the engine's thread
         except NoPlan as exc:
             raise ApiError(409, str(exc)) from exc
         plan = await asyncio.to_thread(price_inputs, rt.options, inputs, set(rt.scanner.symbols),
@@ -245,6 +250,20 @@ class Controller:
         plan["costs"] = after_costs(inputs["grade"], engine_entry, stop, rt.trade_value, chosen)
         plan["instrument"] = rt.instrument
         return plan
+
+    async def _chain(self, symbol: str) -> dict[str, Any]:
+        """The Flow tab's option layer for one index or stock: levels, never a plan."""
+        rt = self._rt()
+        engine = rt.scanner.engines.get(symbol)
+        if engine is None:
+            raise ApiError(404, f"{symbol} is not on the watchlist")
+        if rt.options is None:
+            raise ApiError(503, "starting")
+        spot = engine.last_price
+        if spot is None:
+            raise ApiError(409, f"no price for {symbol} yet")
+        return await asyncio.to_thread(chain_view, rt.options, symbol, spot, set(rt.scanner.symbols),
+                                       rt.oi_baseline, rt.max_spread_pct)
 
     def _health(self, rt: Runtime) -> dict[str, Any]:
         """One look at whether the numbers on screen can be trusted right now."""
@@ -351,10 +370,11 @@ def config_hash(cfg: ScannerConfig, settings: Settings, alert_score: int) -> str
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
-def _desk(settings: Settings, feed_name: str, http: Http) -> OptionDesk:
-    """Real quotes need the broker the feed uses; the practice feeds get a practice chain."""
+def _desk(settings: Settings, feed_name: str, http: Http, practice_clock: Callable[[], float]) -> OptionDesk:
+    """Real quotes need the broker the feed uses; the practice feeds get a practice chain, on the practice
+    session's clock (a replay runs faster than the wall clock)."""
     if feed_name not in ("upstox", "kite"):
-        return OptionDesk("sim")
+        return OptionDesk("sim", clock=practice_clock)
     auth = settings.auth(feed_name)
     return OptionDesk(feed_name, http, api_key=auth.api_key, token=auth.access_token)
 

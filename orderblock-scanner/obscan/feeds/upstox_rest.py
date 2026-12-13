@@ -14,7 +14,7 @@ from datetime import date, timedelta
 
 from ..bars import bar_from_ohlcv
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
-from ..indices import BY_SYMBOL, canonical_index
+from ..indices import BY_SYMBOL, CONTEXT, canonical_index
 from ..models import Bar
 from ..net import BrokerError, Http, get_json
 from ..timeutil import in_session, parse_timestamp
@@ -38,9 +38,10 @@ def resolve_instruments(http: Http, symbols: list[str], optional: list[str] | No
     rest = [s for s in symbols if not canonical_index(s)]
     explicit = {s.split("|", 1)[1]: s for s in rest if "|" in s}
     plain = [s.strip().upper() for s in rest if "|" not in s]
-    extra = [s.strip().upper() for s in optional or () if not canonical_index(s) and "|" not in s]
+    context = {s: CONTEXT[s].upstox for s in optional or () if s in CONTEXT}
+    extra = [s.strip().upper() for s in optional or () if not canonical_index(s) and "|" not in s and s not in CONTEXT]
     if not plain and not extra:
-        return {**indices, **explicit}
+        return {**context, **indices, **explicit}
     rows = json.loads(gzip.decompress(http.get(INSTRUMENTS_URL)))
     table = {r["trading_symbol"]: r["instrument_key"] for r in rows
              if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ"}
@@ -48,7 +49,7 @@ def resolve_instruments(http: Http, symbols: list[str], optional: list[str] | No
     if missing:
         raise BrokerError(f"unknown NSE symbols for Upstox: {missing} (check spelling; e.g. TATAMOTORS is now TMPV)")
     found = {s: table[s] for s in extra if s in table}
-    return {**found, **indices, **{s: table[s] for s in plain}, **explicit}
+    return {**context, **found, **indices, **{s: table[s] for s in plain}, **explicit}
 
 
 def _candles_to_bars(symbol: str, candles: list[list]) -> list[Bar]:
