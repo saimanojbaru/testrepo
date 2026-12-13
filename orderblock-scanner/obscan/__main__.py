@@ -1,4 +1,4 @@
-"""Command line: ``obscan serve | login | config | bot | evaluate | calibrate | fetch``."""
+"""Command line: ``obscan serve | login | config | bot | evaluate | calibrate | fetch | weights``."""
 
 from __future__ import annotations
 
@@ -122,6 +122,27 @@ def cmd_fetch(args: argparse.Namespace) -> None:
         save_csv(bars, path)
         print(f"{symbol:<12} {len(bars):>7} bars -> {path}")
         _time.sleep(0.3)  # stay well inside Upstox rate limits
+
+
+def cmd_weights(args: argparse.Namespace) -> None:
+    from .feeds.replay import load_csv, load_dir
+    from .index_weights import estimate, render
+    from .indices import INDEX_SYMBOLS, canonical_index
+
+    files = load_dir(args.dir)
+    indices = [s for s in files if canonical_index(s)]
+    if not indices:
+        raise SystemExit(f"no index files in {args.dir}: fetch them first, e.g. obscan fetch --symbols NIFTY,...")
+    candidates = [s for s in files if not canonical_index(s)]
+    bars = [b for symbol, path in files.items() for b in load_csv(path, canonical_index(symbol) or symbol)]
+    fits = []
+    for index in sorted({canonical_index(s) for s in indices}, key=INDEX_SYMBOLS.index):
+        fit = estimate(index, bars, candidates, last_days=args.days)
+        fits.append(fit)
+        top = ", ".join(f"{s} {w * 100:.1f}%" for s, w in sorted(fit.shares.items(), key=lambda x: -x[1])[:5])
+        print(f"{index:<11} R2 {fit.r2:.4f}  {len(fit.k)} members, weights sum {sum(fit.shares.values()):.3f}: {top}")
+    Path(args.out).write_text(render(fits))
+    print(f"\nWrote {args.out}")
 
 
 SECRET_KEYS = {"upstox.api_secret", "kite.api_secret", "telegram.bot_token"}
@@ -288,6 +309,12 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--to", help="end date YYYY-MM-DD (default today)")
     fetch.add_argument("--out", default="data")
     fetch.set_defaults(func=cmd_fetch)
+
+    weights = sub.add_parser("weights", help="fit index members and weights from fetched 1-minute data")
+    weights.add_argument("--dir", required=True, help="folder with index CSVs (NIFTY.csv, ...) and candidate members")
+    weights.add_argument("--days", type=int, default=40, help="sessions to fit on; keep them after the last rebalance")
+    weights.add_argument("--out", default="obscan/index_members.py")
+    weights.set_defaults(func=cmd_weights)
 
     login = sub.add_parser("login", help="daily broker login; saves the access token")
     login.add_argument("broker", choices=("upstox", "kite"))

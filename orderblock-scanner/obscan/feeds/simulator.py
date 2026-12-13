@@ -12,12 +12,13 @@ from __future__ import annotations
 import asyncio
 import math
 import random
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from statistics import fmean
 
 from ..bars import TickAggregator
 from ..config import NSE_CLOSE_MIN, NSE_OPEN_MIN
+from ..drivers import Basket, basket
 from ..indices import BY_SYMBOL, INDEX_SYMBOLS, canonical_index
 from ..models import Bar, Heartbeat, Tick
 from ..sectors import sector_of
@@ -43,8 +44,9 @@ MARKET_SYMBOLS = {
     "ASIANPAINT": 2400.0, "NESTLEIND": 1200.0, "ULTRACEMCO": 12000.0, "ADANIPORTS": 1450.0,
     "ANGELONE": 2600.0, "BSE": 2400.0,
 }
-# Practice indices are equal-weighted price relatives of the simulated stocks they contain.
-# Real index weights are not modelled; the point is that an index moves with its members.
+# Practice indices are the fitted baskets (``index_members.py``): level = fitted level plus each
+# member's points per rupee times its simulated price change, so the drivers add up exactly.
+# An index without a basket falls back to an equal-weighted relative of these members.
 _BANKS = ("BANK", "PSU BANK")
 INDEX_MEMBERS: dict[str, tuple[str, ...] | None] = {
     "NIFTY": None,  # every simulated stock
@@ -99,24 +101,35 @@ class SimulatedFeed:
         start_day: int | None = None,
         profile: str = "market",
         live_days: int | None = None,
+        extras: list[str] | None = None,
     ) -> None:
         if profile not in ("market", "random_walk"):
             raise ValueError("profile must be 'market' or 'random_walk'")
         if speed <= 0:
             raise ValueError("speed must be positive")
         self.symbols = list(symbols or DEFAULT_SYMBOLS)
+        self.extras = [e for e in (extras or []) if e not in self.symbols]  # priced for index drivers only
         self.speed = speed
         self.profile = profile
         self.warmup_days = warmup_days
         self.live_days = live_days
         self._rng = random.Random(seed)
-        stocks = [s for s in self.symbols if not canonical_index(s)]
-        self._members = {s: m for s in self.symbols if canonical_index(s) and (m := _members_of(s, stocks))}
-        self._states = {s: self._new_state(s) for s in self.symbols if s not in self._members}
+        everyone = [*self.symbols, *self.extras]
+        stocks = [s for s in everyone if not canonical_index(s)]
+        self._baskets = {s: b for s in self.symbols if (i := canonical_index(s)) and (b := basket(i))
+                         and any(m.symbol in stocks for m in b.members)}
+        self._fit_px = _fit_prices(self._baskets.values())
+        self._members = {s: m for s in self.symbols if canonical_index(s) and s not in self._baskets
+                         and (m := _members_of(s, stocks))}
+        self._states = {s: self._new_state(s) for s in everyone if s not in self._members and s not in self._baskets}
         self._base_px = {s: st.price for s, st in self._states.items()}
-        self._sector = {s: sector_of(s) for s in self.symbols}
+        self._prev_close: dict[str, float] = {}   # stocks' previous session close, sent on ticks
+        self._index_prev: dict[str, float] = {}
+        self._index_last: dict[str, float] = {}
+        self._day: int | None = None
+        self._sector = {s: sector_of(s) for s in everyone}
         self._market_drift = 0.0
-        self._aggs = {s: TickAggregator(s, NSE_OPEN_MIN, NSE_CLOSE_MIN) for s in self.symbols}
+        self._aggs = {s: TickAggregator(s, NSE_OPEN_MIN, NSE_CLOSE_MIN) for s in everyone}
         first = start_day if start_day is not None else ist_day(1_767_225_600)  # 2026-01-01
         self._days = self._trading_days(first)
         self._closed = False
@@ -124,7 +137,9 @@ class SimulatedFeed:
     @classmethod
     def market(cls, **kwargs) -> SimulatedFeed:
         """The wider practice universe and the six indices, so the market screen has something to show."""
-        return cls(symbols=[*INDEX_SYMBOLS, *MARKET_SYMBOLS], **kwargs)
+        from ..drivers import member_symbols
+
+        return cls(symbols=[*INDEX_SYMBOLS, *MARKET_SYMBOLS], extras=sorted(member_symbols()), **kwargs)
 
     async def history(self) -> list[Bar]:
         return self.bars(self.warmup_days)
@@ -165,7 +180,7 @@ class SimulatedFeed:
         if index:  # an index without simulated members: its own random walk, no volume
             return _SymbolState(symbol, BY_SYMBOL[index].level, BASE_MINUTE_VOL * 0.6, BASE_MINUTE_VOL * 0.6,
                                 has_volume=False)
-        price = MARKET_SYMBOLS.get(symbol, 100 + self._rng.random() * 2000)
+        price = self._fit_px.get(symbol) or MARKET_SYMBOLS.get(symbol) or 100 + self._rng.random() * 2000
         per_minute_vol = BASE_MINUTE_VOL
         return _SymbolState(symbol, price, per_minute_vol, per_minute_vol)
 
@@ -186,18 +201,33 @@ class SimulatedFeed:
         start = day_start_utc(day) + (NSE_OPEN_MIN + minute) * 60
         ticks: list[Tick] = []
         session_minutes = NSE_CLOSE_MIN - NSE_OPEN_MIN
+        if day != self._day:
+            self._roll_day(day)
         common = self._common_moves()
         before = {s: st.price for s, st in self._states.items()}
         for state in self._states.values():
-            if state.day != day:
-                state.day, state.cum_volume = day, 0.0
             self._evolve_regime(state)
             shared = common.get("", 0.0) + common.get(self._sector[state.symbol], 0.0)
             ticks.extend(self._ticks_for(state, start, minute / session_minutes, shared))
-        if self._members:
+        if self._members or self._baskets:
             ticks.extend(self._index_ticks(start, before, ticks))
         ticks.sort(key=lambda t: t.ts)
         return ticks
+
+    def _roll_day(self, day: int) -> None:
+        """A new session: yesterday's last prices become today's previous closes, and each basket
+        index's previous close is computed from its members' so that the drivers add up exactly."""
+        for state in self._states.values():
+            if state.day is not None:
+                self._prev_close[state.symbol] = _round_tick(state.price)
+            state.day, state.cum_volume = day, 0.0
+        self._index_prev = dict(self._index_last)
+        if self._prev_close:
+            for index, b in self._baskets.items():
+                self._index_prev[index] = round(b.level + sum(
+                    m.k * (self._prev_close[m.symbol] - self._base_px[m.symbol])
+                    for m in b.members if m.symbol in self._prev_close), 2)
+        self._day = day
 
     def _index_ticks(self, start: int, before: dict[str, float], ticks: list[Tick]) -> list[Tick]:
         """Index prints a few times a minute from its members' latest prices. No volume, like a real index."""
@@ -211,6 +241,11 @@ class SimulatedFeed:
             for index, members in self._members.items():
                 rel = fmean(now[m] / self._base_px[m] for m in members)
                 out.append(Tick(index, cut, _round_tick(BY_SYMBOL[canonical_index(index)].level * rel)))
+            for index, b in self._baskets.items():
+                level = b.level + sum(m.k * (now[m.symbol] - self._base_px[m.symbol])
+                                      for m in b.members if m.symbol in now)
+                out.append(Tick(index, cut, round(level, 2), prev_close=self._index_prev.get(index)))
+        self._index_last.update((t.symbol, t.price) for t in out)
         return out
 
     def _common_moves(self) -> dict[str, float]:
@@ -253,8 +288,9 @@ class SimulatedFeed:
             step = (drift + shared) / n + s.vol / math.sqrt(n) * rng.gauss(0, 1)
             s.price = max(TICK_SIZE, s.price * math.exp(step))
             price = _round_tick(s.price)
+            prev = self._prev_close.get(s.symbol)
             if not s.has_volume:
-                ticks.append(Tick(s.symbol, start + off, price))
+                ticks.append(Tick(s.symbol, start + off, price, prev_close=prev))
                 continue
             s.cum_volume += max(1.0, round(minute_volume / n * rng.uniform(0.5, 1.5)))
             spread = TICK_SIZE * rng.choice((1, 1, 2))
@@ -262,8 +298,13 @@ class SimulatedFeed:
             bid = price - spread if at_ask else price
             ask = price if at_ask else price + spread
             ticks.append(Tick(s.symbol, start + off, price, cum_volume=s.cum_volume,
-                              bid=round(bid, 2), ask=round(ask, 2)))
+                              bid=round(bid, 2), ask=round(ask, 2), prev_close=prev))
         return ticks
+
+
+def _fit_prices(baskets: Iterable[Basket]) -> dict[str, float]:
+    """Each basket member's real price at the end of the fitting window, as a starting point."""
+    return {m.symbol: b.price_at_fit(m) for b in baskets for m in b.members}
 
 
 def _members_of(index_symbol: str, stocks: list[str]) -> tuple[str, ...]:

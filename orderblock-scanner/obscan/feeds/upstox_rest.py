@@ -26,18 +26,20 @@ TOKEN_URL = f"{API}/v2/login/authorization/token"
 MAX_RANGE_DAYS = 28  # the API caps minute candles at about one month per request
 
 
-def resolve_instruments(http: Http, symbols: list[str]) -> dict[str, str]:
+def resolve_instruments(http: Http, symbols: list[str], optional: list[str] | None = None) -> dict[str, str]:
     """Map display symbols to Upstox instrument keys.
 
     ``RELIANCE`` resolves to the NSE equity, ``NIFTY`` / ``SENSEX`` and the other option indices
     to their index keys, and an explicit key such as ``NSE_FO|12345`` is used as given
-    (display name = the part after ``|``).
+    (display name = the part after ``|``). An unknown symbol is an error; an unknown ``optional``
+    symbol (index members fetched for the drivers) is skipped.
     """
     indices = {name: BY_SYMBOL[name].upstox for s in symbols if (name := canonical_index(s))}
     rest = [s for s in symbols if not canonical_index(s)]
     explicit = {s.split("|", 1)[1]: s for s in rest if "|" in s}
     plain = [s.strip().upper() for s in rest if "|" not in s]
-    if not plain:
+    extra = [s.strip().upper() for s in optional or () if not canonical_index(s) and "|" not in s]
+    if not plain and not extra:
         return {**indices, **explicit}
     rows = json.loads(gzip.decompress(http.get(INSTRUMENTS_URL)))
     table = {r["trading_symbol"]: r["instrument_key"] for r in rows
@@ -45,7 +47,8 @@ def resolve_instruments(http: Http, symbols: list[str]) -> dict[str, str]:
     missing = [s for s in plain if s not in table]
     if missing:
         raise BrokerError(f"unknown NSE symbols for Upstox: {missing} (check spelling; e.g. TATAMOTORS is now TMPV)")
-    return {**indices, **{s: table[s] for s in plain}, **explicit}
+    found = {s: table[s] for s in extra if s in table}
+    return {**found, **indices, **{s: table[s] for s in plain}, **explicit}
 
 
 def _candles_to_bars(symbol: str, candles: list[list]) -> list[Bar]:

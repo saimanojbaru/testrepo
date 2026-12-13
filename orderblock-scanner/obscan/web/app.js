@@ -73,6 +73,10 @@ function wireSheet() {
   $("cardDesk").addEventListener("click", (e) => {
     if (e.target.closest("[data-chart]")) $("chart").scrollIntoView({ behavior: "smooth" });
   });
+  // A stock tapped in an index's "What's moving" list opens that stock's card.
+  for (const host of [$("cardDesk"), $("cardSheet")]) {
+    host.addEventListener("pick", (e) => { if (state.tiles[e.detail]) select(e.detail, true); });
+  }
   let startY = null;
   const grab = sheet.querySelector(".grab");
   grab.addEventListener("pointerdown", (e) => { startY = e.clientY; grab.setPointerCapture(e.pointerId); });

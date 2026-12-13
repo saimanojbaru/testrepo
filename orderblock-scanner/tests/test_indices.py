@@ -11,7 +11,7 @@ from obscan import insights as I
 from obscan.config import ScannerConfig
 from obscan.engine import Scanner, SymbolEngine
 from obscan.feeds import kite
-from obscan.feeds.simulator import MARKET_SYMBOLS, SimulatedFeed
+from obscan.feeds.simulator import SimulatedFeed
 from obscan.indices import BY_SYMBOL, INDEX_SYMBOLS, canonical_index
 from obscan.models import Trend
 from obscan.pulse import snapshot
@@ -62,23 +62,31 @@ def test_kite_maps_indices_to_its_own_trading_symbols():
 
 
 # ----- practice feed ------------------------------------------------------------------------------
-def test_practice_indices_follow_their_members_without_volume():
+def test_practice_indices_are_their_fitted_baskets_without_volume():
+    from obscan.drivers import basket, member_symbols
+
     feed = SimulatedFeed.market(seed=5, warmup_days=0)
     assert feed.symbols[:len(INDEX_SYMBOLS)] == list(INDEX_SYMBOLS)
-    assert len(feed._members["NIFTY"]) == len(MARKET_SYMBOLS)
-    assert set(feed._members["BANKNIFTY"]) >= {"HDFCBANK", "SBIN", "PNB"}
+    assert set(feed._baskets) == set(INDEX_SYMBOLS) and not feed._members
+    assert set(feed.extras) == member_symbols() - set(feed.symbols)  # priced, but no tiles
+    nifty = basket("NIFTY")
+    top = nifty.members[0]
+    assert feed._base_px[top.symbol] == pytest.approx(nifty.price_at_fit(top), rel=2e-3)  # the real price
     bars = feed.bars(2)
     by = {}
     for b in bars:
         by.setdefault(b.symbol, []).append(b)
     for sym in INDEX_SYMBOLS:
         assert by[sym] and sum(b.volume for b in by[sym]) == 0
-    # NIFTY is the equal-weighted price relative of every stock: check it on the last bar.
+    # NIFTY = fitted level + each member's points per rupee times its price change: check the last bar.
     last_start = by["NIFTY"][-1].start
-    rel = [next(b.close for b in reversed(by[s]) if b.start <= last_start) / feed._base_px[s] for s in MARKET_SYMBOLS]
-    assert by["NIFTY"][-1].close == pytest.approx(BY_SYMBOL["NIFTY"].level * sum(rel) / len(rel), rel=2e-3)
+    moved = sum(m.k * (next(b.close for b in reversed(by[m.symbol]) if b.start <= last_start)
+                       - feed._base_px[m.symbol]) for m in nifty.members)
+    assert by["NIFTY"][-1].close == pytest.approx(nifty.level + moved, rel=1e-3)
     lone = SimulatedFeed(symbols=["SENSEX"], seed=1).bars(1)  # no members: its own walk, still no volume
     assert lone and {b.symbol for b in lone} == {"SENSEX"} and sum(b.volume for b in lone) == 0
+    legacy = SimulatedFeed(symbols=["NIFTY", "NOTAMEMBER"], seed=2)  # no basket member: equal-weighted fallback
+    assert legacy._members == {"NIFTY": ("NOTAMEMBER",)} and not legacy._baskets
 
 
 # ----- context instead of a plan -----------------------------------------------------------------

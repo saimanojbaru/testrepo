@@ -66,6 +66,7 @@ class Tick:
     bid: float | None = None
     ask: float | None = None
     oi: float | None = None
+    prev_close: float | None = None  # previous session's close, as the exchange reports it
 
 
 @dataclass(frozen=True, slots=True)

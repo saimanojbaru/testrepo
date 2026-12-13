@@ -16,6 +16,8 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from .config import ScannerConfig
+from .drivers import PriceBook, moves_with
+from .drivers import snapshot as drivers_snapshot
 from .engine import Scanner
 from .feeds.base import Feed, FeedEvent
 from .insights import Setup, build_setup
@@ -113,6 +115,7 @@ class Runtime:
         self._clock_offset = 0.0  # exchange time minus local time
         self._latest_tick_ts = 0
         self.setups: dict[str, Setup] = {}
+        self.prices = PriceBook()  # every instrument the feed sends, for the index drivers
 
     async def run(self) -> None:
         try:
@@ -120,6 +123,7 @@ class Runtime:
             history = await self.feed.history()
             for n, bar in enumerate(history, start=1):
                 self.scanner.handle(bar)
+                self.prices.on_bar(bar)
                 if n % WARMUP_YIELD_EVERY == 0:
                     await asyncio.sleep(0)
             self.status = "live"
@@ -139,8 +143,12 @@ class Runtime:
 
     def process(self, event: Tick | Any) -> None:
         events = self.scanner.handle(event)
+        if isinstance(event, Bar):
+            self.prices.on_bar(event)
         if isinstance(event, Tick):
-            self._tick_dirty.add(event.symbol)
+            self.prices.on_tick(event)
+            if event.symbol in self.scanner.engines:
+                self._tick_dirty.add(event.symbol)
             # Only ticks that move exchange time forward set the clock: an illiquid symbol
             # re-sending an old last-trade time must not drag the clock backwards.
             if event.ts >= self._latest_tick_ts:
@@ -219,8 +227,20 @@ class Runtime:
         return self.setups
 
     def pulse_message(self, with_paths: bool = False) -> dict[str, Any]:
-        return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error,
-                **snapshot(self.scanner, self.refresh_setups(), with_paths)}
+        drivers, places = drivers_snapshot(self.prices)
+        body = snapshot(self.scanner, self.refresh_setups(), with_paths)
+        watched = self.scanner.engines
+        for t in body["tiles"]:
+            t["in_index"] = places.get(t["symbol"], [])
+        for t in body["indices"]:
+            d = drivers.get(t["symbol"])
+            if d is not None:
+                for window in ("day", "15m"):
+                    for row in (*d[window]["adding"], *d[window]["dragging"]):
+                        row["watched"] = row["symbol"] in watched
+            t["drivers"] = d
+            t["moves_with"] = [{"index": i, "corr": c} for i, c in moves_with(t["symbol"])]
+        return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error, **body}
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes

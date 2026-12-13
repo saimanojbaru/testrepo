@@ -69,13 +69,15 @@ def feed_to_tick(symbol: str, feed: pw.Fields, fallback_ms: int) -> Tick | None:
     if not ltp:
         return None
     ts_ms = pw.int64(ltpc, 2) or fallback_ms
+    prev_close = pw.double(ltpc, 4) or None  # LTPC.cp: the previous session's close
     bid = ask = cum = oi = None
     if market is not None:
         bid, ask = _best_quote(market)
         vtt = pw.int64(market, 6)
         cum = float(vtt) if vtt is not None else None
         oi = pw.double(market, 7) or None
-    return Tick(symbol=symbol, ts=int(ts_ms // 1000), price=ltp, cum_volume=cum, bid=bid, ask=ask, oi=oi)
+    return Tick(symbol=symbol, ts=int(ts_ms // 1000), price=ltp, cum_volume=cum, bid=bid, ask=ask, oi=oi,
+                prev_close=prev_close)
 
 
 def decode_frame(frame: bytes, symbols_by_key: dict[str, str], now_ms: int | None = None) -> list[Tick]:
@@ -113,6 +115,7 @@ class UpstoxFeed:
         http: Http | None = None,
         ws_factory: WsFactory = default_ws_factory,
         clock: Callable[[], float] = time.time,
+        extras: list[str] | None = None,
     ) -> None:
         if not access_token:
             raise ValueError("no Upstox access token: log in first (obscan login upstox, or the app's Login)")
@@ -121,6 +124,8 @@ class UpstoxFeed:
         self._token = access_token
         self._requested = symbols
         self.symbols = [_display_name(s) for s in symbols]
+        # Index members priced for the drivers only: last price and previous close, no history.
+        self.extras = [e for e in extras or () if e not in self.symbols]
         self.warmup_days = warmup_days
         self._http = http or UrllibHttp()
         self._clock = clock
@@ -137,11 +142,16 @@ class UpstoxFeed:
 
     async def _resolve(self) -> dict[str, str]:
         if not self._keys:
-            self._keys = await asyncio.to_thread(resolve_instruments, self._http, self._requested)
+            self._keys = await asyncio.to_thread(resolve_instruments, self._http, self._requested, self.extras)
         return self._keys
 
+    def _main_keys(self) -> dict[str, str]:
+        extras = set(self.extras)
+        return {s: k for s, k in self._keys.items() if s not in extras}
+
     async def history(self) -> list[Bar]:
-        keys = await self._resolve()
+        await self._resolve()
+        keys = self._main_keys()
         now = self._clock()
         today = datetime.fromtimestamp(now, IST).date()
         start = today - timedelta(days=self.warmup_days + HISTORY_PAD_DAYS)
@@ -169,7 +179,11 @@ class UpstoxFeed:
         return FEED_URL, {"Authorization": f"Bearer {self._token}"}
 
     def _on_open(self, ws: Any) -> None:
-        ws.send(subscribe_message(list(self._keys.values())), opcode=OPCODE_BINARY)
+        main = self._main_keys()
+        ws.send(subscribe_message(list(main.values())), opcode=OPCODE_BINARY)
+        light = [k for s, k in self._keys.items() if s not in main]
+        if light:
+            ws.send(subscribe_message(light, mode="ltpc"), opcode=OPCODE_BINARY)
 
     def _parse(self, frame: bytes) -> list[Tick]:
         by_key = {key: symbol for symbol, key in self._keys.items()}

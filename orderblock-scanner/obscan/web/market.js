@@ -209,7 +209,8 @@ function indexNode(symbol) {
   el.dataset.symbol = symbol;
   el.innerHTML = `<div class="i-top"><b></b><span class="t-bias"></span></div>
     <div class="i-px num"></div><div class="i-chg num"></div>
-    <svg class="t-spark" viewBox="0 0 100 20" preserveAspectRatio="none"><line x1="0" x2="100" class="zero"/><path/></svg>`;
+    <svg class="t-spark" viewBox="0 0 100 20" preserveAspectRatio="none"><line x1="0" x2="100" class="zero"/><path/></svg>
+    <div class="i-w" title="share of the index weight rising today"><i></i></div>`;
   return el;
 }
 
@@ -233,6 +234,10 @@ function paintIndex(node, t) {
   q(".t-spark path").setAttribute("class", (t.move || 0) >= 0 ? "up" : "down");
   q(".t-spark line").setAttribute("y1", zeroY);
   q(".t-spark line").setAttribute("y2", zeroY);
+  const day = t.drivers?.day;
+  const bar = q(".i-w");
+  bar.hidden = !day || day.up + day.down === 0;
+  if (day) q(".i-w i").style.width = `${Math.round(day.up_weight * 100)}%`;
 }
 
 function tileNode(symbol) {

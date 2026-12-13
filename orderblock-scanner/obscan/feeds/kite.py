@@ -60,11 +60,13 @@ def parse_packet(packet: bytes) -> dict[str, Any] | None:
     out: dict[str, Any] = {"token": token, "ltp": _price(packet, 4, divisor)}
     size = len(packet)
     if size in (28, 32):  # index packets (quote/full)
+        out["close"] = _price(packet, 20, divisor)  # the previous session's close
         if size == 32:
             out["ts"] = _u32(packet, 28)
         return out
     if size in (44, 184):
         out["volume"] = _u32(packet, 16)
+        out["close"] = _price(packet, 40, divisor)
         if size == 184:
             out["last_trade_time"] = _u32(packet, 44)
             out["oi"] = _u32(packet, 48)
@@ -104,6 +106,7 @@ def packet_to_tick(raw: dict[str, Any], symbol: str, now: float) -> Tick:
         bid=raw.get("bid") or None,  # Kite reports an empty depth level as 0
         ask=raw.get("ask") or None,
         oi=float(raw["oi"]) if raw.get("oi") else None,
+        prev_close=raw.get("close") or None,
     )
 
 
@@ -150,17 +153,22 @@ def instrument_name(requested: str) -> tuple[str, str]:
     return full, full.split(":", 1)[1]
 
 
-def resolve_tokens(http: Http, api_key: str, access_token: str, symbols: list[str]) -> dict[str, int]:
+def resolve_tokens(http: Http, api_key: str, access_token: str, symbols: list[str],
+                   optional: list[str] | None = None) -> dict[str, int]:
+    """Instrument tokens by display name. Unknown ``optional`` symbols (index members for the
+    drivers) are skipped; any other unknown symbol is an error."""
     wanted = dict(instrument_name(s) for s in symbols)
+    extra = {full: name for full, name in map(instrument_name, optional or ()) if full not in wanted}
     lookup: dict[str, int] = {}
-    for exchange in sorted({full.split(":", 1)[0] for full in wanted}):
+    for exchange in sorted({full.split(":", 1)[0] for full in [*wanted, *extra]}):
         text = http.get(f"{API}/instruments/{exchange}", _headers(api_key, access_token)).decode()
         for row in csv.DictReader(io.StringIO(text)):
             lookup[f"{exchange}:{row['tradingsymbol']}"] = int(row["instrument_token"])
     missing = [full for full in wanted if full not in lookup]
     if missing:
         raise BrokerError(f"unknown Kite instruments: {missing} (e.g. TATAMOTORS is now TMPV)")
-    return {name: lookup[full] for full, name in wanted.items()}
+    found = {name: lookup[full] for full, name in extra.items() if full in lookup}
+    return {**found, **{name: lookup[full] for full, name in wanted.items()}}
 
 
 def _fmt(dt: datetime) -> str:
@@ -200,6 +208,7 @@ class KiteFeed:
         http: Http | None = None,
         ws_factory: WsFactory = default_ws_factory,
         clock: Callable[[], float] = time.time,
+        extras: list[str] | None = None,
     ) -> None:
         if not api_key or not access_token:
             raise ValueError("no Kite access token: log in first (obscan login kite, or the app's Login)")
@@ -209,6 +218,8 @@ class KiteFeed:
         self._access_token = access_token
         self._requested = symbols
         self.symbols = [instrument_name(s)[1] for s in symbols]
+        # Index members priced for the drivers only: quote mode (it carries the previous close), no history.
+        self.extras = [e for e in extras or () if e not in self.symbols]
         self.warmup_days = warmup_days
         self._http = http or UrllibHttp()
         self._clock = clock
@@ -226,11 +237,16 @@ class KiteFeed:
     async def _resolve(self) -> dict[str, int]:
         if not self._tokens:
             self._tokens = await asyncio.to_thread(resolve_tokens, self._http, self._api_key,
-                                                   self._access_token, self._requested)
+                                                   self._access_token, self._requested, self.extras)
         return self._tokens
 
+    def _main_tokens(self) -> dict[str, int]:
+        extras = set(self.extras)
+        return {s: t for s, t in self._tokens.items() if s not in extras}
+
     async def history(self) -> list[Bar]:
-        tokens = await self._resolve()
+        await self._resolve()
+        tokens = self._main_tokens()
         now = self._clock()
         end = datetime.fromtimestamp(now, IST)
         start = end - timedelta(days=self.warmup_days + HISTORY_PAD_DAYS)
@@ -256,9 +272,12 @@ class KiteFeed:
         return f"{SOCKET_URL}?{query}", {"X-Kite-Version": "3"}
 
     def _on_open(self, ws: Any) -> None:
-        tokens = list(self._tokens.values())
-        ws.send(json.dumps({"a": "subscribe", "v": tokens}))
-        ws.send(json.dumps({"a": "mode", "v": ["full", tokens]}))
+        main = list(self._main_tokens().values())
+        light = [t for t in self._tokens.values() if t not in set(main)]
+        ws.send(json.dumps({"a": "subscribe", "v": main + light}))
+        ws.send(json.dumps({"a": "mode", "v": ["full", main]}))
+        if light:
+            ws.send(json.dumps({"a": "mode", "v": ["quote", light]}))
 
     def _parse(self, frame: bytes) -> list[Tick]:
         by_token = {token: symbol for symbol, token in self._tokens.items()}

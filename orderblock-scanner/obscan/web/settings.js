@@ -26,6 +26,7 @@ function fill(view) {
   $("setSymbols").value = view.symbols.join(", ");
   $("setTimeframes").value = view.timeframes.join(",");
   $("setAlertScore").value = view.alert_score;
+  $("setIndexMembers").checked = view.index_members;
   for (const b of BROKERS) {
     const info = view[b];
     $(`${b}Key`).value = info.api_key;
@@ -50,6 +51,7 @@ function collect() {
     symbols: $("setSymbols").value,
     timeframes: $("setTimeframes").value.split(",").map((x) => Number(x.trim())).filter(Boolean),
     alert_score: Number($("setAlertScore").value),
+    index_members: $("setIndexMembers").checked,
     upstox: { api_key: $("upstoxKey").value.trim(), api_secret: $("upstoxSecret").value.trim(),
       redirect_uri: $("upstoxRedirect").value.trim() },
     kite: { api_key: $("kiteKey").value.trim(), api_secret: $("kiteSecret").value.trim() },

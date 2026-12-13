@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from .indices import canonical_index
 from .net import BrokerError, Http, UrllibHttp
 from .sectors import is_index
 from .timeutil import fmt_ist
@@ -34,6 +35,7 @@ MAX_MESSAGE = 3800  # Telegram's limit is 4096 characters
 MAX_BACKOFF_SEC = 60.0
 DEFAULT_MUTE_MIN = 60
 ZONES_SHOWN = 6
+COVERAGE_WARN = 0.9
 ARROW = {"bull": "▲", "bear": "▼"}
 
 
@@ -47,10 +49,31 @@ def _index_line(indices: list[dict[str, Any]]) -> str:
         parts.append(f"{t['symbol']} {t['price']:,.2f}{chg} {ARROW.get(t['setup']['bias'], '•')}")
     return " · ".join(parts)
 
+def format_drivers(index: str, d: dict[str, Any], level: float | None) -> str:
+    """One index's drivers as a short message: points, breadth, sectors, top members."""
+    window = "today" if d["window"] == "day" else "last 15 min"
+    move = d["actual"] if d["actual"] is not None else d["points"]
+    pct = f" ({move / (level - move) * 100:+.2f}%)" if level and level - move else ""
+    lines = [f"{index} {move:+.1f} pts{pct} · {window}"]
+    weight = d["up_weight"] * 100
+    push = "pulling it down" if d["points"] < 0 else "lifting it"
+    lines.append(f"Breadth {d['up']} up / {d['down']} down · {weight:.0f}% of weight rising · "
+                 f"top 3 carry {d['concentration'] * 100:.0f}% of the points {push}")
+    if d["sectors"]:
+        lines.append("Sectors: " + " · ".join(f"{s['sector']} {s['points']:+.1f}" for s in d["sectors"][:6]))
+    for label, rows in (("Adding", d["adding"]), ("Dragging", d["dragging"])):
+        if rows:
+            lines.append(f"{label}: " + " · ".join(f"{r['symbol']} {r['points']:+.1f}" for r in rows))
+    if d["coverage"] < COVERAGE_WARN:
+        lines.append(f"Prices for {d['coverage'] * 100:.0f}% of the index weight so far.")
+    return "\n".join(lines)
+
+
 HELP = (
     "obscan commands:\n"
     "/status - feed and scanner state\n"
     "/picks - the indices, then the best stock setups with entry, stop and target\n"
+    "/drivers [INDEX] [15m] - what is moving an index: points by stock and sector (default NIFTY, today)\n"
     "/near - symbols trading in or near a zone\n"
     "/zones SYMBOL - active zones for one symbol\n"
     "/score N - only alert on zones scoring N or more\n"
@@ -162,7 +185,7 @@ class TelegramBot:
         command = command.split("@", 1)[0].lower()
         handlers: dict[str, Callable[[list[str]], str]] = {
             "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/picks": self._picks,
-            "/near": self._near,
+            "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/score": self._score, "/mute": self._mute, "/unmute": self._unmute,
         }
         handler = handlers.get(command)
@@ -198,6 +221,18 @@ class TelegramBot:
         if len(lines) == head:
             lines.append("No graded setup is in or near its zone right now.")
         return "\n".join(lines)
+
+    def _drivers(self, args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        window = "15m" if any(a.lower() in ("15m", "15", "now") for a in args) else "day"
+        names = [a for a in args if a.lower() not in ("15m", "15", "now", "day", "today")]
+        index = canonical_index(" ".join(names)) if names else "NIFTY"
+        tiles = {t["symbol"]: t for t in rt.pulse_message()["indices"] if t.get("drivers")}
+        if index not in tiles:
+            return f"Usage: /drivers [{' | '.join(tiles) or 'NIFTY'}] [15m]"
+        return format_drivers(index, tiles[index]["drivers"][window], tiles[index]["price"])
 
     def _near(self, _args: list[str]) -> str:
         rt = self._runtime()

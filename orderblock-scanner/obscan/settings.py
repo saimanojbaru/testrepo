@@ -66,6 +66,7 @@ class Settings:
     timeframes: tuple[int, ...] = (5, 15)
     alert_score: int = 60
     warmup_days: int = 5
+    index_members: bool = True  # also price the watched indices' other members, for "what's moving"
     upstox: BrokerAuth = field(default_factory=BrokerAuth)
     kite: BrokerAuth = field(default_factory=BrokerAuth)
     telegram: TelegramSettings = field(default_factory=TelegramSettings)
@@ -105,7 +106,15 @@ def from_dict(data: dict[str, Any]) -> Settings:
             base["symbols"] = DEFAULT_LIVE_SYMBOLS
     if "timeframes" in base:
         base["timeframes"] = tuple(sorted({int(x) for x in base["timeframes"]}))
+    if "index_members" in base:
+        base["index_members"] = _flag(base["index_members"])
     return Settings(**base)
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 def clean_symbols(value: Any) -> tuple[str, ...]:
@@ -148,7 +157,7 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
     tg = settings.telegram
     return {"feed": settings.feed, "symbols": list(settings.symbols), "timeframes": list(settings.timeframes),
             "alert_score": settings.alert_score, "warmup_days": settings.warmup_days,
-            "upstox": broker("upstox"), "kite": broker("kite"),
+            "index_members": settings.index_members, "upstox": broker("upstox"), "kite": broker("kite"),
             "telegram": {"enabled": tg.enabled, "chat_id": tg.chat_id, "min_score": tg.min_score,
                          "has_token": bool(tg.bot_token)}}
 
@@ -156,7 +165,7 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     """Merge a UI/CLI update. Empty secret fields mean "keep the stored value"."""
     data = asdict(settings)
-    for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days"):
+    for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days", "index_members"):
         if key in update:
             data[key] = update[key]
     for section in ("upstox", "kite", "telegram"):

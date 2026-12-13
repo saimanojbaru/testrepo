@@ -18,6 +18,9 @@ on a year of real NSE data.
 - **Indices** first: NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY and MIDCPNIFTY with price, day change, structure
   direction and a sparkline. Tap one for its context card: direction, the nearest support and resistance zones,
   day range and the last sweep or break. Indices get **no grade and no trade plan** (see *Indices* below for why).
+  Each index tile has a thin bar showing how much of the index's weight is rising right now.
+- **What is moving each index**: the index card shows the move split into points by stock and by sector,
+  breadth inside the index weighted by size, and how concentrated the move is (see *Index drivers*).
 - **Breadth** in the header: how many stocks are up vs down since yesterday's close.
 - **Sector chips**, strongest first, each with its up/down split. Tap one to filter everything below.
 - **Since the open**: every stock's move from 09:15 as a line, with NIFTY as a dashed reference line so you can
@@ -37,6 +40,8 @@ on a year of real NSE data.
 - A price **ladder** (stop, zone, entry, now, T1, T2), the numbers (risk as % of price, R:R, VWAP, day range,
   zone quality, CE or PE), and a **checklist** showing which of the grade's checks pass.
 - *Open chart with plan* draws entry, stop and targets on the candlestick chart.
+- If the stock is in an index, its weight there and how many points it added or took away today, e.g.
+  *"Weight in BANKNIFTY 19.4% · NIFTY 11.1% · −38.2 pts to BANKNIFTY today"*.
 
 **Insights** is the alert feed. A zone-touch alert carries its grade and plan
 ("Grade A · stop 787.64, target 794.20 (1:2.7)"), on screen, as a phone notification and on Telegram.
@@ -54,7 +59,7 @@ All three use the same Python engine and the same settings, and they support **U
 
 ## Android app
 
-<img src="docs/phone.png" alt="obscan on a phone: market screen and decision card (practice data)" width="440" align="right">
+<img src="docs/phone.png" alt="obscan on a phone: market screen, and the BANKNIFTY card showing what is moving it (practice data)" width="440" align="right">
 
 **Get the APK.** Either run the *obscan Android APK* workflow from the repository's Actions tab
 (it shows up once the workflow file is on the default branch) and download the artifact, or build
@@ -87,7 +92,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings and broker tokens are stored in app-private storage with backups
 switched off.
 
-**Status.** Version 0.4.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.5.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Two parts are tested: the login-redirect detection (JVM unit tests), and the
 bundled Python engine, which runs without any web framework exactly as packaged. The app has **not** been
@@ -137,6 +142,7 @@ backtest); index sweeps and PDH/PDL breakouts still do. The bot answers only you
 | Command | |
 |---|---|
 | `/picks` | the indices, breadth, then the best stock setups with grade, entry, stop and target |
+| `/drivers BANKNIFTY` | what is moving an index: points by stock and sector, breadth, concentration (add `15m` for the last 15 minutes) |
 | `/status` | feed state and any problem (e.g. expired login) |
 | `/near` | symbols trading in or near a zone |
 | `/zones SBIN` | the nearest active zones for one symbol |
@@ -264,6 +270,95 @@ them no grade, no entry/stop/target and no zone notifications. Check it yourself
 `obscan fetch --symbols NIFTY,SENSEX,BANKNIFTY,BANKEX,FINNIFTY,MIDCPNIFTY --months 13 --out idx` (public Upstox
 data, no login), then `obscan evaluate --dir idx --rr 2` and `obscan calibrate --dir idx`.
 
+## Index drivers: what is moving each index
+
+An index is a basket with a fixed number of shares of each member between rebalances, so its level is
+I = Σ kᵢ·Pᵢ and **a member's contribution in index points is kᵢ × its price change**. That is arithmetic, not a
+model: if HDFCBANK is down ₹10 and its k in BANKNIFTY is 7.6, it took 76 points off BANKNIFTY. The index card
+(and `/drivers` on Telegram) shows, for today or the last 15 minutes:
+
+- the move, and how many of those points the members explain (a check that the weights are right);
+- **breadth inside the index**: members up and down, and the share of the index's *weight* that is rising.
+  Thirty small stocks up and HDFCBANK down is a falling BANKNIFTY;
+- **sectors** by points, so you can see whether NIFTY is falling on banks or on IT;
+- the five members adding the most points and the five taking away the most. Tap one to open it;
+- **concentration**: the share of the points pulling the index in its direction that come from the top three;
+- which other indices it moves with (below).
+
+**Where the weights come from.** NSE and BSE publish full constituent weights only in monthly factsheets,
+so `obscan weights` estimates the share counts kᵢ from the market data itself: non-negative least squares of
+each index's point changes on its candidate members' price changes, over the last 40 sessions. Three things
+made the fit exact on real data:
+
+- **15-minute steps, not 1-minute.** Over one minute, a stock's last trade and the index's last calculation are
+  a few seconds apart, and that noise swamps small members.
+- **The closing bars are dropped.** The index's last two bars (15:28, 15:29) carry the official close, which is an
+  average of the last 30 minutes; the stocks' bars carry their last trade. Left in, they produced fake members.
+- **A member must show up in both halves of the window**, fitted separately. Without this, BSE indices (fitted on
+  NSE prices) picked up a few stocks that were not members.
+
+Fitted on sessions 2026-10-15 to 2026-12-11, from 221 F&O stocks:
+
+| Index | Members found | R² (15-min changes) | Biggest weights | By sector |
+|-------|---------------|---------------------|-----------------|-----------|
+| NIFTY | 50 | 0.9999 | HDFCBANK 11.1%, ICICIBANK 10.0%, RELIANCE 7.2% | private banks 28%, IT 8%, oil & gas 8% |
+| SENSEX | 30 | 0.990 | HDFCBANK 13.5%, ICICIBANK 11.7%, RELIANCE 8.4% | private banks 33%, IT 10% |
+| BANKNIFTY | 14 | 0.9995 | HDFCBANK 19.4%, ICICIBANK 15.4%, KOTAKBANK 10.8% | private 76%, PSU 24% |
+| BANKEX | 14 | 0.989 | HDFCBANK 21.0%, ICICIBANK 18.2%, KOTAKBANK 7.3% | private 77%, PSU 23% |
+| FINNIFTY | 20 | 0.9996 | HDFCBANK 19.5%, ICICIBANK 15.5%, KOTAKBANK 10.7% | banks 66%, NBFCs 23% |
+| MIDCPNIFTY | 25 | 0.9992 | MCX 7.4%, FEDERALBNK 6.2%, INDHOTEL 5.7% | banks 17%, auto 12%, new-age 11% |
+
+Every index came out with its true member count. BANKNIFTY's weights follow SEBI's caps on single-stock
+derivatives indices (top member under 20%, top three under 45%): "HDFC and ICICI are half of Bank Nifty" is
+out of date; it takes the top five banks to reach two thirds. Two limits: SENSEX's 30th member could be NTPC or
+TORNTPOWER (the data can't tell them apart; it is 0.6% of the index either way), and BSE indices fit a little less
+tightly because they are fitted on NSE prices.
+
+**Refresh after every rebalance** (NSE: end of March and September; BSE: June and December, the next one around
+21 December 2026). Stale weights show up as a falling "members explain X of Y pts" in the card's footer.
+Fetch fresh data for the six indices and the F&O stocks, then:
+
+```bash
+obscan weights --dir combo            # writes obscan/index_members.py; prints R² and members per index
+```
+
+**Do the internals predict the next move? Tested; not reliably.** Before looking, the test was written down:
+at 10:15, 11:15, 12:15, 13:15 and 14:15, take the bigger half of index moves since the open; compare how far broad
+moves (top third of weighted breadth) and narrow moves (bottom third) continue, to the close and over the next
+hour, with weights fitted only on the month before; call it real only if the gap is above 2 standard errors
+in *both* halves of the year. 13 months, six indices, 2,340 checkpoints in the two terciles:
+
+| Broad minus narrow, continuation in % of the index | Dec-Jun | Jun-Dec | All |
+|---|---|---|---|
+| To the close (the pre-registered test) | +0.11 ± 0.08 (1.5 SE) | +0.07 ± 0.07 (1.0 SE) | +0.10 ± 0.05 (1.9 SE) |
+| Next 60 minutes | +0.07 ± 0.03 (2.4 SE) | +0.04 ± 0.03 (1.7 SE) | +0.06 ± 0.02 (2.7 SE) |
+| Low vs high concentration, to the close | +0.08 ± 0.08 | +0.02 ± 0.07 | +0.05 ± 0.05 |
+
+It failed the bar. The direction was the expected one everywhere (broad moves kept going a little, narrow
+ones went nowhere, about 25 NIFTY points of difference by the close), but each half alone is within noise, and
+concentration said nothing. So the app shows the drivers as **explanation, not a signal**: they tell you why
+the index is where it is, and what has to change for it to turn (if BANKNIFTY is down on HDFCBANK alone, watch
+HDFCBANK), but no grade or alert is built on them.
+
+**Six indices, three bets.** Correlation of 15-minute returns over the same 13 months:
+
+| | SENSEX | BANKNIFTY | BANKEX | FINNIFTY | MIDCPNIFTY |
+|---|---|---|---|---|---|
+| NIFTY | **0.99** | 0.85 | 0.84 | 0.90 | 0.77 |
+| SENSEX |  | 0.85 | 0.85 | 0.90 | 0.74 |
+| BANKNIFTY |  |  | **0.99** | 0.92 | 0.70 |
+| BANKEX |  |  |  | 0.90 | 0.71 |
+| FINNIFTY |  |  |  |  | 0.73 |
+
+NIFTY and SENSEX are one bet, BANKNIFTY and BANKEX another, FINNIFTY sits between them (it is two-thirds banks),
+and MIDCPNIFTY is the only one that is genuinely different. A NIFTY call and a SENSEX call are the same position
+twice. The index card lists the two it moves with most.
+
+**Data cost.** The members are subscribed in the lightest mode each broker has (Upstox `ltpc`, Kite `quote`):
+price and previous close only, with no history download and no zone detection. With the default symbols that
+is 50 extra instruments; all six baskets together are 89. Turn it off with *Index drivers* in Settings
+(`index_members`); the index cards then show only what your own watch list covers.
+
 ## How detection works
 
 All logic is **causal**: a detector only reads bars that have already closed. `tests/test_causality.py`
@@ -294,7 +389,8 @@ checks this: a run on any prefix of the data reproduces the full run's events ex
 - Option chain / OI confluence is **not** implemented yet. That includes the "long build-up / short covering"
   tags order-block.com shows: they need futures open-interest subscriptions on both brokers.
 - Grades come from trades on the underlying, before costs. A grade-A setup can still lose on the option.
-- Index options: the app gives indices no trade plan (see *Indices*). Their weekly expiries also make time decay
+- Index options: the app gives indices no trade plan (see *Indices*), and the index drivers explain a move
+  rather than forecast the next one (see *Index drivers*). Their weekly expiries also make time decay
   much faster near expiry, which no grade here accounts for.
 
 ## Credits
@@ -316,6 +412,9 @@ obscan/
   insights.py        per-stock setup: bias, entry zone, stop, targets, checks, grade, plain-English action
   pulse.py sectors.py  market snapshot: ranked tiles, indices, breadth, sectors, picks, since-open paths
   indices.py         the six option indices: one name, each broker's key
+  drivers.py         index drivers: points by stock and sector, weighted breadth, concentration, correlations
+  index_weights.py   `obscan weights`: fits each index's share counts (NNLS, pure Python)
+  index_members.py   the fitted baskets (generated)
   runtime.py         feed -> engine loop, alert fan-out (no web framework)
   controller.py      owns the runtime, restarts on settings change, API routes shared by desktop and phone
   settings.py live.py  saved settings, token expiry, broker login

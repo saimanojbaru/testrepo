@@ -19,20 +19,36 @@ def make_feed(settings: Settings, http: Http | None = None, now: float | None = 
     """The feed the settings ask for. Raises ValueError with a user-facing reason."""
     effective = with_env(settings)
     symbols = list(effective.symbols)
+    extras = index_extras(symbols) if effective.index_members else []
     if effective.feed == "sim":
         from .feeds.simulator import SimulatedFeed
 
-        return SimulatedFeed(symbols=symbols)
+        return SimulatedFeed(symbols=symbols, extras=extras)
     auth = effective.auth(effective.feed)
     if not token_fresh(auth, effective.feed, time.time() if now is None else now):
         raise ValueError(f"{effective.feed} login has expired (tokens reset every night): log in again")
     if effective.feed == "upstox":
         from .feeds.upstox import UpstoxFeed
 
-        return UpstoxFeed(auth.access_token, symbols, effective.warmup_days, http=http)
+        return UpstoxFeed(auth.access_token, symbols, effective.warmup_days, http=http, extras=extras)
     from .feeds.kite import KiteFeed
 
-    return KiteFeed(auth.api_key, auth.access_token, symbols, effective.warmup_days, http=http)
+    return KiteFeed(auth.api_key, auth.access_token, symbols, effective.warmup_days, http=http, extras=extras)
+
+
+def index_extras(symbols: list[str]) -> list[str]:
+    """Members of the watched indices that are not watched themselves, for the index drivers."""
+    from .drivers import basket
+    from .indices import canonical_index
+
+    watched = set(symbols)
+    out: list[str] = []
+    for s in symbols:
+        b = basket(canonical_index(s) or "")
+        for m in b.members if b else ():
+            if m.symbol not in watched and m.symbol not in out:
+                out.append(m.symbol)
+    return out
 
 
 def login_url(settings: Settings, broker: str) -> str:
