@@ -4,8 +4,10 @@ Every settings change restarts the engine, and the warm-up otherwise asks the br
 whole window again (one or two requests per symbol, rate-limited). Only days before today are
 stored; today's bars are always fetched fresh. A file is keyed by feed, symbol and window, so a
 new day or a different warm-up length is a miss, never a stale hit, and files older than
-``KEEP_DAYS`` are deleted. A broken or unreadable file is a miss too: the cache can only save
-time, never change what the engine sees.
+``KEEP_DAYS`` are deleted. A broken or unreadable file is a miss too (a file cut short by a crash,
+a garbled stream that fails gzip's checksum, a different format), and the bars are fetched again:
+the cache can only save time, never change what the engine sees. The files hold public market
+data only (no login, no account data), in the app's private storage, and are not encrypted.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import logging
 import os
 import re
 import time
+import zlib
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -52,7 +55,7 @@ class HistoryCache:
         except FileNotFoundError:
             self.misses += 1
             return None
-        except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, IndexError) as exc:
             log.warning("history cache: ignoring %s (%s)", path.name, exc)
             self.misses += 1
             return None

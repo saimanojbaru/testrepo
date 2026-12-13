@@ -13,7 +13,7 @@ const INK = { label: "#a2abb7", quiet: "#7c8592", up: "#22ab94", down: "#f23645"
 const STATE_WORD = { fresh: "fresh", tested: "tested", partial: "partly filled", broken: "broken" };
 const MAX_MARKERS = 8;
 const MARKER_GAP_BARS = 4;  // two markers on the same side of the bars closer than this overlap
-const EDGE_GAP = 72;    // px kept free at the right edge, where the price-line tags (Entry, Stop, T1) sit  // the latest breaks and sweeps; older ones are history the zones already show
+const EDGE_GAP = 72;    // px kept free at the right edge, where the price-line tags (Entry, Stop, 2R) sit  // the latest breaks and sweeps; older ones are history the zones already show
 const MAX_LEVEL_LINES = 10;
 const ZONES_PER_SIDE = 4;
 const MAJOR_SOURCES = new Set(["PDH", "PDL", "EQH", "EQL", "ORH", "ORL"]);
@@ -211,7 +211,8 @@ export class ZoneChart {
     }));
   }
 
-  /** Entry, stop and targets of the current setup, so the plan sits on the chart itself. */
+  /** Entry, stop and the 2R target of the current setup (the plan the backtest measured), on the chart itself.
+   *  The next liquidity levels are already drawn as levels; they are context, not the exit. */
   setPlan(setup) {
     this.planLines.forEach((line) => this.series.removePriceLine(line));
     this.planLines = [];
@@ -221,7 +222,7 @@ export class ZoneChart {
     });
     this.planLines.push(line(setup.entry, INK.accent, "Entry"));
     this.planLines.push(line(setup.stop, INK.down, "Stop"));
-    setup.targets.forEach((t, i) => this.planLines.push(line(t, INK.up, `T${i + 1}`, 1, LWC.LineStyle.Dashed)));
+    if (setup.target != null) this.planLines.push(line(setup.target, INK.up, "2R", 1, LWC.LineStyle.Dashed));
   }
 
   drawMarkers(breaks, sweeps) {

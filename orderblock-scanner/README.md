@@ -1,9 +1,10 @@
 # obscan: live order blocks & liquidity for NSE F&O underlyings
 
-> **What it is fit for.** Stock-zone context with a measured negative option expectancy. Grade-A setups made
-> +0.15R a trade before costs on stocks and years the rules were not designed on; at typical stops every way of
-> trading them costs more than that (options about −0.01 to −0.11R at a 1% spread, futures −0.12R, cash −0.20R
-> after costs). Use it on paper until the forward test decides.
+> **What it is fit for.** Stock-zone context with a negative option expectancy, estimated from real price paths at
+> an assumed volatility and spread. **Do not trade it with money:** use it on paper until the forward test decides.
+> Grade-A setups made +0.15R a trade before costs on stocks and years the rules were not designed on; after costs
+> no way of trading them is above zero beyond the margin of error (estimates: options −0.11 to −0.01R at a 1% spread
+> of the premium, −0.04 to +0.05R at 0.5%; futures −0.25R; cash −0.20R).
 
 A personal scanner in the spirit of order-block.com. It watches the F&O stocks and the six option
 indices (NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY, MIDCPNIFTY), finds
@@ -12,25 +13,34 @@ previous-day and opening-range levels) and **liquidity sweeps**, and turns each 
 which way, where to enter, where the stop and targets are, and a **grade** whose meaning was measured
 on two years of real NSE data.
 
-![obscan 0.7.0 on practice data: fitness banner, market screen, chart, and a grade-A card with the option estimate and the after-cost rows](docs/screenshot.png)
+![obscan 0.8.0 on practice data: fitness banner, market screen, chart, and a grade-A card with the option estimate and the after-cost rows](docs/screenshot.png)
 
 > The screenshots show **practice (simulated)** data. Nothing here is investment advice.
 
-**Read this first** (numbers from *Re-measured for 0.7.0* below; all on stocks or years the rules were not
-designed on, entry at the alert, standard errors clustered by day):
+**Read this first** (numbers from *Re-measured for 0.8.0* below; all on stocks or years the rules were not
+designed on, entry at the alert, standard errors clustered by trading day and by stock). Results on the stock are
+measurements. Anything for an option, a future or a cash trade is an estimate: costs, fills and volatility are
+assumed, not observed.
 
-- **Before costs there is a small edge, and only in grade A:** +0.146R ± 0.026 a trade (2,857 alerts). It moves a
-  lot from one half-year to the next (+0.25, +0.05, +0.11, +0.14R). Grades B and C made about +0.04R.
-- **After costs it is gone at typical stops.** Costs are a fixed number of basis points, so they weigh more the
-  tighter the stop. The median grade-A stop is 23 bps; a round trip costs about 4.1 bps in futures (₹10 lakh) and
-  5.5 bps in cash (₹5 lakh). Every alert taken at its own stop: futures **−0.12R**, cash **−0.20R**. Only stops
-  wider than about 25-35 bps (a third of the alerts) come out near break-even.
-- **In options the result is mostly a bet on volatility.** Buying the ATM option on every grade-A alert,
-  replayed along the real price paths, lost −0.01R (IV 20%, spread 1% of the premium) to −0.22R (IV 30%, spread
-  2%). One point of implied volatility moves a trade by about **0.66R** (median), four times the edge.
-- **The forward test cannot prove an edge this small quickly.** Telling +0.12R from zero takes about 850 trades:
-  some 330 trading days on 50 stocks. The registered test ([docs/forward-test-protocol.md](docs/forward-test-protocol.md))
-  will stop early for a clear loser; with a true +0.12R it most likely ends *inconclusive*. Run it on paper.
+- **Before costs there is a small edge, and only in grade A:** +0.146R ± 0.027 a trade (2,857 alerts, three
+  samples pooled). The pooled figure leans on the earlier year: the held-out stocks in the design year, the sample
+  closest to today, made **+0.121R ± 0.040**; the same stocks a year earlier +0.172R ± 0.041. It also moves a lot
+  from one half-year to the next (+0.25, +0.05, +0.11, +0.14R). Grades B and C made about +0.04R.
+- **After costs it is gone.** Costs are a fixed number of basis points, so they weigh more the tighter the stop.
+  The median grade-A stop is 23 bps; a round trip costs about 4.1 bps in futures (₹10 lakh) plus a tick a fill
+  (median 1.4 bps), and 5.5 bps in cash (₹5 lakh). Every alert taken at its own stop: futures **−0.25R ± 0.04**,
+  cash **−0.20R ± 0.03**, and worse at wider spreads (2 and 3 bps: futures −0.31 and −0.37R, cash −0.27 and
+  −0.33R). Stops of 25 bps and wider only reach break-even, and none clears it beyond the margin of error.
+- **In options the result is mostly a bet on volatility.** Buying the ATM option on every grade-A alert, replayed
+  along the real price paths at an assumed volatility and spread (there are no historical option quotes), came out
+  between +0.05R ± 0.03 (IV 20%, spread 0.5% of the premium) and −0.22R (IV 30%, spread 2%); at a 1% spread,
+  −0.01 to −0.11R. With volatility moving at random between entry and exit the mean stays at or below zero
+  (−0.02 to −0.07R). One point of implied volatility moves a trade by about **0.66R** (median), four times the edge.
+- **The forward test is the only truly forward check, and it cannot prove an edge this small.** Telling +0.12R
+  from zero takes about 850 trades: some 330 trading days on 50 stocks. The registered test
+  ([docs/forward-test-protocol.md](docs/forward-test-protocol.md)) stops early for a clear loser. If the option
+  replay is right (−0.01 to −0.11R), it most likely ends *inconclusive* (64-92% of runs) and reaches futility in
+  only 7-36%. **Run it on paper.**
 
 The app says all of this where you decide: a banner on the first screen, the after-cost estimate on every setup
 and card, the evidence behind it one tap away, and the forward test's progress next to the alert list.
@@ -42,11 +52,15 @@ and card, the evidence behind it one tap away, and the forward test's progress n
 when the feed fails), market breadth, a **data-health** chip (*Data OK*, *2 gaps*, *Clock skew*, *Feed error*:
 tap it for the feed, exchange-clock offset, stale prices, gaps, corporate-action jumps found in the warm-up,
 the warm-up cache, the option watch, the configuration hash, the index-weights version and the journal schema),
-**Evidence** and **Settings**.
+**Evidence** and **Settings**. On the phone, where the chip is only an icon, a **data line** under the top bar
+says it in words at all times (*Data OK · 0 gaps in 30 min · 0 corporate-action cuts today*, plus large gaps to
+check and stale prices); tap it for the details.
 
-**The fitness banner** under it is always there: *Negative expectancy after costs (estimate)* and the statement
-above. *Evidence* opens the measured numbers: edge by grade with standard errors, grade A after costs by
-instrument, the option replay, grade A by half-year, the volatility sensitivity and the forward test's status.
+**The fitness banner** under it is always there and cannot be closed, on every screen: *Paper only: negative after
+costs (estimate)* and the statement above. *Evidence* opens the numbers: edge by grade with two-way standard
+errors, grade A sample by sample, grade A after costs at three spreads, the option sensitivity grid and the
+random-volatility means, the card's level against the tested 2R, grade A by half-year, and the forward test: its
+rules, what it can and cannot show, and where it stands.
 
 **The market screen** answers "where is the action?" in one glance, live:
 
@@ -63,11 +77,12 @@ instrument, the option replay, grade A by half-year, the volatility sensitivity 
   (grade A needs 13:00; plans after 15:00 rarely run before the square-off). Hover for a readout; tap a line to
   open that stock.
 - **Setups now**: the stocks with an A or B setup in or near their zone: side and option type, state, entry,
-  stop and first target, and on the right **what is left after the costs of the instrument you trade** (an
-  estimate; amber when positive, because nothing positive here is proven). Options show *not priced* until the
+  stop and the 2R target, and on the right **what is left after the costs of the instrument you trade** (an
+  estimate; amber only above the margin of error, +0.03R, and even then unproven). Options show *not priced* until the
   option watch has a quote.
 - **Tiles** for every stock, sortable by strongest, best setup or weakest: price, % change, sparkline, grade,
-  state (*in zone*, *near zone*, *extended*, *caution*...) and risk:reward to the first target. Tiles glide to
+  state (*in zone*, *near zone*, *extended*, *caution*...) and the room to the next level in R (grade A needs
+  2R; the plan itself exits at 2R). Tiles glide to
   their new place when the ranking changes but stay put while you touch or scroll. A tile with no price for two
   minutes in market hours fades and says how old its price is.
 
@@ -76,16 +91,19 @@ instrument, the option replay, grade A by half-year, the volatility sensitivity 
 - Price and move, bias, **grade A/B/C** and state, rank by strength, and its weight in each index with the points
   it added or took away today.
 - One sentence that says what to do, e.g. *"0.32% from 5m demand 787.80-789.40. Wait for the pullback;
-  stop 787.64, target 794.20 (1:2.7)."*
+  stop 787.64, target 792.92 (2R, as tested); next level 794.20 (1:2.7)."* The target is always the fixed 2R
+  the backtest measured; the next structural level is shown as context.
 - **Notices** when they apply: an event today (the backtest never saw event days), the option expiring today
-  (gamma and the pin strike), a thin option (spread above your limit), and a breadth note when the trade runs
-  against most of the market (context only: breadth does not change the grade).
+  (gamma and the pin strike), a thin option (spread above your limit), a liquidity flag (turnover under ₹100
+  crore a day, or a tick of 2 bps or more of the price: information only, the backtest did not test it), and a
+  breadth note when the trade runs against most of the market (context only: breadth does not change the grade).
 - **After costs**: costs in R and the expected result for options, futures and cash, with your instrument marked.
   Expected = the grade's measured edge less this plan's costs; the footnote gives the edge's standard error, the
   stop width in bps and how much one point of implied volatility moves the option. Labelled an estimate
-  everywhere.
-- **Plan**: a price ladder (stop, zone, entry, now, T1, T2) and the numbers (risk in % and bps, R:R, VWAP, day
-  range, zone quality, CE or PE); **Why grade X**: which checks pass, with what each grade measured.
+  everywhere. The badge reads *Negative after costs*, *No clear edge after costs* (zero to +0.03R, within the
+  margin of error) or, only above that, *Covers costs here (est., unproven)*.
+- **Plan**: a price ladder (stop, zone, entry, now, the 2R target, the next level) and the numbers (the 2R
+  target, the next level and how many R away it is, risk in % and bps, VWAP, day range, zone quality, CE or PE); **Why grade X**: which checks pass, with what each grade measured.
 - **In option terms**: the nearest-to-the-money and one-out contracts priced at the plan's entry, stop and target,
   with spread, risk per lot and costs in R (see *Option overlay*). **Index impact**: what the stock reaching its
   target or stop would do to each index it is in, in points (see *Stock to index*).
@@ -114,7 +132,7 @@ priority rules (see *Priority updates*), so by default only critical and high al
 
 ## Android app
 
-<img src="docs/phone.png" alt="obscan 0.7.0 on a phone (practice data): fitness banner, index tiles, sector chips and the since-the-open chart" width="260" align="right">
+<img src="docs/phone.png" alt="obscan 0.8.0 on a phone (practice data): fitness banner, data line, index tiles, sector chips and the since-the-open chart" width="260" align="right">
 
 **Get the APK.** Either run the *obscan Android APK* workflow from the repository's Actions tab
 (it shows up once the workflow file is on the default branch) and download the artifact, or build
@@ -147,7 +165,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.7.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.8.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -225,7 +243,7 @@ cd orderblock-scanner
 pip install -e .[dev]          # Python 3.11+
 obscan serve                   # simulator until you log in to a broker → http://127.0.0.1:8000
 obscan login upstox            # daily; or use Settings in the UI
-pytest --cov                   # 293 tests, ~98% coverage
+pytest --cov                   # 314 tests, ~98% coverage
 node tests/ui/smoke.cjs        # UI smoke test in a real browser, desktop and phone sizes (needs Playwright)
 ```
 
@@ -305,7 +323,84 @@ the original 16):
 Reproduce: `obscan fetch` the stocks, then `obscan evaluate --dir data --entry close` and
 `obscan calibrate --dir data --live [--target card] [--cost-bps 2] [--json touches.json]`.
 
+### Re-measured for 0.8.0: two-way errors, a tick a fill, cost and volatility sensitivity
+
+The third review asked for errors that allow for a stock's habits as well as a day's market, for the futures
+fill the stock price cannot show, for how the result moves with the spread, and for the option grid to be called
+what it is. Same three samples and live timing as in 0.7.0 below; every alert exits at the fixed 2R target, its
+stop, or the time limit. Standard errors are now clustered **by trading day and by stock** (Cameron, Gelbach and
+Miller: day plus stock minus day-and-stock, never below either one alone).
+
+| Grade A, before costs | Alerts | Mean R | Two-way SE | By day only |
+|---|---|---|---|---|
+| Held-out stocks, design year (Dec 2025 - Dec 2026) | 1,433 | **+0.121R** | ± 0.040 | ± 0.036 |
+| Held-out stocks, earlier year (Dec 2024 - Nov 2025) | 1,289 | +0.172R | ± 0.041 | ± 0.038 |
+| Design stocks, earlier year (Dec 2024 - Nov 2025) | 135 | +0.160R | ± 0.110 | ± 0.110 |
+| Held-out stocks, both years | 2,722 | +0.145R | ± 0.028 | ± 0.026 |
+| **All three pooled** | **2,857** | **+0.146R** | **± 0.027** | ± 0.026 |
+
+Grades B and C: +0.047R ± 0.021 and +0.041R ± 0.012. The pooled +0.146R is the figure the app quotes; the held-out
+design year, the closest thing to the present, is +0.121R.
+
+- **Futures pay a tick a fill.** The plan is judged on the stock's price; a future fills near that level, not at
+  it. The assumption, now stated in `obscan/costs.py`: the future moves with the stock for the minutes a trade
+  lasts (the basis holds), less one tick each way on top of the quoted spread (NSE's price-band ticks, checked
+  against the contract list: 98 of 99 stock futures matched). That adds a median 1.4 bps a round trip (mean 2.1).
+  Nothing else beyond the spread is modelled: a stop that fills several ticks through costs more, in every
+  instrument.
+- **After costs, at three spreads** (spread in bps of the price, paid once a round trip; every alert at its own
+  stop):
+
+  | Instrument | 1 bp | 2 bps | 3 bps |
+  |---|---|---|---|
+  | Futures (₹10 lakh, with the tick) | **−0.246R ± 0.037** | −0.310R ± 0.038 | −0.374R ± 0.040 |
+  | Cash intraday (₹5 lakh) | **−0.204R ± 0.033** | −0.268R ± 0.035 | −0.332R ± 0.037 |
+
+  The futures figure was −0.117R in 0.7.0; the change is the tick (and the two-way error), not new trades.
+- **By stop width, futures with the tick** (all three samples): 0-15 bps −0.70R, 15-25 bps −0.24R, 25-35 bps
+  −0.02R ± 0.05, 35-50 bps −0.02R ± 0.05, over 50 bps +0.02R ± 0.07. The wide stops only break even.
+- **The option grid is a sensitivity analysis, not a measurement.** There are no historical option quotes, so
+  the volatility and the spread are assumed (ATM, nearest monthly expiry, ask in, bid out, charges in, R over the
+  option risk the card shows):
+
+  | Implied volatility | Spread 0.5% | Spread 1% | Spread 2% |
+  |---|---|---|---|
+  | 20% | +0.045R ± 0.034 | −0.012R ± 0.033 | −0.102R ± 0.032 |
+  | 30% | −0.042R ± 0.027 | −0.113R ± 0.026 | −0.220R ± 0.025 |
+
+  No cell is above zero beyond its error. With the volatility changing at random between entry and exit (IV 25%,
+  spread 1%), the mean is −0.067R ± 0.030, −0.058R ± 0.031 and −0.024R ± 0.038 for a typical change of 0.5, 1
+  and 2 points, while the spread of single results grows from 1.20 to 1.79R a trade: noise in the volatility
+  does not rescue the mean. The live record will report option results by the implied volatility at the alert
+  (under 15%, 15-20%, 20-25%, 25-30%, 30% and up), which is the measurement this grid stands in for.
+- **Expiry day.** Of 129 grade-A alerts on a monthly expiry day, 34 trades were still open at the 15:25
+  square-off, 19 of them in the money. The replay sold each at the bid before the close; a stock option held
+  to the close settles by physical delivery, which no number here models. Close before the square-off.
+- **The card's level against the fixed 2R** (paired, same alerts): +0.011R ± 0.024 for the card's first level.
+  No difference, so from 0.8.0 the plan, the tracker and every alert use the tested 2R target; the structural
+  level is shown as *next level*, for context.
+- **Which forward-test outcome to expect.** The registered rules (now with the two-way error) on 2,000
+  bootstrap runs per row: on stock R a true −0.30R stops for futility 96% of the time and −0.15R 47%; a true
+  +0.12R succeeds 28% of the time and is otherwise inconclusive. Drawn like the option replay (IV 25%, spread
+  1%, one point of volatility noise; SD 1.36R a trade):
+
+  | True mean, options | −0.22R | −0.11R | −0.06R | −0.01R | 0 | +0.06R | +0.12R |
+  |---|---|---|---|---|---|---|---|
+  | Futility | 73% | 36% | 18% | 7% | 6% | 2% | 0% |
+  | Success | 0% | 0% | 0% | 1% | 1% | 7% | 21% |
+  | Inconclusive | 27% | 64% | 81% | 92% | 92% | 91% | 79% |
+
+  So if the replay holds (−0.01 to −0.11R), the test most likely ends inconclusive: it is a tripwire for a
+  clear loser, not a way to prove a small edge, and its most likely verdict says nothing either way. That is
+  another reason the advice is *paper only*.
+
+Reproduce: fetch and score the three samples as for 0.7.0 below, then run `python -I scripts/evidence_v08.py` on
+the nine exports (fixed seeds: the volatility noise 11, the bootstrap 7, the simulated option results 13; same
+output on every run).
+
 ### Re-measured for 0.7.0: another year, each alert's own costs, the option itself
+
+*Superseded where 0.8.0 differs: errors are now clustered two ways and futures pay a tick a fill.*
 
 The second review asked whether the held-out result survives **time** as well as other stocks, what each alert
 costs **at its own stop** instead of at a flat rate, and what the **option** does rather than the stock. Three
@@ -358,21 +453,30 @@ target, exit at stop, target, 120 minutes or 15:25), errors clustered by day.
   50 stocks. See *Forward test*.
 
 Reproduce: fetch the three samples with `obscan fetch`, score each three ways with `obscan calibrate --json`,
-then run `python -I scripts/evidence_v07.py` on the nine exports; it prints every number above (fixed seeds, same
-output on every run). Stock lists, dates and the exact commands:
+then run `python -I scripts/evidence_v07.py` from commit 1780b7b on the nine exports; it prints every number above
+(fixed seeds, same output on every run). Stock lists, dates and the exact commands:
 [docs/forward-test-protocol.md](docs/forward-test-protocol.md#reproducing-the-evidence).
 
 ### Forward test
 
 Registered on 13 December 2026, before any live grade-A trade was recorded, and fixed in code
 (`obscan/protocol.py`): every real grade-A plan alert in the instrument you trade, after real costs (with options,
-the quote read moments after the alert and the bid when the plan closed), looked at after 75, 150, 225 and 300
-trades and never in between. It stops for **futility** when even an optimistic bound is below zero, for
-**success** only past a deliberately high bar, and otherwise ends *inconclusive* at 300. Practice data never
-counts. Bootstrapped on the grade-A trades, it stops a true −0.30R strategy 97% of the time and a −0.15R one
-52% of the time; a true +0.12R edge is confirmed only 33% of the time. So it is a tripwire for a loser, not a
-way to prove a winner: **run it on paper**. `/record`, `obscan record` and the Alerts panel show where it stands.
-The full protocol and its reasoning: [docs/forward-test-protocol.md](docs/forward-test-protocol.md).
+the quote read moments after the alert and the bid when the plan closed; futures pay a tick a fill), looked at
+after 75, 150, 225 and 300 trades and never in between. It stops for **futility** when even an optimistic bound is
+below zero, for **success** only past a deliberately high bar, and otherwise ends *inconclusive* at 300. Practice
+data never counts. It is the only check in this project on trades that had not happened when the rules were fixed.
+
+**Amendment 1**, also 13 December 2026 and also before any forward trade: errors clustered by day and by stock;
+every plan exits at the fixed 2R target; with options, if more than **25%** of grade-A trades have no option
+result the test cannot succeed and its last look is *inconclusive* (futility still stops it), and the stock R of
+**all** grade-A trades is reported alongside (intent to treat); results by session hour (13:00-14:00, 14:00-15:00,
+after 15:00) and by implied volatility are reported as description, never as a test.
+
+Bootstrapped on the grade-A trades, it stops a true −0.30R strategy 96% of the time and a −0.15R one 47% of the
+time; a true +0.12R edge is confirmed only 28% of the time. With option results like the replay's it most likely
+ends inconclusive (see *Re-measured for 0.8.0*). So it is a tripwire for a loser, not a way to prove a winner:
+**run it on paper**. `/record`, `obscan record` and the Alerts panel show where it stands. The full protocol and
+its reasoning: [docs/forward-test-protocol.md](docs/forward-test-protocol.md).
 
 ## Setup grade: what the A/B/C means
 
@@ -407,7 +511,7 @@ Mornings were the surprise: touches between 10:00 and 12:00 had about **zero** e
 | C | +0.023R ± 0.025 (n = 2,462) | +0.018R ± 0.024 (n = 2,821) | about 28% |
 
 That was the study at the edge fill. At the live fill on data the rules were not designed on (see *Re-measured
-for 0.7.0* above) an A is worth about **+0.15R**, a B and a C about +0.04R, all before costs. That is still small;
+for 0.8.0* above) an A is worth about **+0.15R**, a B and a C about +0.04R, all before costs. That is still small;
 costs, slippage and option decay come out of it. Rerun it on your own data with
 `obscan calibrate --dir data` (per-check table plus the grade table, split by half; about 50 seconds for a
 year of 16 stocks on a laptop).
@@ -537,8 +641,8 @@ Every alert gets a **tier** and a one-line reason, from fixed rules rather than 
 
 | Tier | What | Why it is there |
 |---|---|---|
-| **critical** | a grade-A plan touch before 15:00 whose own stop leaves a positive estimate after the costs of the instrument you trade | the only alert that might pay after costs (an estimate, unproven) |
-| **high** | other grade-A plan touches (the alert says how much the costs eat), grade-A touches after 15:00, a stopped grade-A plan, a major sweep or PDH/PDL breakout on an index | something you would look at now |
+| **critical** | a grade-A plan touch before 15:00 whose own stop leaves an estimate above **+0.03R** after the costs of the instrument you trade (one standard error of the edge, never less than 0.03R); with options, a contract that is not thin and implied volatility under 25% | the only alert that might pay after costs (an estimate, unproven) |
+| **high** | other grade-A plan touches (the alert says how much the costs eat, or that the estimate is within the margin of error), grade-A touches on a thin option or at 25% IV and up, grade-A touches after 15:00, a stopped grade-A plan, a major sweep or PDH/PDL breakout on an index | something you would look at now |
 | **medium** | a major sweep or breakout on a stock with 5%+ weight in an index; an index CHoCH | context for index options, no tested edge |
 | **low** | grade-B and C plan touches (about +0.04R before costs, far below any cost), zone events on indices, structure breaks, minor levels | context; kept in the list |
 
@@ -597,11 +701,12 @@ the cost estimate per instrument and the priced option), every option entry and 
 and every settings change (key names, never values) is written to `~/.obscan/journal/YYYY-MM-DD.jsonl` (file mode
 600, kept 365 days). Each row carries the layout version (`v`, now 2) and the app version; each session row the
 configuration hash and the index-weights version, so a result can be traced to the exact rules that produced it.
-Each plan alert is followed live with the backtest's rules: stop first, then target (2R unless the plan has one),
-else closed at the lesser of 120 minutes and 15:25. `obscan record [--cost-bps 2]`, `/record`, `GET /api/record`
+Each plan alert is followed live with the backtest's rules: stop first, then the fixed 2R target (the exit the
+backtest measured), else closed at the lesser of 120 minutes and 15:25. `obscan record [--cost-bps 2]`, `/record`, `GET /api/record`
 and the Alerts panel show win rate, average R and a day-clustered error by grade, with a warning until there are
 30 trades, the option results, and the forward test (for options, with how many grade-A trades had no option
-quote and are left out). Practice rows are marked and kept apart from real ones.
+quote, the stock R of all grade-A trades beside it, and results by session hour and by implied volatility at the
+alert). Practice rows are marked and kept apart from real ones.
 
 ## Health, data age and practice mode
 
@@ -616,6 +721,11 @@ quote and are left out). Practice rows are marked and kept apart from real ones.
   history are cached on disk (kept three days), so a restart asks the broker only for today; a stock whose history
   jumps 20% or more overnight (a split or bonus) is cut at the jump so no zone straddles it; the Android app keeps
   broker secrets in the Keystore.
+- **In 0.8.0**: a cut-short or garbled cache file is fetched again instead of stopping the warm-up (the cache holds
+  public market data only and is not encrypted; gzip's checksum catches the damage); splits, bonuses and
+  demergers you enter in the calendar cut the warm-up on their ex-date whatever the size of the move; overnight
+  gaps of 8% or more that were not cut are listed for you to check; each stock carries a liquidity flag
+  (information only); the phone shows the data line at all times.
 - **Calendar**: option expiries are known (holiday shifts aside); results and policy days you enter in Settings
   show on the cards and alerts of the stocks they name (or all of them).
 - **Not done**: missing bars after a reconnect are not backfilled (the gap is shown instead); there is no F&O ban
@@ -654,10 +764,13 @@ on earlier days don't change when later days are added.
 - Option **prices and costs** are now shown (see *Option overlay*). OI confluence is **not**: that includes the
   "long build-up / short covering" tags order-block.com shows, which need futures open-interest subscriptions on
   both brokers.
-- Grades come from trades on the underlying, before costs. Replayed as ATM options, grade A lost −0.01 to −0.22R
-  a trade depending on volatility and spread, and one point of implied volatility is worth about 0.66R: the
-  option's result depends more on IV than on the setup. A grade-A setup is expected to lose on the option unless
-  the stop is wide, the spread tight and IV does not fall.
+- Grades come from trades on the underlying, before costs. Replayed as ATM options at an assumed volatility and
+  spread, grade A came out between +0.05R and −0.22R a trade (−0.01 to −0.11R at a 1% spread), never above zero
+  beyond the margin of error, and one point of implied volatility is worth about 0.66R: the option's result
+  depends more on IV than on the setup. A grade-A setup is expected to lose on the option unless the stop is
+  wide, the spread tight and IV does not fall.
+- On expiry day a quarter of grade-A trades were still open at the square-off, more than half of those in the money. A stock
+  option held to the close settles by physical delivery: close it before then.
 - Index options: the app gives indices no trade plan (see *Indices*), and the index drivers explain a move
   rather than forecast the next one (see *Index drivers*). Their weekly expiries also make time decay
   much faster near expiry, which no grade here accounts for.
@@ -675,7 +788,7 @@ on the same data mostly finds luck. It could come back as a separate tab with wa
 ```
 obscan/
   bars.py structure.py orderblocks.py liquidity.py zones.py scoring.py engine.py   detection (causal)
-  evaluate.py        edge test vs random entries; edge or close fill, costs, day-clustered errors
+  evaluate.py        edge test vs random entries; edge or close fill, costs, errors clustered by day (and stock)
   calibrate.py       which checks separate winning touches, by half; grade table; --live plan touches
   session.py         day open/high/low, VWAP, path from the open
   insights.py        per-stock setup: bias, entry zone, stop, targets, checks, grade, plain-English action
@@ -689,7 +802,7 @@ obscan/
   costs.py           round-trip costs for futures and cash, costs in R, what is left of the edge
   protocol.py        the registered forward test: looks, stopping bounds, what counts
   calendar.py        expiries and user-entered events, per symbol
-  quality.py         corporate-action jumps in the warm-up history
+  quality.py         warm-up cuts (calendar or jump), large overnight gaps, turnover and tick liquidity
   linkage.py         plan -> index points, and the reverse "what it takes" map
   options.py         option overlay: contracts, quotes, Black-Scholes IV, charges, costs in R, liquidity, pin
   optwatch.py        keeps quotes on near plans; records each plan alert's option entry and exit

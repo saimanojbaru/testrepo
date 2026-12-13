@@ -248,6 +248,7 @@ def test_option_text_without_quotes_or_target():
                            "lot": 100, "note": "No implied volatility from this price."}]}
     text = option_text(plan)
     assert "target none" in text and "EXPIRY TODAY" in text and "no bid/ask" in text and "No implied" in text
+    assert "settles by delivery" in text  # a stock option held to the close is physically settled
 
 
 def test_option_route_and_telegram_command():
@@ -333,5 +334,6 @@ def test_desk_reads_open_interest_around_the_money_on_expiry_day():
     assert plan["pin"] is None and today < plan["contracts"][0]["expiry_ts"]  # NIFTY's next expiry is Tuesday
     tuesday = OptionDesk("sim", clock=lambda: expiry_ts("2026-12-15") - 3 * 3600)
     on_expiry = tuesday.plan("NIFTY", "bull", 25930, 25930, 25900, 26000, {"NIFTY"})
-    assert on_expiry["contracts"][0]["expiry_today"] and "EXPIRY TODAY" in option_text(
-        {**on_expiry, "levels": {"entry": 25930, "stop": 25900, "target": 26000, "source": "test"}})
+    text = option_text({**on_expiry, "levels": {"entry": 25930, "stop": 25900, "target": 26000, "source": "test"}})
+    assert on_expiry["contracts"][0]["expiry_today"] and "EXPIRY TODAY" in text
+    assert "delivery" not in text  # index options settle in cash

@@ -98,7 +98,7 @@ def test_commands():
     bot, _clock = make_bot(runtime)
     assert "/zones SYMBOL" in bot.handle_update(message("/help"))
     start = bot.handle_update(message("/start@my_bot"))
-    assert start.startswith("Stock-zone context with a measured negative option expectancy")
+    assert start.startswith("Stock-zone context with a negative option expectancy, estimated")
     assert "obscan commands:" in start
     status = bot.handle_update(message("/status"))
     assert "Feed: idle" in status and "Symbols: 2" in status

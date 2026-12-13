@@ -2,9 +2,10 @@
 
 The engine finds zones; this module turns them into the plan a trader reads in two seconds:
 bias from structure, VWAP and the day's move; the nearest zone on that side as the entry;
-stop beyond the zone (the same rule ``obscan evaluate`` tests); the next liquidity or opposing
-zone as targets; and a short checklist whose items are the ones that separated winners from
-losers on real NSE data (see ``grade_of``).
+stop beyond the zone (the same rule ``obscan evaluate`` tests); a fixed 2R target, the exit every
+measured number used; the next liquidity or opposing zone beyond the entry as context (``targets``:
+the grade's "room" check asks whether the first is at least 2R away); and a short checklist whose
+items are the ones that separated winners from losers on real NSE data (see ``grade_of``).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from .engine import SymbolEngine
+from .evidence import PLAN_RR
 from .models import Direction, LevelState, Trend, Zone
 from .sectors import is_index
 from .timeutil import ist_seconds_of_day
@@ -65,8 +67,9 @@ class Setup:
     zone: Zone | None = None
     entry: float | None = None
     stop: float | None = None
-    targets: tuple[float, ...] = ()
-    rr: float | None = None
+    targets: tuple[float, ...] = ()   # structural levels beyond the entry: context, not the exit
+    rr: float | None = None            # reward:risk to the first of them (the "room" check)
+    target: float | None = None        # the plan's exit: entry +/- PLAN_RR x risk, as tested
     checks: tuple[Check, ...] = ()
     grade: str = "-"
     action: str = ""
@@ -187,7 +190,8 @@ def build_setup(engine: SymbolEngine) -> Setup:
     checks = evidence(direction, zone, price, vwap, min(engine.cfg.timeframes), rr, engine.last_ts)
     dist = zone.distance_pct(price)
     state = "caution" if against else "in_zone" if dist == 0 else "approaching" if dist <= NEAR_PCT else "extended"
-    setup = Setup(**base, state=state, zone=zone, entry=entry, stop=stop, targets=targets, rr=rr,
+    target = entry + PLAN_RR * risk if direction is Direction.BULL else entry - PLAN_RR * risk
+    setup = Setup(**base, state=state, zone=zone, entry=entry, stop=stop, targets=targets, rr=rr, target=target,
                   checks=checks, grade=grade_of(checks), distance_pct=dist)
     return _with_action(setup, against)
 
@@ -237,7 +241,9 @@ def _with_action(s: Setup, against: Zone | None) -> Setup:
     bull = s.bias == "bull"
     side, leg, opt = ("demand", "long", "CE") if bull else ("supply", "short", "PE")
     span = f"{_px(z.bottom)}–{_px(z.top)}"
-    tgt = f"target {_px(s.targets[0])} (1:{s.rr:.1f})" if s.targets and s.rr else "no clear target yet"
+    tgt = f"target {_px(s.target)} (2R, as tested)" if s.target is not None else "no target"
+    if s.targets and s.rr:
+        tgt += f"; next level {_px(s.targets[0])} (1:{s.rr:.1f})"
     if s.state == "caution" and against is not None:
         text = (f"Inside a {against.tf}m {'supply' if bull else 'demand'} zone against the trend. "
                 f"Let it resolve before a {leg}.")

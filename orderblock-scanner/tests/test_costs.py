@@ -1,6 +1,6 @@
 import pytest
 
-from obscan.costs import after_costs, break_even_stop_bps, charges, round_trip_bps, stop_bps
+from obscan.costs import after_costs, break_even_stop_bps, charges, round_trip_bps, slippage_bps, stop_bps, tick_size
 from obscan.evidence import GRADE_EDGE_R
 
 
@@ -37,7 +37,8 @@ def test_after_costs_sets_each_instrument_against_the_stop():
     out = after_costs("A", 1000.0, 997.6, 500_000)  # a 24 bps stop, grade A's typical
     assert out["edge_r"] == GRADE_EDGE_R["A"] and out["stop_bps"] == pytest.approx(24.0)
     fut, cash = out["rows"]["futures"], out["rows"]["cash"]
-    assert fut["cost_r"] == pytest.approx(4.10 / 24, abs=0.002) and fut["net_r"] < 0 and cash["net_r"] < fut["net_r"]
+    # Futures: 4.10 bps of charges and spread, plus a Rs 0.10 tick each way at Rs 1,000 (2 bps).
+    assert fut["cost_r"] == pytest.approx(6.10 / 24, abs=0.002) and fut["net_r"] < 0 and cash["net_r"] < 0
     wide = after_costs("A", 1000.0, 995.0, 500_000)  # a 50 bps stop: costs take far less of the edge
     assert wide["rows"]["futures"]["net_r"] > 0
     priced = after_costs("A", 1000.0, 997.6, 500_000, {"cost_r": 0.4, "label": "X CE", "practice": True})
@@ -59,6 +60,26 @@ def test_instrument_cost_bps_matches_the_cost_rows_and_is_zero_for_options():
     from obscan.costs import instrument_cost_bps
 
     rows = after_costs("A", 100.0, 99.0, 500_000)["rows"]
-    assert instrument_cost_bps("futures", 500_000) == rows["futures"]["cost_bps"]
+    # The futures row adds the tick a fill at the plan's price (Rs 0.01 twice at Rs 100: 2 bps).
+    assert instrument_cost_bps("futures", 500_000) + 2.0 == pytest.approx(rows["futures"]["cost_bps"])
     assert instrument_cost_bps("cash", 500_000) == rows["cash"]["cost_bps"]
     assert instrument_cost_bps("options", 500_000) == 0.0
+
+
+def test_tick_size_follows_the_exchange_price_bands():
+    # NSE's bands, as its contract list shows them for stock futures (98 of 99 matched at their last price).
+    assert tick_size(120.0) == 0.01 and tick_size(249.99) == 0.01
+    assert tick_size(250.0) == 0.05 and tick_size(999.95) == 0.05
+    assert tick_size(1_000.0) == 0.10 and tick_size(4_999.0) == 0.10
+    assert tick_size(5_000.0) == 0.50 and tick_size(10_000.0) == 1.00 and tick_size(25_000.0) == 5.00
+
+
+def test_futures_pay_one_tick_a_fill_beyond_the_quoted_spread():
+    # A Rs 0.10 tick at Rs 2,000, paid going in and coming out: Rs 0.20, 1 bp of the position.
+    assert slippage_bps("futures", 2_000.0) == pytest.approx(1.0)
+    assert slippage_bps("cash", 2_000.0) == 0.0  # cash fills on the price the plan is judged on
+    assert slippage_bps("futures", 0.0) == 0.0
+    rows = after_costs("A", 2_000.0, 1_990.0, 500_000)["rows"]  # a 50 bps stop
+    assert rows["futures"]["cost_bps"] == pytest.approx(round_trip_bps("futures", 1_000_000) + 1.0, abs=0.01)
+    assert rows["cash"]["cost_bps"] == pytest.approx(round_trip_bps("cash", 500_000), abs=0.01)
+    assert "tick" in rows["futures"]["basis"]

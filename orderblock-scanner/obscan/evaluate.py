@@ -125,7 +125,7 @@ class EvalReport:
         }
 
 
-def clustered_se(values: list[float], clusters: list[int] | None) -> float:
+def clustered_se(values: list[float], clusters: list[int] | list[str] | None) -> float:
     """Standard error of the mean; with ``clusters``, robust to correlation inside a cluster."""
     n = len(values)
     if n < 2:
@@ -133,13 +133,26 @@ def clustered_se(values: list[float], clusters: list[int] | None) -> float:
     mean = sum(values) / n
     if clusters is None:
         return math.sqrt(sum((v - mean) ** 2 for v in values) / (n - 1) / n)
-    sums: dict[int, float] = defaultdict(float)
+    sums: dict[int | str, float] = defaultdict(float)
     for v, c in zip(values, clusters, strict=True):
         sums[c] += v - mean
     g = len(sums)
     if g < 2:
         return 0.0
     return math.sqrt(sum(x * x for x in sums.values()) * g / (g - 1)) / n
+
+
+def two_way_se(values: list[float], days: list[int], stocks: list[str]) -> float:
+    """Standard error of the mean clustered by trading day and by stock (Cameron, Gelbach and Miller):
+    the day and the stock variances, less the day-by-stock one counted twice. Never below either
+    one-way error: a stock's habits and a day's market both repeat across trades."""
+    if len(values) < 2:
+        return 0.0
+    cells = [f"{d}|{s}" for d, s in zip(days, stocks, strict=True)]
+    v_day = clustered_se(values, days) ** 2
+    v_stock = clustered_se(values, stocks) ** 2
+    v_cell = clustered_se(values, cells) ** 2
+    return math.sqrt(max(v_day + v_stock - v_cell, v_day, v_stock))
 
 
 def summarize(label: str, rs: list[float], days: list[int] | None = None) -> Summary:

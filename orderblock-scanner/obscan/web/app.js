@@ -409,34 +409,79 @@ async function loadEvidence() {
   if (!res.ok) return;
   evidence = res.body;
   setContext({ evidence });
+  market.margin = evidence.margin_r ?? market.margin;
   $("fitnessText").textContent = minus(evidence.fitness);
   $("fitnessBadge").textContent = evidence.badge;
   renderCards();
 }
 
+const pct = (x) => `${Math.round(x * 100)}%`;
+const seCell = (se) => `±${se.toFixed(3)}`;
+const table = (head, rows) => `<table class="ev-table"><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows}</table>`;
+
+/** The evidence screen. Stock results are measurements; anything for an option, a future or a cash trade
+ *  is an estimate (costs, fills and volatility are assumed), and every recommendation follows from them. */
 function evidenceHtml(ev) {
-  const g = ev.grades.map((r) => `<tr class="${r.grade === "A" ? "em" : ""}"><td>Grade ${r.grade}</td><td>${r.n.toLocaleString("en-IN")}</td>`
-    + `<td>${fmtR(r.edge_r)}</td><td>±${r.se.toFixed(3)}</td></tr>`).join("");
-  const net = ev.net.map((r) => `<tr><td>${r.instrument === "cash" ? "Cash intraday" : "Futures"}</td><td>${fmtR(r.mean_r)}</td>`
-    + `<td>±${r.se.toFixed(3)}</td></tr>`).join("");
-  const opt = ev.options.map((r) => `<tr><td>ATM, IV ${r.iv_pct}%, spread ${r.spread_pct}% of premium</td><td>${fmtR(r.mean_r)}</td>`
-    + `<td>±${r.se.toFixed(3)}</td></tr>`).join("");
+  const g = ev.grades.map((r) => `<tr class="${r.grade === "A" ? "em" : ""}"><td>Grade ${r.grade}</td>`
+    + `<td>${r.n.toLocaleString("en-IN")}</td><td>${fmtR(r.edge_r)}</td><td>${seCell(r.se)}</td></tr>`).join("");
+  const samples = (ev.samples || []).map((r) => `<tr><td>${esc(r.label)}</td><td>${r.n.toLocaleString("en-IN")}</td>`
+    + `<td>${fmtR(r.edge_r)}</td><td>${seCell(r.se)}</td></tr>`).join("");
+  const name = (k) => (k === "cash" ? "Cash intraday" : "Futures");
+  const sens = (ev.sensitivity || []).map((r) => `<tr><td>${name(r.instrument)}</td><td>${r.spread_bps} bp</td>`
+    + `<td>${fmtR(r.mean_r)}</td><td>${seCell(r.se)}</td></tr>`).join("");
+  const opt = ev.options.map((r) => `<tr><td>IV ${r.iv_pct}%</td><td>${r.spread_pct}% of premium</td>`
+    + `<td>${fmtR(r.mean_r)}</td><td>${seCell(r.se)}</td></tr>`).join("");
+  const noise = (ev.iv_noise || []).map((r) => `<tr><td>${r.sd_points} point${r.sd_points === 1 ? "" : "s"}</td>`
+    + `<td>${fmtR(r.mean_r)}</td><td>${seCell(r.se)}</td><td>${r.sd_r.toFixed(2)}R</td></tr>`).join("");
+  const oc = (ev.oc_options || []).map((r) => `<tr><td>${fmtR(r.mean_r)}</td><td>${pct(r.futility)}</td>`
+    + `<td>${pct(r.success)}</td><td>${pct(r.inconclusive)}</td></tr>`).join("");
   const halves = ev.halves.map((h) => `<tr><td>${esc(h.period)}</td><td>${fmtR(h.edge_r)}</td></tr>`).join("");
+  const cv = ev.card_vs_2r;
+  const ex = ev.expiry_square_off;
   const pr = ev.protocol;
   return `<div class="ev"><p class="ev-lead">${esc(minus(ev.fitness))}</p>
-    <h3>Before costs, by grade</h3><table class="ev-table"><tr><th>Grade</th><th>Alerts</th><th>Mean R</th><th>SE</th></tr>${g}</table>
-    <p>${esc(ev.source)}. Standard errors are clustered by trading day.</p>
-    <h3>Grade A after costs, every alert at its own stop</h3><table class="ev-table"><tr><th>Instrument</th><th>Mean R</th><th>SE</th></tr>${net}</table>
-    <h3>Grade A as an option trade (replayed on the real price paths)</h3><table class="ev-table"><tr><th>Assumption</th><th>Mean R</th><th>SE</th></tr>${opt}</table>
+    <h3>Before costs, by grade (measured on the stock)</h3>
+    ${table(["Grade", "Alerts", "Mean R", "SE"], g)}
+    <p>${esc(ev.source)}. Standard errors are clustered by trading day and by stock. Every figure is for the plan the
+      app shows: a fixed ${ev.plan_rr}R target, the stop, or the time limit.</p>
+    <h3>Grade A, sample by sample</h3>
+    ${table(["Sample", "Alerts", "Mean R", "SE"], samples)}
+    <p>The held-out stocks in the design year, the sample closest to today, made the least. None of these samples is
+      a forward test: all of it is history that existed when the rules were fixed.</p>
+    <h3>Grade A after costs, every alert at its own stop (estimates)</h3>
+    ${table(["Instrument", "Spread", "Mean R", "SE"], sens)}
+    <p>Charges by formula, the spread paid once a round trip, and for futures one tick a fill. Futures are judged on the
+      stock's price: the assumption is that the future moves with the stock for the minutes a trade lasts. Nothing
+      beyond the spread is modelled; a stop that fills through in a fast market costs more. The median grade-A stop is
+      ${ev.median_stop_bps} bps: costs are a fixed number of bps, so they take more R the tighter the stop. Stops of
+      25 bps and wider only reach break-even, and none clears it beyond the margin of error.</p>
+    <h3>Grade A as an option trade: a sensitivity grid, not a measurement</h3>
+    ${table(["Volatility", "Spread", "Mean R", "SE"], opt)}
+    <p>The ATM option of the nearest monthly expiry, bought at the ask and sold at the bid along each trade's real price
+      path. There are no historical option quotes, so volatility and spread are assumed. With volatility changing at
+      random between entry and exit (IV 25%, 1% spread):</p>
+    ${table(["Volatility noise", "Mean R", "SE", "SD a trade"], noise)}
     <p>One point of implied volatility moves a grade-A option trade by about ${ev.vol_point_r.toFixed(2)}R (median), more
-      than the whole edge, so the option result is mostly a bet on volatility. The median grade-A stop is
-      ${ev.median_stop_bps} bps; only stops wider than about 25-35 bps get near break-even in futures.</p>
-    <h3>Grade A by half-year</h3><table class="ev-table"><tr><th>Period</th><th>Mean R</th></tr>${halves}</table>
-    <h3>Forward test</h3>
-    <p>Registered ${esc(pr.registered)}, before any live trade: grade-A trades in your instrument (${esc(ev.instrument)}),
-      after real costs, judged at ${pr.looks.join(", ")} trades. It stops early for futility when the upper bound
-      falls below zero. ${ev.trades_to_confirm} trades would be needed to tell +0.12R from zero, so a positive verdict is
-      unlikely within the test even if the edge is real: run it on paper; it can only catch a clear loser.</p>
+      than the whole edge: the option result is mostly a bet on volatility.${ex ? ` On expiry day ${ex.open} of
+      ${ex.trades} grade-A trades were still open at the square-off, ${ex.in_the_money} of them in the money: the
+      replay sold them before the close; held, a stock option settles by delivery.` : ""}</p>
+    ${cv ? `<h3>The card's level vs the tested 2R</h3>
+    <p>Exiting at the card's first structural level instead of 2R changed the result by ${fmtR(cv.diff_r)} ${seCell(cv.se)}
+      over ${cv.n.toLocaleString("en-IN")} paired alerts: no measurable difference. The plan exits at 2R, as tested; the
+      structural level is shown as context.</p>` : ""}
+    <h3>Grade A by half-year</h3>${table(["Period", "Mean R"], halves)}
+    <h3>Forward test: the only truly forward check</h3>
+    <p>Registered ${esc(pr.registered)} (amended ${esc(pr.amended || pr.registered)}), before any forward trade:
+      grade-A trades in your instrument (${esc(ev.instrument)}), after real costs, judged at ${pr.looks.join(", ")}
+      trades with errors clustered by day and stock. Option trades with no quote count against coverage: above
+      ${pct(pr.max_missing ?? 0.25)} missing, the test cannot succeed and ends inconclusive. Stock R of every grade-A
+      trade is reported alongside (intent to treat), and results by session hour and by implied volatility are
+      descriptive only.</p>
+    <p>If the option replay is right (−0.01R to −0.11R), the test most likely ends <b>inconclusive</b>: it reaches
+      futility only 7-36% of the time and can almost never succeed. Simulated outcomes of the registered rules:</p>
+    ${table(["True mean", "Futility", "Success", "Inconclusive"], oc)}
+    <p>${ev.trades_to_confirm} trades would be needed to tell +0.12R from zero. Run it on paper: it can catch a clear
+      loser, and it cannot prove a small edge.</p>
     <p><b>Now:</b> ${esc(pr.text)}</p></div>`;
 }
 
@@ -465,7 +510,19 @@ async function loadHealth() {
   btn.className = `status-chip health ${level}`;
   $("healthText").textContent = text;
   btn.title = problems.length ? problems.map((p) => p[1]).join(" · ") : "Feed, clock and prices look fine";
+  $("dataLine").className = `data-line ${level}`;
+  $("dataLineText").textContent = dataLine(health, level === "ok" ? "Data OK" : text);
   if ($("health").open) $("hlBody").innerHTML = healthHtml(health);
+}
+
+/** The phone's one-line data-quality summary: always on screen, under the top bar. */
+function dataLine(h, head) {
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const parts = [head, `${plural(h.gaps_last_30m || 0, "gap")} in 30 min`,
+    `${plural(h.cuts_today || 0, "corporate-action cut")} today`];
+  if (h.large_gaps?.length) parts.push(`${plural(h.large_gaps.length, "large gap")} to check`);
+  if (h.stale?.length) parts.push(`${h.stale.length} stale`);
+  return parts.join(" · ");
 }
 
 function healthHtml(h) {
@@ -477,7 +534,9 @@ function healthHtml(h) {
     ["Exchange clock", skew],
     ["Stale prices", h.stale?.length ? esc(h.stale.join(", ")) : "none"],
     ["Gaps, last hour", h.gaps_last_hour ? h.gaps.map((g) => `${esc(g.symbol)} ${g.minutes} min`).join(", ") : "none"],
+    ["Gaps, last 30 min", String(h.gaps_last_30m ?? 0)],
     ["Corporate actions", h.price_jumps?.length ? h.price_jumps.map(esc).join("<br>") : "none found in the warm-up"],
+    ["Large gaps (not cut)", h.large_gaps?.length ? h.large_gaps.map(esc).join("<br>") : "none"],
     ["History cache", h.history_cache ? `${h.history_cache.hits} days from disk, ${h.history_cache.misses} fetched` : "off"],
     ["Option watch", h.option_watch ? `${h.option_watch.priced} plans priced${h.option_watch.practice ? " (practice)" : ""}` : "off"],
     ["Open plans", String(h.open_plans)],
@@ -536,6 +595,7 @@ function wireControls() {
   $("evidenceBtn").addEventListener("click", openEvidence);
   $("evClose").addEventListener("click", () => $("evidence").close());
   $("healthBtn").addEventListener("click", openHealth);
+  $("dataLine").addEventListener("click", openHealth);
   $("hlClose").addEventListener("click", () => $("health").close());
 }
 

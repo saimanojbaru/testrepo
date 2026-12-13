@@ -45,10 +45,17 @@ def test_dispatch_read_routes():
         assert meta["symbols"] == ["AAA", "BBB"] and meta["feed_error"] is None
         assert meta["version"] == __version__
         evidence = await controller.dispatch("GET", "/api/evidence")
-        assert evidence["fitness"].startswith("Stock-zone context with a measured negative option expectancy")
+        assert evidence["fitness"].startswith("Stock-zone context with a negative option expectancy, estimated")
+        assert "Do not trade it with money" in evidence["fitness"]
         assert evidence["badge"] == FITNESS_BADGE and evidence["instrument"] == "options"
         assert [g["grade"] for g in evidence["grades"]] == ["A", "B", "C"]
-        assert all(r["mean_r"] < 0 for r in evidence["net"] + evidence["options"])  # negative after costs
+        assert all(r["mean_r"] < 0 for r in evidence["net"])  # negative after costs, every stop pooled
+        assert all(r["mean_r"] < 0 for r in evidence["options"] if r["spread_pct"] >= 1)
+        assert {r["spread_pct"] for r in evidence["options"]} == {0.5, 1, 2}  # a sensitivity grid, not a quote
+        assert [s["label"] for s in evidence["samples"]][0].startswith("Held-out stocks, design year")
+        assert {r["spread_bps"] for r in evidence["sensitivity"]} == {1, 2, 3}
+        assert len(evidence["iv_noise"]) == 3 and evidence["oc_options"][0]["mean_r"] < 0
+        assert evidence["plan_rr"] == 2.0 and evidence["card_vs_2r"]["n"] > 0
         assert evidence["protocol"]["registered"] == "2026-12-13" and evidence["protocol"]["n"] == 0
         assert (await controller.dispatch("GET", "/api/hello"))["type"] == "hello"
         rows = (await controller.dispatch("GET", "/api/overview?min_score=10"))["rows"]
@@ -262,6 +269,9 @@ def test_priority_journal_and_record_routes(tmp_path):
             assert set(a["checks"]) == {"time", "tf_low", "vwap", "room", "fresh"} and a["risk_bps"] > 0
             assert set(a["costs"]["rows"]) >= {"futures", "cash"} and a["direction"] in ("bull", "bear")
             assert a["events"] == []  # no events entered
+            risk = abs(a["entry"] - a["stop"])  # the plan's exit is the tested 2R
+            assert a["target"] == pytest.approx(a["entry"] + (2 if a["direction"] == "bull" else -2) * risk)
+            assert "(2R, as tested)" in a["plan"] and isinstance(a["levels"], list)
         rec = await controller.dispatch("GET", "/api/record")
         assert set(rec) == {"record", "practice", "other_kind", "options", "practice_options", "open", "protocol",
                             "instrument"}
@@ -271,6 +281,7 @@ def test_priority_journal_and_record_routes(tmp_path):
         assert health["practice"] and health["journal"] and health["channels"] == ["phone"]
         assert len(health["config_hash"]) == 12 and health["weights_version"] and health["schema"] == 2
         assert "gaps_last_hour" in health and "clock_skew_sec" in health
+        assert health["gaps_last_30m"] == 0 and health["cuts_today"] == 0 and isinstance(health["large_gaps"], list)
         assert health["price_jumps"] == [] and health["history_cache"] is None  # the simulator has no cache
         days = (await controller.dispatch("GET", "/api/journal"))["days"]
         assert days

@@ -125,6 +125,15 @@ button.status-chip.bad { color: var(--down-ink); border-color: rgba(242, 54, 69,
 #bUpBar { background: var(--up); } #bDownBar { background: var(--down); margin-left: auto; }
 .bar-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 
+/* ----- data quality: one line on the phone, always (the desktop shows it in the top bar's chip) ----- */
+.data-line { display: none; align-items: center; gap: 6px; width: 100%; padding: 4px 12px; border: 0;
+  border-bottom: 1px solid var(--line); background: var(--s1); color: var(--ink-2); font: inherit; font-size: 11.5px;
+  text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.data-line .ico { width: 13px; height: 13px; flex: none; color: var(--up); }
+.data-line span { overflow: hidden; text-overflow: ellipsis; }
+.data-line.warn .ico { color: var(--warn); } .data-line.warn { color: var(--warn); }
+.data-line.bad .ico { color: var(--down); } .data-line.bad { color: var(--down-ink); }
+
 /* ----- fitness statement: page one, always ----- */
 .fitness { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: #15130e;
   border-bottom: 1px solid rgba(240, 169, 46, .22); font-size: 12.5px; min-width: 0; }
@@ -355,6 +364,7 @@ body.warming .tiles:empty::before, body.warming .picks:empty::before { content: 
 .l-mark.stop::before { background: var(--down); } .l-mark.stop b { color: var(--down-ink); }
 .l-mark.entry::before { background: var(--accent); } .l-mark.entry b { color: var(--accent-ink); }
 .l-mark.tgt::before { background: var(--up); } .l-mark.tgt b { color: var(--up-ink); }
+.l-mark.lvl b { color: var(--ink-2); font-weight: 500; }
 .l-mark.now::before { width: 10px; height: 10px; left: calc(50% - 5px); border-radius: 50%; background: var(--ink);
   box-shadow: 0 0 0 3px var(--s1); }
 .l-mark.l-text::before { content: none; }
@@ -514,7 +524,8 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
 
 /* ----- phone ----- */
 @media (max-width: 900px) {
-  body { grid-template-rows: auto auto 1fr; }
+  body { grid-template-rows: auto auto auto 1fr; }
+  .data-line { display: flex; }
   footer { display: none; }
   .appbar { gap: 10px; height: 48px; padding-left: 12px; padding-right: 8px; }
   .brand, .session-label, #healthText, .breadth .b-bar { display: none; }

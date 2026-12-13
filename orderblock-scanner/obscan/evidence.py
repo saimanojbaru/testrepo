@@ -1,81 +1,126 @@
 """The measured numbers the app quotes, kept in one place with where each one came from.
 
-Every figure here comes from a run anyone can repeat (README, "Reproduce"). When a study
-changes one, it changes here, and every screen, alert and Telegram reply that cites it follows.
-Screens must show these as *measurements on the stock*, and anything derived from them for an
-option or a future as an *estimate*.
+Every figure here comes from a run anyone can repeat (README, "Reproduce";
+``scripts/evidence_v08.py``). When a study changes one, it changes here, and every screen, alert
+and Telegram reply that cites it follows. Screens must show the stock results as *measurements*,
+and anything derived from them for an option, a future or a cash trade as an *estimate*: costs,
+fills and (for options) volatility are assumed, not observed.
 
 All results use live timing: the plan as the app shows it, entered at the close of the minute
 that touched the zone, the bias filter and entry-zone choice applied, fixed 2R target, exit at
-the stop, the target, 120 minutes or 15:25. Standard errors are clustered by trading day. The
-samples are all data the rules were not designed on:
+the stop, the target, 120 minutes or 15:25. Standard errors are clustered two ways, by trading
+day and by stock: a day's market and a stock's habits both repeat across trades. The samples
+are all data the rules were not designed on:
 
 * 102 held-out stocks, Dec 2025 - Dec 2026 (other stocks, the design year);
 * the same 102 stocks, Dec 2024 - Nov 2025 (other stocks, an earlier year);
 * the 16 design stocks, Dec 2024 - Nov 2025 (the same stocks, an earlier year).
+
+None of this is a forward test: every sample is history that existed when the rules were fixed.
+The forward test (``obscan.protocol``) is the only truly forward check.
 """
 
 from __future__ import annotations
 
 # Mean trade R per plan touch, before any costs, the three samples pooled.
 GRADE_EDGE_R = {"A": 0.146, "B": 0.047, "C": 0.041}
-GRADE_EDGE_SE = {"A": 0.026, "B": 0.021, "C": 0.012}
+GRADE_EDGE_SE = {"A": 0.027, "B": 0.021, "C": 0.012}
 GRADE_N = {"A": 2857, "B": 4551, "C": 12290}
 EDGE_SOURCE = ("2,857 grade-A alerts on stocks or years the rules were not designed on (Dec 2024 - Dec 2026), "
                "entry at the alert bar's close, 2R target, before costs")
+
+# Grade A in each sample on its own (label, mean, SE, n). The pooled +0.146R leans on the earlier year;
+# the held-out stocks in the design year, the closest thing to the app's present, made +0.121R.
+GRADE_A_SAMPLES = (("Held-out stocks, design year (Dec 2025 - Dec 2026)", 0.121, 0.040, 1433),
+                   ("Held-out stocks, earlier year (Dec 2024 - Nov 2025)", 0.172, 0.041, 1289),
+                   ("Design stocks, earlier year (Dec 2024 - Nov 2025)", 0.160, 0.110, 135),
+                   ("Held-out stocks, both years", 0.145, 0.028, 2722))
 
 # Grade A in each half-year of the two 102-stock samples: the edge moves a lot from period to period.
 GRADE_A_HALVES = (("Dec 2024 - May 2025", 0.252), ("Jun - Nov 2025", 0.045),
                   ("Dec 2025 - May 2026", 0.108), ("Jun - Dec 2026", 0.138))
 
+# An estimate after costs counts as positive only above one standard error of grade A's edge, and never
+# below 0.03R. The critical tier and the card's after-costs badge use this same line.
+MARGIN_FLOOR_R = 0.03
+EDGE_MARGIN_R = max(GRADE_EDGE_SE["A"], MARGIN_FLOOR_R)
+
 # Grade A after costs, every alert at its own stop (cost in R = round trip in bps / stop in bps):
-# futures at Rs 10 lakh a lot (4.1 bps), cash intraday at Rs 5 lakh (5.5 bps). (mean, SE)
-GRADE_A_NET = {"futures": (-0.117, 0.029), "cash": (-0.204, 0.031)}
+# futures at Rs 10 lakh a lot (4.1 bps with a 1 bp spread, plus a tick a fill: median 1.4 bps a
+# round trip), cash intraday at Rs 5 lakh (5.5 bps). Estimates: the costs are a model. (mean, SE)
+GRADE_A_NET = {"futures": (-0.246, 0.037), "cash": (-0.204, 0.033)}
+# The same at wider spreads, in bps of the price, paid once a round trip: (instrument, spread, mean, SE).
+COST_SENSITIVITY = (("futures", 1, -0.246, 0.037), ("futures", 2, -0.310, 0.038), ("futures", 3, -0.374, 0.040),
+                    ("cash", 1, -0.204, 0.033), ("cash", 2, -0.268, 0.035), ("cash", 3, -0.332, 0.037))
 
 # The option replay: the ATM call or put of the nearest monthly expiry, bought at the ask and sold at
 # the bid along each grade-A trade's real price path, Black-Scholes at a fixed volatility, charges in.
-# Keys: implied volatility and spread as a share of the premium. (mean R over the card's option risk, SE)
-OPTION_REPLAY = {"iv20_spread1": (-0.012, 0.032), "iv30_spread1": (-0.113, 0.025),
-                 "iv20_spread2": (-0.102, 0.031), "iv30_spread2": (-0.220, 0.024)}
+# The volatility levels and spreads are a sensitivity grid, assumed, not measured: there are no
+# historical option quotes. (IV %, spread % of the premium, mean R over the card's option risk, SE)
+OPTION_REPLAY = ((20, 0.5, 0.045, 0.034), (20, 1, -0.012, 0.033), (20, 2, -0.102, 0.032),
+                 (30, 0.5, -0.042, 0.027), (30, 1, -0.113, 0.026), (30, 2, -0.220, 0.025))
+# Volatility that changes at random between entry and exit (IV 25%, spread 1%): (SD in points, mean, SE,
+# SD of R a trade). The mean stays at or below zero; the spread of single results grows.
+IV_NOISE = ((0.5, -0.067, 0.030, 1.20), (1, -0.058, 0.031, 1.36), (2, -0.024, 0.038, 1.79))
 # One point of implied volatility in R of a grade-A plan, ATM at 25% volatility (quartiles 0.39-1.08).
 VOL_POINT_R_MEDIAN = 0.66
+# Expiry day: of 129 grade-A trades, 34 were open at the square-off, 19 of them in the money. The replay
+# sold each at the bid before the close; a stock option held to the close settles by delivery.
+EXPIRY_SQUARE_OFF = (34, 129, 19)
+
+# The card's first structural target against the fixed 2R, same grade-A alerts: (card - 2R, SE, pairs).
+CARD_VS_2R = (0.011, 0.024, 2776)
 
 # Grade A's median stop distance in basis points of price, and how often it fires.
 GRADE_A_MEDIAN_STOP_BPS = 23.3
 GRADE_A_PER_STOCK_DAY = 0.052
+
+# Every number here is for a plan that exits at a fixed 2R target, its stop, or the time limit.
+PLAN_RR = 2.0
 
 # Grade-A alerts from this IST minute on lasted a median 6 minutes before the square-off time-out.
 LATE_MIN = 15 * 60
 
 # Trades a forward test needs to tell +0.12R from zero (80% power, two-sided 5%, SD of R 1.25).
 TRADES_TO_CONFIRM_A = 853
+# The registered protocol run on option results drawn like the replay's (IV 25%, spread 1%, volatility
+# noise of one point: SD 1.36R a trade), 2,000 runs a row: (true mean R, futility, success, inconclusive).
+OC_OPTIONS = ((-0.22, 0.726, 0.000, 0.274), (-0.11, 0.357, 0.000, 0.643), (-0.06, 0.185, 0.002, 0.814),
+              (-0.01, 0.074, 0.008, 0.918), (0.00, 0.062, 0.013, 0.924), (0.06, 0.019, 0.068, 0.913),
+              (0.12, 0.005, 0.209, 0.786))
 
 
 def edge_of(grade: str | None) -> float | None:
     return GRADE_EDGE_R.get(grade or "")
 
+
 # What the app is fit for, in one statement: the first line of the README, the audit pack, the app's
-# first screen and the Telegram bot's /start. Kept here so every place says the same thing.
-FITNESS_BADGE = "Negative expectancy after costs (estimate)"
-FITNESS = ("Stock-zone context with a measured negative option expectancy. Grade-A setups made "
-           f"+{GRADE_EDGE_R['A']:.2f}R a trade before costs on stocks and years the rules were not designed on; "
-           "at typical stops every way of trading them costs more than that "
-           "(options about -0.01 to -0.11R at a 1% spread, "
-           f"futures {GRADE_A_NET['futures'][0]:+.2f}R, cash {GRADE_A_NET['cash'][0]:+.2f}R after costs). "
-           "Use it on paper until the forward test decides.")
+# first screen and the Telegram bot's /start. Kept here so every place says the same thing. The advice
+# follows the measurement: no way of trading grade A is above zero after costs, so it is not traded.
+FITNESS_BADGE = "Paper only: negative after costs (estimate)"
+FITNESS = ("Stock-zone context with a negative option expectancy, estimated from real price paths at an assumed "
+           "volatility and spread. Do not trade it with money: use it on paper until the forward test decides. "
+           f"Grade-A setups made +{GRADE_EDGE_R['A']:.2f}R a trade before costs on stocks and years the rules were "
+           "not designed on; after costs no way of trading them is above zero beyond the margin of error "
+           "(estimates: options -0.11 to -0.01R at a 1% spread of the premium, -0.04 to +0.05R at 0.5%; "
+           f"futures {GRADE_A_NET['futures'][0]:+.2f}R; cash {GRADE_A_NET['cash'][0]:+.2f}R).")
 
 
 def evidence_payload() -> dict[str, object]:
     """The measured numbers, shaped for a screen: every figure with its standard error and sample."""
-    options = []
-    for key, (mean, se) in OPTION_REPLAY.items():
-        iv, spread = key.split("_")
-        options.append({"iv_pct": int(iv[2:]), "spread_pct": int(spread[6:]), "mean_r": mean, "se": se})
     return {
-        "fitness": FITNESS, "badge": FITNESS_BADGE, "source": EDGE_SOURCE,
+        "fitness": FITNESS, "badge": FITNESS_BADGE, "source": EDGE_SOURCE, "plan_rr": PLAN_RR,
+        "margin_r": EDGE_MARGIN_R,
         "grades": [{"grade": g, "edge_r": GRADE_EDGE_R[g], "se": GRADE_EDGE_SE[g], "n": GRADE_N[g]} for g in "ABC"],
+        "samples": [{"label": lab, "edge_r": m, "se": se, "n": n} for lab, m, se, n in GRADE_A_SAMPLES],
         "halves": [{"period": p, "edge_r": r} for p, r in GRADE_A_HALVES],
         "net": [{"instrument": k, "mean_r": m, "se": s} for k, (m, s) in GRADE_A_NET.items()],
-        "options": options, "vol_point_r": VOL_POINT_R_MEDIAN, "median_stop_bps": GRADE_A_MEDIAN_STOP_BPS,
+        "sensitivity": [{"instrument": k, "spread_bps": b, "mean_r": m, "se": s} for k, b, m, s in COST_SENSITIVITY],
+        "options": [{"iv_pct": iv, "spread_pct": sp, "mean_r": m, "se": s} for iv, sp, m, s in OPTION_REPLAY],
+        "iv_noise": [{"sd_points": sd, "mean_r": m, "se": s, "sd_r": spread} for sd, m, s, spread in IV_NOISE],
+        "vol_point_r": VOL_POINT_R_MEDIAN, "median_stop_bps": GRADE_A_MEDIAN_STOP_BPS,
+        "expiry_square_off": dict(zip(("open", "trades", "in_the_money"), EXPIRY_SQUARE_OFF, strict=True)),
+        "card_vs_2r": dict(zip(("diff_r", "se", "n"), CARD_VS_2R, strict=True)),
         "per_stock_day": GRADE_A_PER_STOCK_DAY, "trades_to_confirm": TRADES_TO_CONFIRM_A,
+        "oc_options": [{"mean_r": m, "futility": f, "success": s, "inconclusive": i} for m, f, s, i in OC_OPTIONS],
     }

@@ -1,4 +1,10 @@
-"""The 0.7.0 evidence: every number in ``obscan/evidence.py`` and the README's "Re-measured for 0.7.0".
+"""The 0.8.0 evidence: every number in ``obscan/evidence.py`` and the README's "Re-measured for 0.8.0".
+
+0.7.0's numbers came from ``scripts/evidence_v07.py`` (commit 1780b7b). This version, for the third-pass audit:
+standard errors are clustered by trading day and by stock (``obscan.evaluate.two_way_se``); futures pay a tick a
+fill (``obscan.costs.slippage_bps``); cash and futures are also shown at 2 and 3 bps spreads; the forward test's
+operating characteristics are given at the option replay's own estimates and with option-sized trade-to-trade
+variation; the replay's expiry-day exits are counted.
 
 Inputs (see docs/forward-test-protocol.md, "Reproducing the evidence", for how each is made):
 
@@ -15,11 +21,12 @@ Inputs (see docs/forward-test-protocol.md, "Reproducing the evidence", for how e
   names, ``Nifty 50.csv``, ``Nifty Bank.csv``, ``Nifty Fin Service.csv``, ``NIFTY MID SELECT.csv``, also work);
 * ``--instruments FILE``: Upstox's NSE instrument master (``NSE.json.gz``), for option lot sizes.
 
-Random draws use fixed seeds (11 for the volatility-noise replay, 7 for the protocol bootstrap), so a rerun on the
-same inputs prints the same numbers. Run with ``python -I`` (the inputs are downloads):
+Random draws use fixed seeds (11 for the volatility-noise replay, 7 for the protocol bootstrap, 13 for the simulated
+option results), so a rerun on the same inputs prints the same numbers. Run with ``python -I`` (the inputs are
+downloads):
 
-    python -I scripts/evidence_v07.py --exports ev7 --nifty oot/idx/NIFTY.csv --nifty "idx1m/Nifty 50.csv" \\
-        --index-dir idx1m --instruments NSE.json.gz --out ev7/evidence.json > ev7/evidence.txt
+    python -I scripts/evidence_v08.py --exports ev7 --nifty oot/idx/NIFTY.csv --nifty "idx1m/Nifty 50.csv" \\
+        --index-dir idx1m --instruments NSE.json.gz --out ev8/evidence.json > ev8/evidence.txt
 """
 import argparse
 import csv
@@ -35,8 +42,8 @@ from pathlib import Path
 # The obscan package of this checkout, so the numbers come from the code at the same commit (and -I keeps
 # the data folders, which hold downloads, off the import path).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from obscan.costs import charges, round_trip_bps  # noqa: E402
-from obscan.evaluate import clustered_se  # noqa: E402
+from obscan.costs import charges, round_trip_bps, slippage_bps  # noqa: E402
+from obscan.evaluate import clustered_se, two_way_se  # noqa: E402
 from obscan.options import bs_price  # noqa: E402
 from obscan.timeutil import ist_day, ist_seconds_of_day, parse_timestamp  # noqa: E402
 
@@ -49,8 +56,10 @@ ARGS.add_argument("--out", required=True, help="where to write the numbers as JS
 A = ARGS.parse_args()
 NAMES = {"ho": "held-out stocks, Dec 2025-Dec 2026", "oh": "held-out stocks, Dec 2024-Nov 2025",
          "od": "design stocks, Dec 2024-Nov 2025"}
-FUT = round_trip_bps("futures", 1_000_000)
-CASH = round_trip_bps("cash", 500_000)
+VALUE = {"futures": 1_000_000, "cash": 500_000}
+FUT = round_trip_bps("futures", VALUE["futures"])
+CASH = round_trip_bps("cash", VALUE["cash"])
+SPREADS = (1.0, 2.0, 3.0)  # bps of the price, paid once a round trip
 OUT: dict = {"costs_bps": {"futures": round(FUT, 2), "cash": round(CASH, 2)}}
 YEAR = 365.0 * 86400
 
@@ -69,14 +78,25 @@ for p in NAMES:
     if sets["live_fixed"] is not None:
         DATA[p] = sets
 print(f"Datasets: {', '.join(f'{p} ({NAMES[p]})' for p in DATA)}")
-print(f"Round trip: futures {FUT:.2f} bps at Rs 10L, cash intraday {CASH:.2f} bps at Rs 5L (incl. 1 bp spread)\n")
+print(f"Round trip: futures {FUT:.2f} bps at Rs 10L plus a tick a fill, cash intraday {CASH:.2f} bps at Rs 5L "
+      "(both incl. a 1 bp spread)")
+print("Standard errors (±) are clustered by trading day and by stock\n")
 
 
-def stat(vals, days):
+def stat(vals, days, stocks=None):
+    """Mean and standard error: two-way (day and stock) when the stocks are given; ``se_day`` is by day only."""
     n = len(vals)
     if n == 0:
-        return {"n": 0, "mean": None, "se": None}
-    return {"n": n, "mean": round(sum(vals) / n, 4), "se": round(clustered_se(vals, days), 4) if n > 1 else None}
+        return {"n": 0, "mean": None, "se": None, "se_day": None}
+    if n < 2:
+        return {"n": n, "mean": round(vals[0], 4), "se": None, "se_day": None}
+    by_day = clustered_se(vals, days)
+    se = two_way_se(vals, days, stocks) if stocks is not None else by_day
+    return {"n": n, "mean": round(sum(vals) / n, 4), "se": round(se, 4), "se_day": round(by_day, 4)}
+
+
+def stat_of(vals, rows):
+    return stat(vals, [r["day"] for r in rows], [r["symbol"] for r in rows])
 
 
 def fmt(s):
@@ -94,12 +114,17 @@ def halves(rows):
     return [r for r in rows if r["day"] < cut], [r for r in rows if r["day"] >= cut]
 
 
-def net(r, bps):
-    return r["r"] - bps / r["risk_bps"] if r["risk_bps"] > 0 else r["r"]
+def cost_bps(r, instrument, spread=1.0):
+    """One trade's round trip: charges at the default size and the spread, plus futures' tick a fill."""
+    return round_trip_bps(instrument, VALUE[instrument], spread) + slippage_bps(instrument, r["entry"])
+
+
+def net(r, instrument, spread=1.0):
+    return r["r"] - cost_bps(r, instrument, spread) / r["risk_bps"] if r["risk_bps"] > 0 else r["r"]
 
 
 def s_of(rows, f=lambda r: r["r"]):
-    return stat([f(r) for r in rows], [r["day"] for r in rows])
+    return stat_of([f(r) for r in rows], rows)
 
 
 def pooled(kind, grade=None, sets=None):
@@ -127,13 +152,38 @@ for kind in ("live_fixed", "live_card"):
             if p != "all":
                 line += f" halves {fmt(s_of(h1))} {fmt(s_of(h2))}"
             if g == "A":
-                fut = s_of(rows, lambda r: net(r, FUT))
-                cash = s_of(rows, lambda r: net(r, CASH))
+                fut = s_of(rows, lambda r: net(r, "futures"))
+                cash = s_of(rows, lambda r: net(r, "cash"))
                 line += f" net fut {fmt(fut)} net cash {fmt(cash)}"
             print(line)
             OUT["A"][f"{kind}/{p}/{g}"] = {"all": s, "h1": s_of(h1), "h2": s_of(h2),
-                                           "net_fut": s_of(rows, lambda r: net(r, FUT)),
-                                           "net_cash": s_of(rows, lambda r: net(r, CASH))}
+                                           "net_fut": s_of(rows, lambda r: net(r, "futures")),
+                                           "net_cash": s_of(rows, lambda r: net(r, "cash"))}
+print()
+A_ROWS = pooled("live_fixed", "A")
+print("  Grade A by sample (live, fixed 2R), with the by-day-only error for comparison:")
+for lab, rows in (("ho: held-out stocks, design year", [r for r in A_ROWS if r["ds"] == "ho"]),
+                  ("oh: held-out stocks, earlier year", [r for r in A_ROWS if r["ds"] == "oh"]),
+                  ("od: design stocks, earlier year", [r for r in A_ROWS if r["ds"] == "od"]),
+                  ("ho + oh: held-out stocks only", [r for r in A_ROWS if r["ds"] in ("ho", "oh")]),
+                  ("all three pooled", A_ROWS)):
+    s = s_of(rows)
+    print(f"    {lab:<36} {fmt(s)} (by day only ±{s['se_day']:.3f})")
+    OUT["A"][f"sample/{lab.split(':')[0]}"] = s
+tick = sorted(slippage_bps("futures", r["entry"]) for r in A_ROWS)
+print(f"  Futures tick a fill, grade-A trades: median {tick[len(tick) // 2]:.2f} bps a round trip, "
+      f"mean {sum(tick) / len(tick):.2f}")
+OUT["costs_bps"]["futures_tick_median"] = round(tick[len(tick) // 2], 2)
+OUT["costs_bps"]["futures_tick_mean"] = round(sum(tick) / len(tick), 2)
+print("  Cost sensitivity, grade A pooled (live, fixed 2R), spread paid once a round trip:")
+OUT["A"]["sensitivity"] = {}
+for instrument in ("futures", "cash"):
+    cells = []
+    for spread in SPREADS:
+        s = s_of(A_ROWS, lambda r, i=instrument, sp=spread: net(r, i, sp))
+        cells.append(f"{spread:g} bp {s['mean']:+.3f}R ±{s['se']:.3f}")
+        OUT["A"]["sensitivity"][f"{instrument}/{spread:g}"] = s
+    print(f"    {instrument:<8} " + "   ".join(cells))
 print()
 
 # ---------- B. paired card target vs fixed 2R ----------------------------------------------------------------
@@ -146,9 +196,10 @@ for p in list(DATA) + ["all"]:
     pairs = [(r, cmap[(r["symbol"], r["entry_ts"])]) for r in fx if (r["symbol"], r["entry_ts"]) in cmap]
     if not pairs:
         continue
-    diff = stat([c["r"] - f["r"] for f, c in pairs], [f["day"] for f, _ in pairs])
-    sf = stat([f["r"] for f, _ in pairs], [f["day"] for f, _ in pairs])
-    sc = stat([c["r"] for _, c in pairs], [f["day"] for f, _ in pairs])
+    fxs = [f for f, _ in pairs]
+    diff = stat_of([c["r"] - f["r"] for f, c in pairs], fxs)
+    sf = stat_of([f["r"] for f, _ in pairs], fxs)
+    sc = stat_of([c["r"] for _, c in pairs], fxs)
     dist = sorted(abs(c["target"] - c["entry"]) / abs(c["entry"] - c["stop"])
                   for _, c in pairs if c["entry"] != c["stop"])
     med = dist[len(dist) // 2] if dist else None
@@ -206,14 +257,14 @@ for p in list(DATA) + ["all"]:
         label = f"{lo:g}-{hi:g}" if hi < 1e8 else f"{lo:g}+"
         h1, h2 = halves(b) if p != "all" else ([], [])
         g = s_of(b)
-        nf = s_of(b, lambda r: net(r, FUT))
-        nc = s_of(b, lambda r: net(r, CASH))
+        nf = s_of(b, lambda r: net(r, "futures"))
+        nc = s_of(b, lambda r: net(r, "cash"))
         hl = f" halves {s_of(h1)['mean'] or 0:+.3f}/{s_of(h2)['mean'] or 0:+.3f}" if p != "all" else ""
         print(f"    {label:>6} bps  share {len(b) / len(rows):4.0%}  gross {fmt(g)} fut {fmt(nf)} cash {fmt(nc)}{hl}")
         OUT["D"][f"{p}/{label}"] = {"share": round(len(b) / len(rows), 3), "gross": g, "fut": nf, "cash": nc}
     wide = [r for r in rows if r["risk_bps"] >= 35]
     if wide and p == "all":
-        by = {q: s_of([r for r in wide if r["ds"] == q], lambda r: net(r, FUT)) for q in DATA}
+        by = {q: s_of([r for r in wide if r["ds"] == q], lambda r: net(r, "futures")) for q in DATA}
         print("    35+ bps after futures costs by dataset: " + "  ".join(f"{q} {fmt(s)}" for q, s in by.items()))
         OUT["D"]["wide_by_ds_fut"] = by
     med = sorted(r["risk_bps"] for r in rows)[len(rows) // 2]
@@ -391,16 +442,16 @@ print("F. Option replay of every grade-A alert along its real price path (ATM, n
 print("   R = option P&L after spread and charges / option risk the card would show (ask to stop-bid, plus charges)")
 OUT["F"] = {}
 arows = [r for r in allrows if r["grade"] == "A"]
-days_a = [r["day"] for r in arows]
+print("   The volatility levels are a sensitivity grid (assumed, not measured: there are no historical option quotes)")
 for iv in (0.20, 0.30):
-    raw = stat([replay(r, iv, 0, 0)[1] for r in arows], days_a)
+    raw = stat_of([replay(r, iv, 0, 0)[1] for r in arows], arows)
     print(f"  IV {iv:.0%}: frictionless option R {fmt(raw)} (stock R on the same trades {fmt(s_of(arows))})")
     OUT["F"][f"iv{iv:.2f}/frictionless"] = raw
     for spread in (0.005, 0.01, 0.02):
         cells = []
         for div in (-0.02, 0.0, 0.02):
             res = [replay(r, iv, div, spread) for r in arows]
-            s = stat([x[0] for x in res], days_a)
+            s = stat_of([x[0] for x in res], arows)
             cells.append(f"dIV {div * 100:+.0f}: {s['mean']:+.3f}R ±{s['se']:.3f}")
             OUT["F"][f"iv{iv:.2f}/spread{spread}/div{div:+.2f}"] = s
             if div == 0:
@@ -420,21 +471,24 @@ for key, groups in (("stop", [(lo, hi) for lo, hi in BUCKETS]), ("tod", None)):
             lab = f"alert {g}"
         if not sub:
             continue
-        dd = [r["day"] for r in sub]
-        atm = stat([replay(r, 0.25, 0, 0.01)[0] for r in sub], dd)
-        itm = stat([replay(r, 0.25, 0, 0.01, itm=0.02)[0] for r in sub], dd)
-        fut = s_of(sub, lambda r: net(r, FUT))
+        atm = stat_of([replay(r, 0.25, 0, 0.01)[0] for r in sub], sub)
+        itm = stat_of([replay(r, 0.25, 0, 0.01, itm=0.02)[0] for r in sub], sub)
+        fut = s_of(sub, lambda r: net(r, "futures"))
         print(f"    {lab:<20} ATM {fmt(atm)} 2% ITM {fmt(itm)} futures {fmt(fut)}")
         OUT["F"][f"{key}/{lab}"] = {"atm": atm, "itm2": itm, "fut": fut}
 # implied volatility noise: how much it widens the spread of option results
 random.seed(11)
+STOCK_MEAN_A = sum(r["r"] for r in arows) / len(arows)
+STOCK_SD_A = math.sqrt(sum((r["r"] - STOCK_MEAN_A) ** 2 for r in arows) / (len(arows) - 1))
+print("  IV changes at random between entry and exit (IV 25%, spread 1% of the premium): mean and spread of the result")
 for sig in (0.5, 1.0, 2.0):
     res = [replay(r, 0.25, random.gauss(0, sig / 100), 0.01)[0] for r in arows]
     m = sum(res) / len(res)
     sdv = math.sqrt(sum((x - m) ** 2 for x in res) / (len(res) - 1))
-    print(f"  IV changes random with SD {sig:g} point(s): option R {m:+.3f}, SD {sdv:.2f} per trade (stock R SD "
-          f"{math.sqrt(sum((r['r'] - 0.124) ** 2 for r in arows) / len(arows)):.2f})")
-    OUT["F"][f"ivnoise{sig}"] = {"mean": round(m, 4), "sd": round(sdv, 3)}
+    s = stat_of(res, arows)
+    print(f"    SD {sig:g} point(s): option R mean {m:+.3f} ±{s['se']:.3f}, SD {sdv:.2f} a trade "
+          f"(stock R SD {STOCK_SD_A:.2f})")
+    OUT["F"][f"ivnoise{sig}"] = {"mean": round(m, 4), "se": s["se"], "sd": round(sdv, 3)}
 # what one point of implied volatility is worth, in the plan's R (vega over the option's entry-to-stop move)
 from obscan.options import gamma_vega  # noqa: E402
 
@@ -458,9 +512,17 @@ OUT["F"]["vol_point_r"] = {"median": round(q(0.5), 2), "q25": round(q(0.25), 2),
 exp_rows = [r for r in arows if r["exp"] == "monthly expiry day"]
 if exp_rows:
     res = [replay(r, 0.30, 0, 0.01) for r in exp_rows]
-    s = stat([x[0] for x in res], [r["day"] for r in exp_rows])
+    s = stat_of([x[0] for x in res], exp_rows)
     print(f"  Expiry-day grade-A alerts (IV 30%, spread 1%): option R {fmt(s)}  stock R {fmt(s_of(exp_rows))}")
     OUT["F"]["expiry_day"] = s
+    # The replay sells at the bid by the square-off and never holds to the close: no exercise, no assignment.
+    # Stock options settle by delivery, so one left open in the money would become a delivery of the shares.
+    late = [r for r in exp_rows if r["outcome"] == "timeout" and ist_seconds_of_day(r["exit_ts"]) >= 15 * 3600]
+    itm_late = [r for r in late if r["r"] > 0]  # at the money at entry: in the money at exit when the stock gained
+    print(f"  Expiry day: {len(late)} of {len(exp_rows)} grade-A trades were still open at the square-off, "
+          f"{len(itm_late)} of them in the money; the replay sold each at the bid before the close")
+    OUT["F"]["expiry_day_square_off"] = {"trades": len(exp_rows), "open_at_square_off": len(late),
+                                         "in_the_money": len(itm_late)}
 print()
 
 # ---------- G. forward-test power ----------------------------------------------------------------------------
@@ -479,32 +541,60 @@ for mu, lab in ((0.12, "gross edge +0.12R"), (0.05, "+0.05R"), (0.20, "+0.20R"))
     OUT["G"]["n"][lab] = round(n)
 from obscan.protocol import LOOKS, judge  # noqa: E402
 
-by_day = defaultdict(list)
-for r in sorted(arows, key=lambda r: r["entry_ts"]):
-    by_day[(r["ds"], r["day"])].append(r["r"])
-day_keys = list(by_day)
-base_mean = sum(r["r"] for r in arows) / len(arows)
-random.seed(7)
+
+def blocks_of(rows, value):
+    """Whole trading days of (value less its mean, stock), for the day-block bootstrap."""
+    vals = [value(r) for r in rows]
+    mean = sum(vals) / len(vals)
+    days = defaultdict(list)
+    for r, v in sorted(zip(rows, vals, strict=True), key=lambda x: x[0]["entry_ts"]):
+        days[(r["ds"], r["day"])].append((v - mean, r["symbol"]))
+    return list(days.values()), mean
+
+
+def oc_table(key, title, blocks, means, seed):
+    """The protocol's verdicts over 2,000 runs per true mean, each run drawing whole days with replacement."""
+    random.seed(seed)
+    OUT["G"]["oc"][key] = {}
+    print(f"  {title}")
+    for mu in means:
+        res = defaultdict(int)
+        stop_n = []
+        for _ in range(2000):
+            vals, days, names = [], [], []
+            k = 0
+            while len(vals) < LOOKS[-1]:
+                for v, sym in random.choice(blocks):
+                    vals.append(v + mu)
+                    days.append(k)
+                    names.append(sym)
+                k += 1
+            n = LOOKS[-1]
+            verdict = judge(vals[:n], days[:n], names[:n])
+            res[verdict.decision] += 1
+            stop_n.append(verdict.look or n)
+        line = "  ".join(f"{d} {res[d] / 2000:4.0%}" for d in ("futility", "success", "inconclusive"))
+        print(f"    true mean {mu:+.2f}R: {line}  average trades {sum(stop_n) / len(stop_n):.0f}")
+        OUT["G"]["oc"][key][f"{mu:+.2f}"] = {d: round(res[d] / 2000, 3)
+                                             for d in ("futility", "success", "inconclusive")}
+
+
 OUT["G"]["oc"] = {}
-print(f"  Registered protocol (looks at {', '.join(map(str, LOOKS))} trades), 2,000 day-block bootstrap runs each:")
-for mu in (-0.30, -0.15, 0.0, 0.06, 0.12, 0.25):
-    res = defaultdict(int)
-    stop_n = []
-    for _ in range(2000):
-        vals, days = [], []
-        k = 0
-        while len(vals) < LOOKS[-1]:
-            key = random.choice(day_keys)
-            for v in by_day[key]:
-                vals.append(v - base_mean + mu)
-                days.append(k)
-            k += 1
-        st = judge(vals[:LOOKS[-1]], days[:LOOKS[-1]])
-        res[st.decision] += 1
-        stop_n.append(st.look or LOOKS[-1])
-    line = "  ".join(f"{d} {res[d] / 2000:.0%}" for d in ("futility", "success", "inconclusive"))
-    print(f"    true mean {mu:+.2f}R: {line}  average trades {sum(stop_n) / len(stop_n):.0f}")
-    OUT["G"]["oc"][f"{mu:+.2f}"] = {d: round(res[d] / 2000, 3) for d in ("futility", "success", "inconclusive")}
+print(f"  Registered protocol (looks at {', '.join(map(str, LOOKS))} trades, errors by day and stock), "
+      "2,000 day-block bootstrap runs per row:")
+stock_blocks, _ = blocks_of(arows, lambda r: r["r"])
+oc_table("stock", "Stock R spread (the 0.7.0 table, now with two-way errors)", stock_blocks,
+         (-0.30, -0.15, 0.0, 0.06, 0.12, 0.25), 7)
+fut_blocks, fut_mean = blocks_of(arows, lambda r: net(r, "futures"))
+oc_table("futures", f"Futures after costs and a tick a fill (measured {fut_mean:+.3f}R)", fut_blocks,
+         (round(fut_mean, 2), -0.10, -0.05, 0.0, 0.06, 0.12), 7)
+random.seed(13)
+opt_vals = {id(r): replay(r, 0.25, random.gauss(0, 0.01), 0.01)[0] for r in arows}
+opt_blocks, opt_mean = blocks_of(arows, lambda r: opt_vals[id(r)])
+osd = math.sqrt(sum((v - opt_mean) ** 2 for v in opt_vals.values()) / (len(opt_vals) - 1))
+oc_table("options", f"Options: replay spread (IV 25%, spread 1%, IV noise SD 1 point; SD {osd:.2f} a trade), "
+         "at the replay's range of estimates", opt_blocks, (-0.22, -0.11, -0.06, -0.01, 0.0, 0.06, 0.12), 7)
+OUT["G"]["option_sd"] = round(osd, 3)
 print()
 
 # ---------- H. cross-index lead-lag --------------------------------------------------------------------------

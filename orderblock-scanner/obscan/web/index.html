@@ -52,10 +52,15 @@
     </div>
   </header>
 
+  <button id="dataLine" class="data-line ok" type="button" aria-haspopup="dialog"
+    title="data quality now: gaps in the feed and corporate-action cuts (tap for details)">
+    <svg class="ico"><use href="#i-pulse"/></svg><span id="dataLineText">Data: checking…</span></button>
+
   <div id="fitness" class="fitness" role="note">
-    <span class="f-badge"><svg class="ico"><use href="#i-alert"/></svg><span id="fitnessBadge">Negative expectancy after costs (estimate)</span></span>
-    <span id="fitnessText" class="f-text">Stock-zone context with a measured negative option expectancy. Use it on paper
-      until the forward test decides.</span>
+    <span class="f-badge"><svg class="ico"><use href="#i-alert"/></svg><span id="fitnessBadge">Paper only: negative after costs (estimate)</span></span>
+    <span id="fitnessText" class="f-text">Stock-zone context with a negative option expectancy, estimated from real
+      price paths at an assumed volatility and spread. Do not trade it with money: use it on paper until the
+      forward test decides.</span>
     <button id="fitnessMore" class="link" type="button">Evidence</button>
   </div>
 

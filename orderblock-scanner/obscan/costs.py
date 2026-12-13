@@ -20,6 +20,12 @@ plus SEBI's fee (0.0001%), GST at 18% on brokerage, exchange and SEBI fees, and 
 order (for cash, 0.03% when that is lower). The spread is paid once per round trip: half going in,
 half coming out. Options are priced contract by contract in ``obscan.options``; this module covers
 cash and futures, whose costs are a fixed share of the position.
+
+Futures pay one more tick per fill (``slippage_bps``). The plan is judged on the stock's price, and a
+future does not fill at exactly the level the stock touched: the assumption is that the future moves
+with the stock for the minutes a trade lasts (the basis holds), less a tick each way. Nothing else
+beyond the quoted spread is modelled: a stop that fills several ticks through in a fast market costs
+more than these numbers say, for every instrument.
 """
 
 from __future__ import annotations
@@ -37,6 +43,11 @@ INSTRUMENTS = ("options", "futures", "cash")
 # A liquid F&O stock trades one or two ticks wide: about 1 bp in cash and in the near-month future.
 TYPICAL_SPREAD_BPS = 1.0
 DEFAULT_FUTURES_VALUE = 1_000_000.0  # one lot's value when the contract list is not loaded
+# NSE's price bands for the tick of a stock and its futures: (price below, tick in rupees). Checked against
+# the exchange's contract list: 98 of 99 stock futures had the band's tick at their last price in the data.
+TICK_BANDS = ((250.0, 0.01), (1_000.0, 0.05), (5_000.0, 0.10), (10_000.0, 0.50), (20_000.0, 1.00))
+TOP_TICK = 5.00
+FUTURES_SLIPPAGE_TICKS = 1  # per fill, beyond the quoted spread
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +90,21 @@ def round_trip_bps(instrument: str, value: float, spread_bps: float = TYPICAL_SP
     return charges(instrument, value, value) / value * 1e4 + spread_bps
 
 
+def tick_size(price: float) -> float:
+    """The exchange's tick, in rupees, for a stock (and its futures) at ``price``."""
+    for below, tick in TICK_BANDS:
+        if price < below:
+            return tick
+    return TOP_TICK
+
+
+def slippage_bps(instrument: str, price: float) -> float:
+    """Futures only: ``FUTURES_SLIPPAGE_TICKS`` per fill, going in and coming out, in bps at ``price``."""
+    if instrument != "futures" or price <= 0:
+        return 0.0
+    return 2 * FUTURES_SLIPPAGE_TICKS * tick_size(price) / price * 1e4
+
+
 def stop_bps(entry: float, stop: float) -> float:
     return abs(entry - stop) / entry * 1e4 if entry > 0 else 0.0
 
@@ -87,19 +113,20 @@ def after_costs(grade: str | None, entry: float, stop: float, value: float,
                 option: dict[str, Any] | None = None) -> dict[str, Any]:
     """The grade's measured edge less this plan's costs, per instrument, in R of the plan.
 
-    Futures and cash use the formulas above at a typical one-tick spread; options use the priced
-    contract (``option``: an ``obscan.options`` overlay row) when there is one. Every number
-    except the grade's edge is an estimate."""
+    Futures and cash use the formulas above at a typical one-tick spread (futures plus a tick a fill
+    at the plan's entry price); options use the priced contract (``option``: an ``obscan.options``
+    overlay row) when there is one. Every number except the grade's edge is an estimate."""
     edge = edge_of(grade)
     risk = stop_bps(entry, stop)
     out: dict[str, Any] = {"edge_r": edge, "stop_bps": round(risk, 1), "rows": {}}
     if edge is None or risk <= 0:
         return out
     for instrument in ("futures", "cash"):
-        bps = round_trip_bps(instrument, _position(instrument, value))
+        bps = round_trip_bps(instrument, _position(instrument, value)) + slippage_bps(instrument, entry)
         cost = bps / risk
+        basis = "formula, typical spread, a tick a fill" if instrument == "futures" else "formula, typical spread"
         out["rows"][instrument] = {"cost_bps": round(bps, 2), "cost_r": round(cost, 3),
-                                   "net_r": round(edge - cost, 3), "basis": "formula, typical spread"}
+                                   "net_r": round(edge - cost, 3), "basis": basis}
     if option and option.get("cost_r") is not None:
         cost = float(option["cost_r"])
         out["rows"]["options"] = {"cost_r": round(cost, 3), "net_r": round(edge - cost, 3),
@@ -109,7 +136,8 @@ def after_costs(grade: str | None, entry: float, stop: float, value: float,
 
 
 def break_even_stop_bps(grade: str | None, instrument: str, value: float) -> float | None:
-    """The narrowest stop (in bps) at which the grade's edge still covers the round trip."""
+    """The narrowest stop (in bps) at which the grade's edge still covers the round trip (charges and the
+    spread; a futures trade's tick a fill adds about 1 bp more on most stocks)."""
     edge = edge_of(grade)
     if not edge or edge <= 0 or instrument not in ("cash", "futures"):
         return None
@@ -117,8 +145,10 @@ def break_even_stop_bps(grade: str | None, instrument: str, value: float) -> flo
 
 
 def instrument_cost_bps(instrument: str, value: float) -> float:
-    """The round trip, in bps, that a futures or cash trade at your size pays (as in ``after_costs``).
-    Options return 0: they are costed per contract, from quotes, in the option results themselves."""
+    """The round trip's charges and spread, in bps, that a futures or cash trade at your size pays. A
+    futures trade also pays ``slippage_bps`` at its own price, which ``after_costs`` and the forward
+    test add trade by trade. Options return 0: they are costed per contract, from quotes, in the
+    option results themselves."""
     if instrument not in ("cash", "futures"):
         return 0.0
     return round(round_trip_bps(instrument, _position(instrument, value)), 2)

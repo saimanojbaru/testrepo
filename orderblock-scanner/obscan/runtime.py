@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from . import __version__
-from .calendar import CalendarEvent, expiring, for_symbol, today
+from .calendar import CalendarEvent, corporate_actions, expiring, for_symbol, today
 from .config import ScannerConfig
 from .costs import after_costs, instrument_cost_bps, stop_bps
 from .drivers import PriceBook, moves_with
@@ -41,7 +41,7 @@ from .optwatch import WATCH_SEC, OptionWatch
 from .priority import Classifier, Router, digest
 from .protocol import forward_status
 from .pulse import snapshot
-from .quality import jump_text, trim_jumps
+from .quality import daily_turnover_cr, jump_text, liquidity, suspect_gaps, trim_jumps
 from .sectors import is_index
 from .serialize import (
     alert_for,
@@ -53,6 +53,7 @@ from .timeutil import fmt_ist, in_session, ist_day
 
 log = logging.getLogger(__name__)
 HOUR_SEC = 3600
+HALF_HOUR_SEC = 1800
 TICK_PUSH_SEC = 0.25
 PULSE_PUSH_SEC = 1.0
 PATHS_PUSH_SEC = 15.0
@@ -149,6 +150,8 @@ class Runtime:
         self.gaps: deque[dict[str, Any]] = deque(maxlen=50)
         self.events: tuple[CalendarEvent, ...] = ()  # from Settings: warnings on the day
         self.jumps: list[dict[str, Any]] = []  # stocks whose history was cut at a corporate action
+        self.large_gaps: list[dict[str, Any]] = []  # smaller overnight gaps: reported, not cut
+        self.turnover: dict[str, float] = {}  # average daily traded value over the warm-up, rupees crore
         self._last_minute: dict[str, int] = {}
         self._option_alerts: dict[tuple[str, int], dict[str, Any]] = {}
         self._option_entries: dict[tuple[str, int], dict[str, Any]] = {}
@@ -161,9 +164,15 @@ class Runtime:
     async def run(self) -> None:
         try:
             self.status = "warming up"
-            history, self.jumps = trim_jumps(await self.feed.history())
+            day = ist_day(int(self.exchange_now()))
+            actions = corporate_actions(self.events, self.scanner.symbols, day)
+            history, self.jumps = trim_jumps(await self.feed.history(), actions)
+            self.large_gaps = suspect_gaps(history)
+            self.turnover = daily_turnover_cr(history, today=day)
             for jump in self.jumps:
                 log.warning("warm-up: %s", jump_text(jump))
+            for gap in self.large_gaps:
+                log.warning("warm-up: %s", gap["text"])
             for n, bar in enumerate(history, start=1):
                 self.scanner.handle(bar)
                 self.prices.on_bar(bar)
@@ -276,11 +285,11 @@ class Runtime:
         self.setups[engine.symbol] = setup
         if setup.zone is None or setup.zone.id != alert.get("zone_id") or setup.stop is None:
             return alert
-        target = f", target {setup.targets[0]:.2f} (1:{setup.rr:.1f})" if setup.targets and setup.rr else ""
-        plan = f"Grade {setup.grade} · stop {setup.stop:.2f}{target}"
+        target = f", target {setup.target:.2f} (2R, as tested)" if setup.target is not None else ""
+        level = f"; next level {setup.targets[0]:.2f} (1:{setup.rr:.1f})" if setup.targets and setup.rr else ""
+        plan = f"Grade {setup.grade} · stop {setup.stop:.2f}{target}{level}"
         entry = setup.entry if setup.entry is not None else engine.last_price
-        first = setup.targets[0] if setup.targets else None
-        impact = plan_impact(engine.symbol, entry, setup.stop, first) if entry is not None else []
+        impact = plan_impact(engine.symbol, entry, setup.stop, setup.target) if entry is not None else []
         if impact:
             plan = f"{plan}\nIndex (est., all else unchanged): {impact_text(impact)}"
         events = for_symbol(today(alert["ts"], self.events)["events"], engine.symbol, self.scanner.symbols)
@@ -290,7 +299,7 @@ class Runtime:
         option = self.option_watch.cached(engine.symbol, direction) if self.option_watch is not None else None
         costs = after_costs(setup.grade, entry, setup.stop, self.trade_value, option) if entry else None
         return {**alert, "grade": setup.grade, "plan": plan, "entry": entry, "stop": setup.stop,
-                "target": first, "impact": impact, "direction": direction,
+                "target": setup.target, "levels": list(setup.targets), "impact": impact, "direction": direction,
                 "checks": {c.key: c.ok for c in setup.checks},
                 "risk_bps": round(stop_bps(entry, setup.stop), 1) if entry else None,
                 "costs": costs, "option": option, "events": events}
@@ -429,10 +438,10 @@ class Runtime:
             t["expiry_today"] = expiring(t["symbol"], cal["expiries"], is_index(t["symbol"]))
         for t in body["tiles"]:
             t["in_index"] = places.get(t["symbol"], [])
+            t["liquidity"] = liquidity(self.turnover.get(t["symbol"]), t.get("price"))
             setup = self.setups.get(t["symbol"])
             if setup is not None and setup.entry is not None and setup.stop is not None:
-                first = setup.targets[0] if setup.targets else None
-                t["impact"] = plan_impact(t["symbol"], setup.entry, setup.stop, first)
+                t["impact"] = plan_impact(t["symbol"], setup.entry, setup.stop, setup.target)
                 side = setup.zone.direction.value if setup.zone is not None else None
                 opt = self.option_watch.cached(t["symbol"], side) if self.option_watch is not None else None
                 t["opt"] = opt
@@ -482,9 +491,13 @@ class Runtime:
         now = self.exchange_now()
         recent = [g for g in self.gaps if now - g["to"] < HOUR_SEC]
         cache = getattr(self.feed, "history_cache", None)
+        day = ist_day(int(now))
         return {"clock_skew_sec": round(self._clock_offset, 1) if self._latest_tick_ts else None,
                 "gaps_last_hour": len(recent), "gaps": list(self.gaps)[-5:],
+                "gaps_last_30m": sum(1 for g in recent if now - g["to"] < HALF_HOUR_SEC),
+                "cuts_today": sum(1 for j in self.jumps if ist_day(int(j["at"])) == day),
                 "price_jumps": [jump_text(j) for j in self.jumps],
+                "large_gaps": [g["text"] for g in self.large_gaps],
                 "history_cache": cache.stats() if cache is not None else None,
                 "option_watch": None if self.option_watch is None else {
                     "priced": len(self.option_watch.cache), "errors": dict(list(self.option_watch.errors.items())[:5]),

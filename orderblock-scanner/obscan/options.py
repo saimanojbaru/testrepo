@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 from .costs import charges as _charges
 from .evidence import GRADE_EDGE_R
 from .net import BrokerError, Http, get_json
+from .sectors import is_index
 from .timeutil import IST_OFFSET_SEC, ist_day
 
 if TYPE_CHECKING:
@@ -531,7 +532,7 @@ def option_inputs(engine: SymbolEngine, side: str | None = None) -> dict[str, An
     if setup.entry is None or setup.stop is None or setup.zone is None:
         raise NoPlan(f"{engine.symbol} has no plan right now ({setup.state.replace('_', ' ')})")
     return {"symbol": engine.symbol, "direction": setup.zone.direction.value, "spot": spot, "entry": setup.entry,
-            "stop": setup.stop, "target": setup.targets[0] if setup.targets else None, "grade": setup.grade,
+            "stop": setup.stop, "target": setup.target, "grade": setup.grade,
             "source": "the card's plan"}
 
 
@@ -544,6 +545,10 @@ def price_inputs(desk: OptionDesk, inputs: dict[str, Any], watched: set[str],
     return plan
 
 
+# On a monthly expiry day a quarter of grade-A trades were still open at the 15:25 square-off in the replay.
+DELIVERY_NOTE = ("A stock option held to the close settles by delivery of the shares: close it before 15:25.")
+
+
 def option_text(plan: dict[str, Any]) -> str:
     lv = plan["levels"]
     tgt = f"{lv['target']:.2f}" if lv["target"] is not None else "none"
@@ -554,6 +559,8 @@ def option_text(plan: dict[str, Any]) -> str:
     if pin:
         lines.append(f"EXPIRY TODAY: most open interest at {pin['strike']:g} ({pin['distance_pct']:+.2f}% away); "
                      "gamma is extreme, small moves swing these numbers.")
+    if any(c.get("expiry_today") for c in plan["contracts"]) and not is_index(plan["symbol"]):
+        lines.append(DELIVERY_NOTE)
     for c in plan["contracts"]:
         spread = f"spread {c['spread']:.2f}" if c.get("spread") is not None else "no bid/ask"
         chosen = " (followed by the journal)" if c.get("key") and c.get("key") == plan.get("chosen") else ""

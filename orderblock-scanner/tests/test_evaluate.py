@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from obscan.evaluate import EvalConfig, clustered_se, evaluate, planned_trade, simulate_trade, summarize
+from obscan.evaluate import EvalConfig, clustered_se, evaluate, planned_trade, simulate_trade, summarize, two_way_se
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.models import Direction
 from tests.helpers import bar, ts
@@ -144,6 +144,30 @@ def test_clustered_se_by_hand():
     # Offsetting trades inside each day cancel, so the clustered error is zero.
     assert clustered_se(values, [1, 2, 1, 2]) == pytest.approx(0.0)
     assert clustered_se([1.0, 2.0], [7, 7]) == 0.0  # one cluster: no estimate
+
+
+def test_two_way_se_counts_shocks_shared_by_a_day_and_by_a_stock():
+    # 3 days x 3 stocks, two trades in each cell: a day effect, a stock effect and +-0.5 inside the cell.
+    values, days, stocks = [], [], []
+    for i, d in enumerate((1.0, 0.0, -1.0)):
+        for j, s in enumerate((1.0, 0.0, -1.0)):
+            for e in (0.5, -0.5):
+                values.append(d + s + e)
+                days.append(i)
+                stocks.append(f"S{j}")
+    # By hand: day and stock variances of the mean 1/3 each, day x stock 1/6, so 1/3 + 1/3 - 1/6 = 1/2.
+    assert clustered_se(values, days) == pytest.approx(math.sqrt(1 / 3))
+    assert two_way_se(values, days, stocks) == pytest.approx(math.sqrt(0.5))
+
+
+def test_two_way_se_is_never_below_either_one_way_error():
+    values, days, stocks = [1.0, 1.0, -1.0, -1.0], [1, 2, 1, 2], ["X", "X", "Y", "Y"]
+    # Offsetting inside each day (one-way 0), identical inside each stock (one-way 1.0): the formula alone
+    # gives sqrt(2/3); the floor keeps the larger one-way error.
+    assert clustered_se(values, days) == pytest.approx(0.0)
+    assert clustered_se(values, stocks) == pytest.approx(1.0)
+    assert two_way_se(values, days, stocks) == pytest.approx(1.0)
+    assert two_way_se([1.0], [1], ["X"]) == 0.0
 
 
 def test_close_entry_random_walk_control():

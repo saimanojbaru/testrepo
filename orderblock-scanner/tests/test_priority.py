@@ -15,12 +15,14 @@ AFTER_3PM = 1_765_791_000  # 2025-12-15 15:00 IST
 
 
 @pytest.mark.parametrize("a, tier", [
-    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.05)), "critical"),   # covers its costs
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10)), "critical"),   # covers its costs, with margin
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.01)), "high"),       # inside the margin of error
     (alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)), "high"),       # costs eat the edge
     (alert(plan="p", grade="A", zone_id="z"), "high"),                          # costs not priced
-    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.05), ts=AFTER_3PM), "high"),  # too late to work
-    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.05),
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), ts=AFTER_3PM), "high"),  # too late to work
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10),
            option={"liquidity": "thin", "liquidity_why": "no two-sided quote"}), "high"),
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), option={"iv": 31.0}), "high"),  # volatility too high
     (alert(plan="p", grade="B", zone_id="z"), "low"),
     (alert(plan="p", grade="C", zone_id="z"), "low"),
     (alert(), "low"),                                              # a touch the card is not trading
@@ -69,6 +71,28 @@ def test_router_level_core_and_mute():
         NotifyPrefs("loud")
     with pytest.raises(ValueError):
         NotifyPrefs(max_per_hour=0)
+
+
+def test_critical_needs_the_estimate_to_clear_one_standard_error():
+    from obscan.evidence import GRADE_EDGE_SE
+    from obscan.priority import CRITICAL_MARGIN_R
+
+    assert CRITICAL_MARGIN_R == max(GRADE_EDGE_SE["A"], 0.03)
+    over = Classifier().tag(alert(plan="p", grade="A", zone_id="z", costs=costs(CRITICAL_MARGIN_R + 0.005)))
+    under = Classifier().tag(alert(plan="p", grade="A", zone_id="z", costs=costs(CRITICAL_MARGIN_R - 0.005)))
+    assert over["tier"] == "critical"
+    assert under["tier"] == "high" and "margin of error" in under["why"]
+
+
+def test_options_above_the_volatility_ceiling_are_never_critical():
+    from obscan.priority import OPTION_IV_CEILING
+
+    hot = alert(plan="p", grade="A", zone_id="z", costs=costs(0.2), option={"liquidity": "ok", "iv": OPTION_IV_CEILING})
+    tagged = Classifier("options").tag(hot)
+    assert tagged["tier"] == "high" and "volatility" in tagged["why"]
+    calm = {**hot, "option": {"liquidity": "ok", "iv": OPTION_IV_CEILING - 5}}
+    assert Classifier("options").tag(calm)["tier"] == "critical"
+    assert Classifier("futures").tag(hot)["tier"] == "critical"  # futures do not carry the option's volatility
 
 
 def test_router_cooldown_dedupe_cap_and_critical_bypass():

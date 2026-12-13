@@ -4,12 +4,18 @@ Tiers are plain rules over facts the backtest measured, not a weighted score (th
 does not rank trades: see the README's backtest section):
 
 * critical - a grade-A plan touched its entry zone before 15:00 **and** the estimated edge after
-  costs is positive for the instrument you trade (``costs.after_costs``: the measured +0.15R less
-  this plan's costs in R). That needs a wide stop: costs are a fixed number of basis points, so the
-  narrower the stop, the more R they take. Grade A is the only grade whose edge before costs is
-  clearly above the others on data it was not designed on.
-* high - a grade-A plan touch whose costs eat the edge (the usual case: the alert says by how
-  much), or that fires after 15:00 (those trades lasted a median 6 minutes before the square-off);
+  costs for the instrument you trade (``costs.after_costs``: the measured +0.15R less this plan's
+  costs in R) is more than ``CRITICAL_MARGIN_R``: one standard error of the measured edge, and never
+  less than 0.03R, so a plan whose estimate is within the margin of error of zero does not buzz as
+  critical. That needs a wide stop: costs are a fixed number of basis points, so the narrower the
+  stop, the more R they take. With options, the contract must also not be thin and its implied
+  volatility must be below ``OPTION_IV_CEILING``: in the replay, at 30% even a 0.5% spread lost
+  money and the break-even sat near 25% at that spread (time decay grows with volatility, and the
+  cost row does not price it). Grade A is the only grade whose edge before costs is clearly above
+  the others on data it was not designed on.
+* high - a grade-A plan touch whose costs eat the edge or leave less than the margin (the usual
+  case: the alert says by how much), whose option is thin or above the volatility ceiling, or that
+  fires after 15:00 (those trades lasted a median 6 minutes before the square-off);
   the zone behind a grade-A plan broke (that plan is stopped out); a major liquidity sweep or a
   PDH/PDL breakout on an index (context for index options, not a tested signal).
 * medium - a major sweep or breakout on a stock that weighs at least ``HEAVY_SHARE`` of an index;
@@ -34,7 +40,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .drivers import weights_of
-from .evidence import LATE_MIN
+from .evidence import EDGE_MARGIN_R, LATE_MIN
 from .sectors import is_index
 from .timeutil import ist_seconds_of_day
 
@@ -42,6 +48,10 @@ LEVELS = ("low", "medium", "high", "critical")
 WINDOW_LEVELS = (*LEVELS, "off")   # "off" in a window: nothing buzzes then
 RANK = {name: i for i, name in enumerate(WINDOW_LEVELS)}
 HEAVY_SHARE = 0.05       # a stock at 5%+ of any index moves it enough to matter on its own
+# The estimate must clear one standard error of the edge, and never less than 0.03R (the same line the
+# card's after-costs badge uses).
+CRITICAL_MARGIN_R = EDGE_MARGIN_R
+OPTION_IV_CEILING = 25.0  # implied volatility, %: at or above it no option plan is critical
 MAJOR_SOURCES = ("PDH", "PDL", "EQH", "EQL", "ORH", "ORL")
 DEDUPE_SEC = 300
 HOUR_SEC = 3600
@@ -79,16 +89,24 @@ class Classifier:
             return "high", ("grade A plan touched its zone after 15:00: such trades lasted a median "
                             "6 minutes before the square-off")
         option = alert.get("option") or {}
-        if self.instrument == "options" and option.get("liquidity") == "thin":
-            return "high", f"grade A plan touched its zone, but its option is thin ({option.get('liquidity_why')})"
+        if self.instrument == "options":
+            if option.get("liquidity") == "thin":
+                return "high", f"grade A plan touched its zone, but its option is thin ({option.get('liquidity_why')})"
+            iv = option.get("iv")
+            if iv is not None and float(iv) >= OPTION_IV_CEILING:
+                return "high", (f"grade A plan touched its zone, but its option's implied volatility is "
+                                f"{float(iv):.0f}% (in the replay, {OPTION_IV_CEILING:.0f}% and up broke even at best)")
         row = ((alert.get("costs") or {}).get("rows") or {}).get(self.instrument)
         if row is None:
             return "high", (f"grade A plan touched its zone; {self.instrument} costs not priced "
                             "(they usually exceed the edge)")
         net = float(row["net_r"])
-        if net > 0:
+        if net > CRITICAL_MARGIN_R:
             return "critical", (f"grade A plan touched its zone with a stop wide enough to cover {self.instrument} "
                                 f"costs (est. {net:+.2f}R after costs, unproven)")
+        if net > 0:
+            return "high", (f"grade A plan touched its zone; est. {net:+.2f}R after {self.instrument} costs is within "
+                            f"the margin of error (critical needs more than {CRITICAL_MARGIN_R:+.2f}R)")
         return "high", (f"grade A plan touched its zone, but {self.instrument} costs exceed its edge here "
                         f"(est. {net:+.2f}R after costs)")
 

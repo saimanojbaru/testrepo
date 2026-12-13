@@ -120,3 +120,12 @@ def test_pulse_and_plan_alerts_carry_the_days_calendar():
     tiles = {t["symbol"]: t for t in (*pulse["tiles"], *pulse["indices"])}
     assert tiles["TCS"]["events"] == ["TCS results", "11:00 RBI policy"] and tiles["TCS"]["expiry_today"]
     assert tiles["INFY"]["events"] == ["11:00 RBI policy"] and tiles["NIFTY"]["expiry_today"]
+
+
+def test_splits_bonuses_and_demergers_in_the_calendar_are_corporate_actions():
+    from obscan.calendar import corporate_actions
+
+    events = parse_events(["2026-12-15 ITC bonus 1:10", "2026-12-16 SBIN results", "2026-12-17 TMPV demerger",
+                           "2026-12-18 stock split day", "2026-12-21 INFY split 1:2"])
+    day = (date(2026, 12, 15) - date(1970, 1, 1)).days
+    assert corporate_actions(events, ["ITC", "SBIN", "TMPV"]) == {"ITC": day, "TMPV": day + 2}

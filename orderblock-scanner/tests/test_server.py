@@ -57,6 +57,9 @@ def test_websocket_hello_then_pulse_with_paths():
             pulse = ws.receive_json()
             assert pulse["type"] == "pulse" and len(pulse["tiles"]) == 2
             assert set(pulse["paths"]) == {t["symbol"] for t in pulse["tiles"]}
+            for t in pulse["tiles"]:  # information only: turnover over the warm-up and the exchange tick
+                assert set(t["liquidity"]) == {"adtv_cr", "tick", "tick_bps", "flags"}
+                assert t["liquidity"]["adtv_cr"] > 0 and t["liquidity"]["tick"] > 0
 
 
 def test_hub_drops_oldest_for_slow_clients():

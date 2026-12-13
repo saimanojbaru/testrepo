@@ -84,6 +84,16 @@ def test_tracker_timeout_target_default_and_bad_plans():
     assert t.on_bar(bar(ts(0, 12, 0), 1, 1, 1, 1, tf=5)) == []
 
 
+def test_tracker_always_exits_at_the_tested_2r():
+    # The forward test measures the plan the backtest measured: a card showing a farther (or nearer)
+    # structural level still exits at 2R.
+    t = PlanTracker()
+    t.watch(plan(target=105.0))
+    t.watch(plan(direction="bear", entry=100, stop=101, target=99.5, symbol="OTHER"))
+    assert t.open["TEST"][0].target == pytest.approx(102.0)
+    assert t.open["OTHER"][0].target == pytest.approx(98.0)
+
+
 def test_tracker_closes_before_the_session_end_and_on_a_new_day():
     t = PlanTracker()
     t.watch(plan(at=ts(0, 15, 20)))
@@ -160,11 +170,13 @@ def test_option_result_is_net_of_spread_and_charges_over_the_cards_risk():
     from obscan.costs import charges
     from obscan.journal import option_record, option_result
 
-    alert = {**plan(), "option": {"key": "K", "label": "TEST 100 CE", "lot": 500, "risk_lot": 1000, "practice": False}}
+    alert = {**plan(), "option": {"key": "K", "label": "TEST 100 CE", "lot": 500, "risk_lot": 1000, "practice": False,
+                                  "iv": 18.5}}
     outcome = {"exit_ts": ts(0, 10, 30), "r": 2.0, "outcome": "win"}
     row = option_result(alert, {"ask": 10.0, "spread": 0.2}, 12.0, 0.2, outcome)
     pnl = (12.0 - 10.0) * 500 - charges("options", 5000, 6000)
     assert row["r"] == pytest.approx(pnl / 1000, abs=0.001) and row["stock_r"] == 2.0 and not row["practice"]
+    assert row["iv"] == 18.5  # the forward test reports results by the implied volatility at the alert
     missing = option_result(alert, {}, 12.0, 0.2, outcome)
     assert missing["r"] is None and "no quote" in missing["error"]
     rows = [row, {**row, "alert_ts": ts(1, 10, 1), "r": -1.0}, missing]

@@ -98,8 +98,12 @@ def test_build_setup_states_and_actions():
     assert (s.bias, s.state, s.entry, s.targets[0]) == ("bull", "in_zone", 100.5, 104.0)
     assert s.rr == pytest.approx((104 - 100.5) / (100.5 - 99.9), rel=1e-6)
     assert s.grade == "A" and "In the 5m demand" in s.action and "(CE)" in s.action
+    # The plan exits at the fixed 2R every measured number used; the structural level is context only.
+    assert s.target == pytest.approx(100.5 + 2 * (100.5 - 99.9))
+    assert "target 101.70 (2R, as tested)" in s.action and "next level 104.00" in s.action
     d = setup_dict(s)
     assert d["zone"]["id"] == "Z1" and d["checks"][0]["label"] and d["targets"] == [104.0]
+    assert d["target"] == pytest.approx(101.7)
 
     eng.last_price = 101.2
     assert I.build_setup(eng).state == "approaching"
@@ -118,12 +122,13 @@ def test_build_setup_states_and_actions():
     assert I.build_setup(empty).state == "waiting"
 
 
-def test_bear_setup_targets_and_no_target():
+def test_bear_setup_targets_and_no_structural_level():
     eng = engine_at(99.5, ts(0, 10, 0), trend=Trend.DOWN, vwap_bars=[bar(ts(0, 9, 15), 100, 100.2, 99, 100, 500)])
     eng.zones.add(zone(Direction.BEAR, 99.8, 99.2))
     s = I.build_setup(eng)
     assert s.bias == "bear" and s.state == "in_zone" and s.targets == () and s.rr is None
-    assert "no clear target yet" in s.action and "(PE)" in s.action
+    assert s.target == pytest.approx(s.entry - 2 * (s.stop - s.entry))  # 2R even with no level beyond
+    assert "(2R, as tested)" in s.action and "next level" not in s.action and "(PE)" in s.action
     eng.zones.add(zone(Direction.BULL, 97.0, 96.0, zid="D"))
     assert I.build_setup(eng).targets == (97.0,)
 
@@ -235,3 +240,10 @@ def test_live_calibration_scores_only_plan_carrying_touches(capsys):
     main(["calibrate", "--symbols", "AAA,BBB", "--days", "3", "--live", "--target", "card", "--cost-bps", "2"])
     out = capsys.readouterr().out
     assert "live timing" in out and "costs 2.0 bps" in out
+
+
+def test_plan_target_matches_the_backtests_fixed_2r():
+    from obscan.evaluate import EvalConfig
+    from obscan.evidence import PLAN_RR
+
+    assert PLAN_RR == EvalConfig().rr == 2.0

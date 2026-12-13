@@ -41,7 +41,8 @@ def setup_dict(s: Setup) -> dict[str, Any]:
     out = {
         "bias": s.bias, "bias_score": s.bias_score, "reasons": list(s.reasons), "state": s.state,
         "grade": s.grade, "action": s.action, "entry": _r(s.entry), "stop": _r(s.stop),
-        "targets": [_r(t) for t in s.targets], "rr": _r(s.rr, 1), "dist": _r(s.distance_pct, 3),
+        "target": _r(s.target), "targets": [_r(t) for t in s.targets], "rr": _r(s.rr, 1),
+        "dist": _r(s.distance_pct, 3),
         "zone": _zone_dict(s.zone), "checks": [{"key": c.key, "label": c.label, "ok": c.ok} for c in s.checks],
     }
     if s.state == "index":

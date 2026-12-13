@@ -9,7 +9,9 @@ Events come from Settings, one per line: ``YYYY-MM-DD [HH:MM] label``, for examp
 ``2026-12-05 10:00 RBI policy`` or ``2026-12-18 TCS results``. An event that names a watched
 symbol concerns that symbol; one that names none (a policy decision, a budget) concerns them all.
 On the day, the cards and plan alerts it concerns say so. The backtest never conditioned on
-events, so this is a warning, not a filter.
+events, so this is a warning, not a filter. One kind changes the data: a split, bonus or demerger
+on its ex-date (``2026-12-15 ITC bonus 1:10``) cuts that stock's warm-up history there
+(``quality.trim_jumps``), however small the price change.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from .options import THURSDAY, TUESDAY, _expiry_day
 from .timeutil import ist_day
 
 _EVENT = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?\s+(.+?)\s*$")
+_ACTION = re.compile(r"\b(split|bonus|demerger|consolidation|corporate action)\b", re.IGNORECASE)
 MAX_EVENTS = 200
 # (underlying, weekday, weekly): the schedule each contract family follows.
 SCHEDULE = (("NIFTY", TUESDAY, True), ("BANKNIFTY", TUESDAY, False), ("FINNIFTY", TUESDAY, False),
@@ -109,6 +112,21 @@ def _names(label: str, symbol: str) -> bool:
     """True when ``label`` names ``symbol`` as a whole word ("TCS results" names TCS, not TCSL)."""
     pattern = rf"(?<![A-Z0-9&-]){re.escape(symbol.upper())}(?![A-Z0-9&-])"
     return re.search(pattern, label.upper()) is not None
+
+
+def corporate_actions(events: tuple[CalendarEvent, ...], symbols: Iterable[str],
+                      today: int | None = None) -> dict[str, int]:
+    """Symbol -> ex-date (IST day) of the latest split, bonus or demerger entered for it (on or
+    before ``today`` when given): the warm-up cuts its history there."""
+    watched = list(symbols)
+    out: dict[str, int] = {}
+    for e in events:
+        if not _ACTION.search(e.label) or (today is not None and e.day > today):
+            continue
+        for symbol in watched:
+            if _names(e.label, symbol):
+                out[symbol] = max(out.get(symbol, e.day), e.day)
+    return out
 
 
 def for_symbol(events: list[dict[str, Any]], symbol: str, symbols: Iterable[str]) -> list[str]:

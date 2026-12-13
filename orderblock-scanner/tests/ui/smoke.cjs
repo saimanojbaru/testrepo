@@ -65,6 +65,14 @@ async function run(browser, name, options) {
   const fitness = await page.textContent("#fitnessText");
   check(/negative option expectancy/i.test(fitness), `${name}: the fitness statement is missing (${fitness})`);
   check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden`);
+  check(!(await page.$("#fitness [data-close], #fitness .close")), `${name}: the fitness banner can be dismissed`);
+  if (name === "phone") {
+    await page.waitForFunction(() => /gap/.test(document.querySelector("#dataLineText")?.textContent || ""),
+      null, { timeout: 10_000 });
+    check(/corporate-action cut/.test(await page.textContent("#dataLineText")), "phone: the data line is incomplete");
+  } else {
+    check(!(await page.isVisible("#dataLine")), "desktop: the phone's data line is showing");
+  }
   check((await page.$$("#indices .idx")).length >= 1, `${name}: no index tiles`);
   check(/PRACTICE/.test(await page.textContent("#feedBadge")), `${name}: simulated data is not labelled practice`);
 
@@ -73,9 +81,19 @@ async function run(browser, name, options) {
   await page.waitForSelector(`${card} .card .xp-table`, { timeout: 10_000 });
   const xp = await page.textContent(`${card} .xp`);
   check(/after costs/i.test(xp) && /Futures/.test(xp) && /Cash/.test(xp), `${name}: the after-cost table is incomplete`);
+  const plan = await page.textContent(`${card} .card`);
+  check(!/Target 1|T1 /.test(plan), `${name}: the card still shows a structural target as the exit`);
+  if (await page.$(`${card} [data-k="tgt"]`)) {
+    check(/2R, as tested/.test(plan), `${name}: the card's target is not labelled as the tested 2R`);
+  }
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
+    for (const view of ["chart", "side", "market"]) {  // the statement and the data line stay on every screen
+      await page.click(`#tabs button[data-view="${view}"]`);
+      check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
+        `phone: the fitness banner or the data line is hidden on the ${view} screen`);
+    }
   }
 
   await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table");

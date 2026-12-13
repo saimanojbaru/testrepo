@@ -98,8 +98,8 @@ function shell(t, animate) {
       ${hasPlan ? '<div data-k="xp"></div>' : ""}
       ${hasPlan ? `<div class="section"><div class="section-head"><span class="c-sub">Plan</span></div>
         <div class="ladder" data-k="ladder"></div>
-        <div class="kv">${kv("Entry", "entry")}${kv("Stop", "stop", "down")}${kv("Target 1", "t1", "up")}
-          ${kv("Target 2", "t2", "up")}${kv("Risk : reward", "rr")}${kv("Stop distance", "risk")}</div></div>` : ""}
+        <div class="kv">${kv("Entry", "entry")}${kv("Stop", "stop", "down")}${kv("Target · 2R, as tested", "tgt", "up")}
+          ${kv("Next level", "lvl")}${kv("Stop distance", "risk")}</div></div>` : ""}
       <div class="section"><div class="section-head"><span class="c-sub">Context</span></div>
         <div class="kv">${kv("VWAP", "vwap")}${kv("Day range", "range")}${kv("Zone", "zone")}${kv("Option side", "opt")}
           ${hasPlan && t.impact?.length ? `<div class="wide"><small>Index points at target / stop (est., others unchanged)</small>
@@ -153,10 +153,14 @@ function noticesHtml(t) {
   if (t.expiry_today) {
     out.push(["warn", "clock", s.state === "index"
       ? `${esc(t.name)} options expire today: premiums swing on gamma, and prices can pin near big strikes.`
-      : "Stock options expire today: premiums swing on gamma, and prices can pin near big strikes."]);
+      : "Stock options expire today: premiums swing on gamma, and prices can pin near big strikes. "
+        + "Held to the close, a stock option settles by delivery of the shares: close it before 15:25."]);
   }
   if (t.opt?.liquidity === "thin") {
     out.push(["warn", "alert", `The option for this plan is thin (${esc(t.opt.liquidity_why)}): costs and slippage run high.`]);
+  }
+  for (const flag of t.liquidity?.flags || []) {
+    out.push(["info", "alert", `Liquidity: ${esc(flag)}. Information only: the backtest did not test it.`]);
   }
   const b = ctx.breadth;
   if (b && b.n && s.state !== "index" && (s.bias === "bull" || s.bias === "bear")) {
@@ -189,7 +193,8 @@ function expectancyHtml(t) {
   const own = c.rows[mine];
   const badge = !own ? `<span class="xp-badge na">${INSTRUMENTS[mine]} not priced</span>`
     : rSign(own.net_r) < 0 ? `<span class="xp-badge neg">${icon("alert")}Negative after costs (est.)</span>`
-      : rSign(own.net_r) === 0 ? `<span class="xp-badge na">No edge after costs (est.)</span>`
+      : own.net_r <= (ctx.evidence?.margin_r ?? 0.03)
+        ? `<span class="xp-badge na">No clear edge after costs (est.)</span>`
         : `<span class="xp-badge pos">${icon("alert")}Covers costs here (est., unproven)</span>`;
   const g = grade(s.grade);
   const se = g ? ` ±${g.se.toFixed(2)}` : "";
@@ -381,9 +386,8 @@ function fill(host, t, count) {
   set("gnote", gradeNote(s));
   set("entry", fmtPx(s.entry));
   set("stop", fmtPx(s.stop));
-  set("t1", fmtPx(s.targets[0]));
-  set("t2", fmtPx(s.targets[1]));
-  set("rr", s.rr ? `1 : ${s.rr.toFixed(1)}` : "—");
+  set("tgt", fmtPx(s.target));
+  set("lvl", s.targets.length && s.rr ? `${fmtPx(s.targets[0])} <small>${s.rr.toFixed(1)}R away</small>` : "—");
   set("risk", riskText(s, t));
   const vwapWord = t.above_vwap == null ? "" : t.above_vwap ? "above" : "below";
   set("vwap", `${fmtPx(t.vwap)} <small>${vwapWord}</small>`);
@@ -424,16 +428,18 @@ function riskText(s, t) {
   return `${(Math.abs(s.entry - s.stop) / t.price * 100).toFixed(2)}% <small>${Math.round(bps)} bps</small>`;
 }
 
-/** A vertical price ladder: where price sits between stop, zone, entry and targets. */
+/** A vertical price ladder: where price sits between stop, zone, entry, the 2R target and the next level. */
 function ladder(t) {
   const s = t.setup;
   if (s.entry == null || s.stop == null || t.price == null) return "";
-  return ladderHtml([
+  const marks = [
     { p: s.stop, label: "stop", cls: "stop" },
     { p: s.entry, label: "entry", cls: "entry" },
     { p: t.price, label: "now", cls: "now" },
-    ...s.targets.map((p, i) => ({ p, label: `T${i + 1}`, cls: "tgt" })),
-  ], s.zone ? [s.zone] : []);
+  ];
+  if (s.target != null) marks.push({ p: s.target, label: "2R", cls: "tgt" });
+  if (s.targets.length) marks.push({ p: s.targets[0], label: "next", cls: "lvl" });
+  return ladderHtml(marks, s.zone ? [s.zone] : []);
 }
 
 /** For an index: price between the nearest support and resistance zones. */

@@ -135,9 +135,9 @@ class PlanTracker:
         risk = entry - stop if bull else stop - entry
         if risk <= 0:
             return
-        target = alert.get("target")
-        if target is None:  # the card showed no target: measure the backtest's fixed 2R
-            target = entry + self.cfg.rr * risk if bull else entry - self.cfg.rr * risk
+        # The exit the backtest measured, whatever level the card also showed: the forward test checks
+        # the tested plan (amendment 1 of the protocol).
+        target = entry + self.cfg.rr * risk if bull else entry - self.cfg.rr * risk
         ts = int(alert["ts"])
         last_exit = session_close_ts(ts, self.close_min) - self.cfg.exit_before_close_min * 60
         deadline = min(ts + self.cfg.max_hold_min * 60, last_exit)
@@ -200,7 +200,7 @@ def option_result(alert: dict[str, Any], entry: dict[str, Any], exit_bid: float 
     opt = alert.get("option") or {}
     row: dict[str, Any] = {"alert_ts": int(alert["ts"]), "exit_ts": outcome["exit_ts"], "symbol": alert["symbol"],
                            "grade": alert.get("grade"), "tier": alert.get("tier"), "key": opt.get("key"),
-                           "label": opt.get("label"), "lot": opt.get("lot"),
+                           "label": opt.get("label"), "lot": opt.get("lot"), "iv": opt.get("iv"),
                            "practice": bool(opt.get("practice") or alert.get("practice")),
                            "stock_r": outcome.get("r"), "stock_outcome": outcome.get("outcome")}
     ask, lot, risk_lot = entry.get("ask"), opt.get("lot"), opt.get("risk_lot")

@@ -10,6 +10,8 @@ export const arrow = (bias) => (bias === "bull" || bias === "bear"
 export const rSign = (v) => Math.sign(Math.round(v * 100));
 /** Colour class for an after-cost estimate: losses red, break-even plain, a positive estimate amber (unproven). */
 export const rTone = (v) => ["down", "", "warn"][rSign(v) + 1];
+/** An after-cost estimate reads as positive only above the margin of error (evidence.margin_r). */
+export const netClass = (v, margin) => (v == null ? " na" : rSign(v) < 0 ? " neg" : v > margin ? " pos" : " na");
 export const fmtR = (v) => (v == null ? "—" : rSign(v) === 0 ? "0.00R" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}R`);
 export const STATE_TEXT = {
   in_zone: "In zone", approaching: "Near zone", extended: "Extended", no_zone: "No zone",
@@ -43,6 +45,7 @@ export class MarketView {
     this.lastChipOrder = 0;
     this.holdUntil = 0;
     this.lastPicks = new Set();
+    this.margin = 0.03;          // evidence.margin_r once loaded: below it an estimate is no clear edge
     // Never move a tile or chip out from under a finger: re-sorting pauses while you interact.
     const hold = () => { this.holdUntil = performance.now() + HOLD_MS; };
     const scroller = els.tiles.closest(".market");
@@ -173,10 +176,9 @@ export class MarketView {
     const s = t.setup;
     const bull = s.bias === "bull";
     const fresh = this.lastPicks.has(sym) ? "" : " enter";
-    const t1 = s.targets[0];
     const row = t.costs?.rows?.[this.instrument];
     const net = row ? row.net_r : null;
-    const netCls = net == null ? " na" : [" neg", " na", " pos"][rSign(net) + 1];
+    const netCls = netClass(net, this.margin);
     const netText = net == null ? "\u2014" : fmtR(net);
     const netNote = net != null ? "after costs" : this.instrument === "options" ? "not priced" : "no estimate";
     return `<button class="pick ${bull ? "bull" : "bear"}${fresh}" data-symbol="${esc(sym)}"
@@ -186,7 +188,7 @@ export class MarketView {
         <span class="p-name"><b>${esc(t.name)}</b><span class="grade g${s.grade}">${s.grade}</span>
           <small>${bull ? "Long · CE" : "Short · PE"} · ${STATE_TEXT[s.state].toLowerCase()}</small></span>
         <span class="p-levels num"><span>Entry <b>${fmtPx(s.entry)}</b></span><span>Stop <b>${fmtPx(s.stop)}</b></span>`
-      + `<span class="p-t1">T1 <b>${t1 ? fmtPx(t1) : "\u2014"}</b></span></span>
+      + `<span class="p-t1">2R <b>${s.target != null ? fmtPx(s.target) : "\u2014"}</b></span></span>
       </span>
       <span class="p-net${netCls}"><b class="num">${netText}</b><small>${netNote}</small></span>
     </button>`;
@@ -302,8 +304,9 @@ function paintTile(node, t) {
   state.textContent = STATE_TEXT[s.state] || "";
   state.className = `t-state s-${s.state}`;
   const rr = q(".t-rr");
-  rr.textContent = s.rr ? `1:${s.rr.toFixed(1)}` : t.brk ? `${t.brk.kind} ${t.brk.direction === "bull" ? "up" : "down"}` : "";
-  rr.title = s.rr ? "risk : reward to the first target" : "";
+  rr.textContent = s.rr ? `room ${s.rr.toFixed(1)}R` : t.brk ? `${t.brk.kind} ${t.brk.direction === "bull" ? "up" : "down"}` : "";
+  rr.title = s.rr ? "room to the next liquidity or zone, in multiples of the risk (grade A needs 2R); "
+    + "the plan itself exits at a fixed 2R, as tested" : "";
   node.classList.toggle("hot", s.state === "in_zone" && s.grade === "A");
   node.classList.toggle("stale", Boolean(t.stale));
   node.title = t.stale ? `No price for ${t.age == null ? "a while" : `${Math.round(t.age / 60)} min`}: numbers may be old` : "";
