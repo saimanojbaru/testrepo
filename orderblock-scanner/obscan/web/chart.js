@@ -3,12 +3,17 @@
 const LWC = window.LightweightCharts;
 export const IST_OFFSET = 19800;
 const SESSION_ANCHOR = 13500; // 09:15 IST in seconds after 00:00 UTC
+// The validated palette (dark surface #12151b). Zone labels use the text ink, not the zone colour.
 const COLORS = {
-  bull: [38, 166, 154],
-  bear: [239, 83, 80],
-  broken: [125, 135, 148],
+  bull: [34, 171, 148],
+  bear: [242, 54, 69],
+  broken: [124, 133, 146],
 };
-const STATE_GLYPH = { fresh: "★", tested: "T", partial: "½", broken: "✕" };
+const INK = { label: "#a2abb7", quiet: "#7c8592", up: "#22ab94", down: "#f23645", accent: "#3d8bfd", sweep: "#a2abb7" };
+const STATE_WORD = { fresh: "fresh", tested: "tested", partial: "partly filled", broken: "broken" };
+const MAX_MARKERS = 8;
+const MARKER_GAP_BARS = 4;  // two markers on the same side of the bars closer than this overlap
+const EDGE_GAP = 72;    // px kept free at the right edge, where the price-line tags (Entry, Stop, T1) sit  // the latest breaks and sweeps; older ones are history the zones already show
 const MAX_LEVEL_LINES = 10;
 const ZONES_PER_SIDE = 4;
 const MAJOR_SOURCES = new Set(["PDH", "PDL", "EQH", "EQL", "ORH", "ORL"]);
@@ -33,6 +38,7 @@ class ZonesRenderer {
 
   draw(target) {
     target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr, bitmapSize }) => {
+      const boxes = [];
       for (const r of this.rects) {
         const x1 = Math.max(0, r.x1 * hr);
         const x2 = r.x2 === null ? bitmapSize.width : r.x2 * hr;
@@ -46,10 +52,23 @@ class ZonesRenderer {
         ctx.setLineDash(r.dashed ? [4 * hr, 3 * hr] : []);
         ctx.strokeRect(x1, y, x2 - x1, h);
         ctx.setLineDash([]);
-        ctx.font = `${11 * vr}px system-ui, sans-serif`;
-        ctx.fillStyle = r.text;
+        boxes.push({ r, x1, x2, y });
+      }
+      // Labels last, stronger zones first; one that would overlap a label already drawn is left
+      // out (the zone itself is still drawn). Broken zones carry no label: the faded dashed box and
+      // the legend say what they are, and their labels crowded the live ones.
+      ctx.font = `500 ${10 * vr}px Inter, system-ui, sans-serif`;
+      const placed = [];
+      boxes.sort((a, b) => a.r.rank - b.r.rank);
+      for (const { r, x1, x2, y } of boxes) {
+        if (!r.label) continue;
         const width = ctx.measureText(r.label).width;
-        ctx.fillText(r.label, Math.max(x1 + 4 * hr, x2 - width - 6 * hr), y + 12 * vr);
+        const lx = Math.max(x1 + 4 * hr, x2 - width - (r.x2 === null ? EDGE_GAP : 6) * hr);
+        const box = { l: lx - 2 * hr, r: lx + width + 2 * hr, t: y + 2 * vr, b: y + 15 * vr };
+        if (placed.some((p) => box.l < p.r && p.l < box.r && box.t < p.b && p.t < box.b)) continue;
+        placed.push(box);
+        ctx.fillStyle = r.text;
+        ctx.fillText(r.label, lx, y + 12 * vr);
       }
     });
   }
@@ -104,15 +123,16 @@ class ZonesPrimitive {
       if (x1 === null || y1 === null || y2 === null) continue;
       const broken = z.state === "broken";
       const base = broken ? COLORS.broken : COLORS[z.direction];
-      const alpha = broken ? 0.08 : 0.08 + 0.22 * (z.score / 100);
+      const alpha = broken ? 0.05 : 0.06 + 0.12 * (z.score / 100);
       this.rects.push({
         x1, x2, y1, y2,
         fill: rgba(base, alpha),
-        stroke: rgba(base, broken ? 0.5 : 0.85),
-        text: rgba(base, 1),
-        lineWidth: z.tf > this.chartTf ? 2 : 1,
+        stroke: rgba(base, broken ? 0.35 : 0.6),
+        text: broken ? INK.quiet : INK.label,
+        lineWidth: z.tf > this.chartTf ? 1.5 : 1,
         dashed: broken || z.state === "partial",
-        label: `${z.tf}m ${STATE_GLYPH[z.state] || ""} ${z.score}`,
+        label: broken ? "" : `${z.tf}m · ${STATE_WORD[z.state] || z.state} · ${z.score}`,
+        rank: 100 - z.score,
       });
     }
   }
@@ -126,15 +146,20 @@ export class ZoneChart {
   constructor(el) {
     this.chart = LWC.createChart(el, {
       autoSize: true,
-      layout: { background: { color: "#151a21" }, textColor: "#9aa4b1", fontSize: 11 },
-      grid: { vertLines: { color: "#1b212a" }, horzLines: { color: "#1b212a" } },
-      rightPriceScale: { borderColor: "#242b35" },
-      timeScale: { borderColor: "#242b35", timeVisible: true, secondsVisible: false, rightOffset: 8 },
-      crosshair: { mode: LWC.CrosshairMode.Normal },
+      layout: { background: { color: "#12151b" }, textColor: INK.quiet, fontSize: 11,
+        fontFamily: "Inter, system-ui, sans-serif" },
+      grid: { vertLines: { color: "rgba(255,255,255,.035)" }, horzLines: { color: "rgba(255,255,255,.035)" } },
+      rightPriceScale: { borderColor: "rgba(255,255,255,.08)", scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { borderColor: "rgba(255,255,255,.08)", timeVisible: true, secondsVisible: false, rightOffset: 8 },
+      crosshair: {
+        mode: LWC.CrosshairMode.Normal,
+        vertLine: { color: "rgba(231,234,240,.3)", labelBackgroundColor: "#252b36" },
+        horzLine: { color: "rgba(231,234,240,.3)", labelBackgroundColor: "#252b36" },
+      },
     });
     this.series = this.chart.addSeries(LWC.CandlestickSeries, {
-      upColor: "#26a69a", downColor: "#ef5350", borderVisible: false,
-      wickUpColor: "#26a69a", wickDownColor: "#ef5350",
+      upColor: INK.up, downColor: INK.down, borderVisible: false,
+      wickUpColor: INK.up, wickDownColor: INK.down,
     });
     this.zones = new ZonesPrimitive();
     this.series.attachPrimitive(this.zones);
@@ -178,8 +203,8 @@ export class ZoneChart {
       .slice(0, MAX_LEVEL_LINES);
     this.priceLines = chosen.map((lv) => this.series.createPriceLine({
       price: lv.price,
-      color: lv.side === "BSL" ? "rgba(239,83,80,.55)" : "rgba(38,166,154,.55)",
-      lineWidth: lv.source === "swing" ? 1 : 2,
+      color: lv.side === "BSL" ? "rgba(242,54,69,.45)" : "rgba(34,171,148,.45)",
+      lineWidth: 1,
       lineStyle: LWC.LineStyle.Dotted,
       axisLabelVisible: lv.source !== "swing",
       title: lv.source === "swing" ? "" : `${lv.source}${lv.count > 1 ? "×" + lv.count : ""}`,
@@ -191,12 +216,12 @@ export class ZoneChart {
     this.planLines.forEach((line) => this.series.removePriceLine(line));
     this.planLines = [];
     if (!setup || setup.entry == null || setup.stop == null) return;
-    const line = (price, color, title, style = LWC.LineStyle.Dashed) => this.series.createPriceLine({
-      price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title,
+    const line = (price, color, title, width = 2, style = LWC.LineStyle.Solid) => this.series.createPriceLine({
+      price, color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title,
     });
-    this.planLines.push(line(setup.entry, "#5b9cf5", "entry"));
-    this.planLines.push(line(setup.stop, "#ef5350", "stop"));
-    setup.targets.forEach((t, i) => this.planLines.push(line(t, "#26a69a", `T${i + 1}`, LWC.LineStyle.LargeDashed)));
+    this.planLines.push(line(setup.entry, INK.accent, "Entry"));
+    this.planLines.push(line(setup.stop, INK.down, "Stop"));
+    setup.targets.forEach((t, i) => this.planLines.push(line(t, INK.up, `T${i + 1}`, 1, LWC.LineStyle.Dashed)));
   }
 
   drawMarkers(breaks, sweeps) {
@@ -206,17 +231,25 @@ export class ZoneChart {
       const time = b.t + IST_OFFSET;
       if (!have.has(time)) continue;
       const bull = b.direction === "bull";
-      marks.push({ time, position: bull ? "aboveBar" : "belowBar", color: bull ? "#26a69a" : "#ef5350",
+      marks.push({ time, position: bull ? "aboveBar" : "belowBar", color: bull ? INK.up : INK.down,
                    shape: bull ? "arrowUp" : "arrowDown", text: b.kind });
     }
     for (const s of sweeps) {
       const time = s.t + IST_OFFSET;
       if (!have.has(time) || !MAJOR_SOURCES.has(s.source)) continue; // minor swing sweeps are noise
       const bull = s.direction === "bull";
-      marks.push({ time, position: bull ? "belowBar" : "aboveBar", color: "#f0b429", shape: "circle",
+      marks.push({ time, position: bull ? "belowBar" : "aboveBar", color: INK.sweep, shape: "circle",
                    text: `sweep ${s.source}` });
     }
-    marks.sort((a, b) => a.time - b.time);
-    this.markers.setMarkers(marks);
+    // Newest first; a marker that would overlap a newer one on the same side of the bars is left out.
+    marks.sort((a, b) => b.time - a.time);
+    const gap = MARKER_GAP_BARS * this.tf * 60;
+    const kept = [];
+    for (const m of marks) {
+      if (kept.length >= MAX_MARKERS) break;
+      if (kept.some((k) => k.position === m.position && Math.abs(k.time - m.time) < gap)) continue;
+      kept.push(m);
+    }
+    this.markers.setMarkers(kept.reverse());
   }
 }

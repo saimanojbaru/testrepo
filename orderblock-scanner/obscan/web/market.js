@@ -4,15 +4,21 @@ import { flash, flipOrder, sparkPath, sparkZero, tweenNumber } from "./fx.js";
 export const fmtPx = (v) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const fmtPct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(2)}%`);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const arrow = (bias) => (bias === "bull" || bias === "bear"
+  ? `<svg class="ico tri"><use href="#i-${bias === "bull" ? "up" : "down"}"/></svg>` : "");
+/** Sign of an R value as displayed (to 2 decimals), so -0.003 reads and colours as 0.00R: -1, 0 or 1. */
+export const rSign = (v) => Math.sign(Math.round(v * 100));
+/** Colour class for an after-cost estimate: losses red, break-even plain, a positive estimate amber (unproven). */
+export const rTone = (v) => ["down", "", "warn"][rSign(v) + 1];
+export const fmtR = (v) => (v == null ? "—" : rSign(v) === 0 ? "0.00R" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}R`);
 export const STATE_TEXT = {
-  in_zone: "IN ZONE", approaching: "NEAR ZONE", extended: "EXTENDED", no_zone: "NO ZONE",
-  mixed: "MIXED", caution: "CAUTION", waiting: "WAITING", index: "INDEX · CONTEXT",
+  in_zone: "In zone", approaching: "Near zone", extended: "Extended", no_zone: "No zone",
+  mixed: "Mixed", caution: "Caution", waiting: "Waiting", index: "Index · context",
 };
 const STATE_ORDER = { in_zone: 0, approaching: 1, caution: 2, extended: 3, no_zone: 4, mixed: 5, waiting: 6 };
 const GRADE_ORDER = { A: 0, B: 1, C: 2, "-": 3 };
 const REORDER_MS = 2500;
 const HOLD_MS = 4000;            // after a touch or scroll, keep tiles where they are
-const HEAT_FULL_PCT = 3;
 
 const SORTS = {
   strength: (a, b) => (b.chg ?? -99) - (a.chg ?? -99),
@@ -81,6 +87,7 @@ export class MarketView {
   }
 
   update(pulse) {
+    this.instrument = pulse.instrument || "options";
     this.tiles = pulse.tiles;
     this.byId = Object.fromEntries(pulse.tiles.map((t) => [t.symbol, t]));
     this.renderIndices(pulse.indices || []);
@@ -102,7 +109,7 @@ export class MarketView {
     const box = this.els.sectors;
     const keys = ["ALL", ...sectors.map((s) => s.name)];
     if (!this.chipNodes.has("ALL")) this.chipNodes.set("ALL", chip("ALL"));
-    this.chipNodes.get("ALL").querySelector("b").textContent = "All";
+    this.chipNodes.get("ALL").querySelector("b").textContent = "All sectors";
     for (const s of sectors) {
       if (!this.chipNodes.has(s.name)) this.chipNodes.set(s.name, chip(s.name));
       const node = this.chipNodes.get(s.name);
@@ -110,7 +117,6 @@ export class MarketView {
       const pct = node.querySelector(".c-pct");
       pct.textContent = fmtPct(s.chg);
       pct.className = `c-pct ${s.chg >= 0 ? "up" : "down"}`;
-      node.querySelector(".c-bar i").style.width = `${s.n ? (s.up / s.n) * 100 : 0}%`;
       node.title = `${s.name}: ${s.up} up, ${s.down} down · leader ${s.leader}, laggard ${s.laggard}`;
     }
     for (const [k, node] of this.chipNodes) {
@@ -153,26 +159,37 @@ export class MarketView {
       this.lastPicks = new Set();
       return;
     }
-    const html = picks.map((sym) => {
-      const t = this.byId[sym];
-      const s = t.setup;
-      const bull = s.bias === "bull";
-      const fresh = this.lastPicks.has(sym) ? "" : " enter";
-      const t1 = s.targets[0];
-      return `<button class="pick ${bull ? "bull" : "bear"}${fresh}" data-symbol="${esc(sym)}">
-        <div class="p-top"><b>${esc(t.name)}</b><span class="grade g${s.grade}">${s.grade}</span></div>
-        <div class="p-state">${bull ? "▲ LONG · CE" : "▼ SHORT · PE"} · ${STATE_TEXT[s.state]}</div>
-        <div class="p-levels"><span>entry <b>${fmtPx(s.entry)}</b></span><span>stop <b>${fmtPx(s.stop)}</b></span>
-          <span>${t1 ? `T1 <b>${fmtPx(t1)}</b>` : "T1 —"}</span></div>
-        <div class="p-rr">${s.rr ? `R:R 1:${s.rr.toFixed(1)}` : "no clear target"}${t.rank ? ` · #${t.rank} by strength` : ""}</div>
-      </button>`;
-    }).join("");
-    // Rebuild only when something visible changed, so a card is never replaced under a finger.
+    const html = picks.map((sym) => this.pickRow(sym)).join("");
+    // Rebuild only when something visible changed, so a row is never replaced under a finger.
     if (html !== this.picksHtml) {
       box.innerHTML = html;
       this.picksHtml = html;
     }
     this.lastPicks = new Set(picks);
+  }
+
+  pickRow(sym) {
+    const t = this.byId[sym];
+    const s = t.setup;
+    const bull = s.bias === "bull";
+    const fresh = this.lastPicks.has(sym) ? "" : " enter";
+    const t1 = s.targets[0];
+    const row = t.costs?.rows?.[this.instrument];
+    const net = row ? row.net_r : null;
+    const netCls = net == null ? " na" : [" neg", " na", " pos"][rSign(net) + 1];
+    const netText = net == null ? "\u2014" : fmtR(net);
+    const netNote = net != null ? "after costs" : this.instrument === "options" ? "not priced" : "no estimate";
+    return `<button class="pick ${bull ? "bull" : "bear"}${fresh}" data-symbol="${esc(sym)}"
+        title="${esc(`${t.name}: ${bull ? "long" : "short"}, grade ${s.grade}; the after-cost figure is an estimate`)}">
+      <span class="p-side">${arrow(s.bias)}</span>
+      <span class="p-main">
+        <span class="p-name"><b>${esc(t.name)}</b><span class="grade g${s.grade}">${s.grade}</span>
+          <small>${bull ? "Long · CE" : "Short · PE"} · ${STATE_TEXT[s.state].toLowerCase()}</small></span>
+        <span class="p-levels num"><span>Entry <b>${fmtPx(s.entry)}</b></span><span>Stop <b>${fmtPx(s.stop)}</b></span>`
+      + `<span class="p-t1">T1 <b>${t1 ? fmtPx(t1) : "\u2014"}</b></span></span>
+      </span>
+      <span class="p-net${netCls}"><b class="num">${netText}</b><small>${netNote}</small></span>
+    </button>`;
   }
 
   render(force) {
@@ -198,7 +215,7 @@ function chip(name) {
   el.type = "button";
   el.className = "chip";
   el.dataset.sector = name;
-  el.innerHTML = '<b></b><span class="c-pct"></span><span class="c-bar"><i></i></span>';
+  el.innerHTML = '<b></b><span class="c-pct"></span>';
   return el;
 }
 
@@ -207,10 +224,10 @@ function indexNode(symbol) {
   el.type = "button";
   el.className = "idx";
   el.dataset.symbol = symbol;
-  el.innerHTML = `<div class="i-top"><b></b><span class="t-bias"></span></div>
+  el.innerHTML = `<div class="i-top"><b></b><span class="exp-tag" hidden>EXPIRY</span><span class="t-bias"></span></div>
     <div class="i-px num"></div><div class="i-chg num"></div>
     <svg class="t-spark" viewBox="0 0 100 20" preserveAspectRatio="none"><line x1="0" x2="100" class="zero"/><path/></svg>
-    <div class="i-w" title="share of the index weight rising today"><i></i></div>`;
+    <div class="i-w" title="share of the index weight rising today"><i class="up"></i><i class="down"></i></div>`;
   return el;
 }
 
@@ -225,10 +242,10 @@ function paintIndex(node, t) {
   const chg = q(".i-chg");
   chg.textContent = fmtPct(t.chg);
   chg.className = `i-chg num ${t.chg > 0 ? "up" : t.chg < 0 ? "down" : ""}`;
-  node.dataset.dir = (t.chg || 0) >= 0 ? "up" : "down";
   const bias = t.setup.bias;
-  q(".t-bias").textContent = bias === "bull" ? "▲" : bias === "bear" ? "▼" : "•";
-  q(".t-bias").className = `t-bias ${bias}`;
+  setBias(q(".t-bias"), bias);
+  q(".exp-tag").hidden = !t.expiry_today;
+  q(".exp-tag").title = t.expiry_today ? `${t.name} options expire today: gamma and pin risk` : "";
   const zeroY = sparkZero(t.spark, 20);
   q(".t-spark path").setAttribute("d", sparkPath(t.spark, 100, 20));
   q(".t-spark path").setAttribute("class", (t.move || 0) >= 0 ? "up" : "down");
@@ -237,7 +254,16 @@ function paintIndex(node, t) {
   const day = t.drivers?.day;
   const bar = q(".i-w");
   bar.hidden = !day || day.up + day.down === 0;
-  if (day) q(".i-w i").style.width = `${Math.round(day.up_weight * 100)}%`;
+  if (day) q(".i-w .up").style.width = `${Math.round(day.up_weight * 100)}%`;
+}
+
+/** The bias mark: an up or down triangle, or nothing when there is no side. */
+function setBias(el, bias) {
+  if (el._b === bias) return;
+  el._b = bias;
+  el.innerHTML = arrow(bias);
+  el.className = `t-bias ${bias}`;
+  el.title = bias === "bull" ? "bullish" : bias === "bear" ? "bearish" : "no side";
 }
 
 function tileNode(symbol) {
@@ -263,11 +289,7 @@ function paintTile(node, t) {
   const chg = q(".t-chg");
   chg.textContent = fmtPct(t.chg);
   chg.className = `t-chg num ${t.chg > 0 ? "up" : t.chg < 0 ? "down" : ""}`;
-  const heat = Math.min(1, Math.abs(t.chg || 0) / HEAT_FULL_PCT);
-  node.style.setProperty("--heat", heat.toFixed(2));
-  node.dataset.dir = (t.chg || 0) >= 0 ? "up" : "down";
-  q(".t-bias").textContent = s.bias === "bull" ? "▲" : s.bias === "bear" ? "▼" : "•";
-  q(".t-bias").className = `t-bias ${s.bias}`;
+  setBias(q(".t-bias"), s.bias);
   const grade = q(".t-grade");
   grade.textContent = s.grade === "-" ? "" : s.grade;
   grade.className = `grade t-grade g${s.grade}`;
@@ -279,7 +301,9 @@ function paintTile(node, t) {
   const state = q(".t-state");
   state.textContent = STATE_TEXT[s.state] || "";
   state.className = `t-state s-${s.state}`;
-  q(".t-rr").textContent = s.rr ? `1:${s.rr.toFixed(1)}` : t.brk ? `${t.brk.kind}${t.brk.direction === "bull" ? "↑" : "↓"}` : "";
+  const rr = q(".t-rr");
+  rr.textContent = s.rr ? `1:${s.rr.toFixed(1)}` : t.brk ? `${t.brk.kind} ${t.brk.direction === "bull" ? "up" : "down"}` : "";
+  rr.title = s.rr ? "risk : reward to the first target" : "";
   node.classList.toggle("hot", s.state === "in_zone" && s.grade === "A");
   node.classList.toggle("stale", Boolean(t.stale));
   node.title = t.stale ? `No price for ${t.age == null ? "a while" : `${Math.round(t.age / 60)} min`}: numbers may be old` : "";

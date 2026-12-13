@@ -8,22 +8,30 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import logging
 import time
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
+from .calendar import parse_events
 from .config import ScannerConfig
+from .costs import after_costs
+from .evidence import GRADE_EDGE_R, evidence_payload
 from .feeds.base import Feed
+from .index_members import FITTED
 from .indices import canonical_index
-from .journal import Journal, changed_keys
+from .journal import SCHEMA_VERSION, Journal, changed_keys
 from .linkage import flip_map
 from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
-from .options import NoPlan, OptionDesk, option_inputs, price_inputs
-from .priority import NotifyPrefs, Router
+from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
+from .optwatch import OptionWatch
+from .priority import NotifyPrefs, Router, parse_windows
 from .runtime import AlertSink, Hub, IdleFeed, Runtime
 from .serialize import chart_payload
 from .settings import (
@@ -93,7 +101,8 @@ class Controller:
         score = self._alert_score if self._alert_score is not None else settings.alert_score
         error = None
         try:
-            feed = self._feed_factory() if self._feed_factory else make_feed(settings, self.http)
+            feed = (self._feed_factory() if self._feed_factory
+                    else make_feed(settings, self.http, cache_dir=self._cache_dir()))
         except ValueError as exc:
             feed, error = IdleFeed([display_symbol(s) for s in settings.symbols]), str(exc)
         self.bot = self._make_bot(settings)
@@ -102,11 +111,24 @@ class Controller:
         if self.bot is not None:
             routers["telegram"] = Router(_prefs(settings, settings.notify.telegram_level))
         runtime = Runtime(feed, cfg, score, hub=self.hub, sinks=sinks, routers=routers, journal=self.journal)
+        n = settings.notify
         runtime.options = _desk(settings, feed.name, self.http)
-        runtime.risk_per_trade = settings.notify.risk_per_trade
+        runtime.risk_per_trade = n.risk_per_trade
+        runtime.max_spread_pct = n.max_spread_pct
+        runtime.set_instrument(n.instrument, n.trade_value)
+        runtime.events = parse_events(settings.events)
+        if error is None:
+            runtime.option_watch = OptionWatch(runtime.options, n.risk_per_trade, n.max_spread_pct)
+        runtime.session_info = {"config_hash": config_hash(cfg, settings, score), "weights_version": FITTED,
+                                "schema": SCHEMA_VERSION}
         if error:
             runtime.status, runtime.error = "needs setup", error
         return runtime
+
+    def _cache_dir(self) -> Path | None:
+        """Warm-up history cache beside the settings file (the app's private folder on Android)."""
+        path = getattr(self.store, "path", None)
+        return Path(path).parent / "cache" if path is not None else None
 
     def _make_bot(self, settings: Settings) -> TelegramBot | None:
         tg = settings.telegram
@@ -195,6 +217,8 @@ class Controller:
             return rt.record()
         if route == "/api/health":
             return self._health(rt)
+        if route == "/api/evidence":
+            return {**evidence_payload(), "protocol": rt.record()["protocol"], "instrument": rt.instrument}
         if route.startswith("/api/flip/"):
             return self._flip(rt, urllib.parse.unquote(route[len("/api/flip/"):]), query)
         if route == "/api/journal":
@@ -214,8 +238,13 @@ class Controller:
             inputs = option_inputs(engine, query.get("side") or None)  # on the engine's thread
         except NoPlan as exc:
             raise ApiError(409, str(exc)) from exc
-        return await asyncio.to_thread(price_inputs, rt.options, inputs, set(rt.scanner.symbols),
-                                       rt.risk_per_trade)
+        plan = await asyncio.to_thread(price_inputs, rt.options, inputs, set(rt.scanner.symbols),
+                                       rt.risk_per_trade, rt.max_spread_pct)
+        engine_entry, stop = inputs["entry"], inputs["stop"]
+        chosen = summary(plan)
+        plan["costs"] = after_costs(inputs["grade"], engine_entry, stop, rt.trade_value, chosen)
+        plan["instrument"] = rt.instrument
+        return plan
 
     def _health(self, rt: Runtime) -> dict[str, Any]:
         """One look at whether the numbers on screen can be trusted right now."""
@@ -223,7 +252,8 @@ class Controller:
         stale = [t["symbol"] for t in (*pulse["tiles"], *pulse["indices"]) if t.get("stale")]
         return {"status": rt.status, "feed": rt.feed.name, "practice": rt.practice, "error": rt.error,
                 "feed_error": rt.feed_error, "stale": stale, "open_plans": rt.tracker.pending(),
-                "journal": self.journal is not None, "channels": sorted(rt.routers)}
+                "journal": self.journal is not None, "channels": sorted(rt.routers), **rt.health(),
+                **rt.session_info}
 
     def _flip(self, rt: Runtime, name: str, query: dict[str, str]) -> dict[str, Any]:
         index = canonical_index(name)
@@ -312,6 +342,15 @@ class Controller:
         return TelegramClient(settings.telegram.bot_token, self.http)
 
 
+def config_hash(cfg: ScannerConfig, settings: Settings, alert_score: int) -> str:
+    """Twelve hex digits that change whenever anything shaping an alert changes (never a secret):
+    the scanner settings, the alert threshold, the instrument and its cost inputs, the measured edges."""
+    n = settings.notify
+    body = {"scanner": repr(cfg), "alert_score": alert_score, "instrument": n.instrument,
+            "trade_value": n.trade_value, "max_spread_pct": n.max_spread_pct, "edges": GRADE_EDGE_R}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
 def _desk(settings: Settings, feed_name: str, http: Http) -> OptionDesk:
     """Real quotes need the broker the feed uses; the practice feeds get a practice chain."""
     if feed_name not in ("upstox", "kite"):
@@ -322,7 +361,8 @@ def _desk(settings: Settings, feed_name: str, http: Http) -> OptionDesk:
 
 def _prefs(settings: Settings, level: str) -> NotifyPrefs:
     n = settings.notify
-    return NotifyPrefs(level, frozenset(n.core), frozenset(n.muted), n.cooldown_min, n.max_per_hour)
+    return NotifyPrefs(level, frozenset(n.core), frozenset(n.muted), n.cooldown_min, n.max_per_hour,
+                       n.critical_per_hour, parse_windows(n.windows), n.digest_min)
 
 
 def _broker(body: dict[str, Any]) -> str:

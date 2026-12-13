@@ -1,7 +1,7 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
-import { renderCard, setWatched } from "./card.js";
+import { renderCard, setContext, setWatched } from "./card.js";
 import { tweenNumber } from "./fx.js";
-import { MarketView, esc, fmtPx } from "./market.js";
+import { MarketView, esc, fmtPx, fmtR, rTone } from "./market.js";
 import { wireSettings } from "./settings.js";
 import { SinceChart } from "./since.js";
 import { api, isNative, subscribe } from "./transport.js";
@@ -11,12 +11,15 @@ const SESSION_OPEN_MIN = 9 * 60 + 15;
 const SESSION_CLOSE_MIN = 15 * 60 + 30;
 const SWIPE_CLOSE_PX = 80;
 const LOUD = new Set(["critical", "high"]);
-const TIER_LABEL = { critical: "CRITICAL", high: "HIGH", medium: "MEDIUM", low: "LOW" };
+const TIER_LABEL = { critical: "CRITICAL", high: "HIGH", medium: "MEDIUM", low: "LOW", digest: "DIGEST" };
+const TIER_ICON = { critical: "alert", high: "alert", medium: "info", digest: "clock" };
+const HEALTH_POLL_MS = 30000;
+const WEEKEND = new Set([0, 6]);
 const SEEN_KEY = "obscan.seen";
 
 const state = {
   meta: null, tf: 5, selected: null, frames: null, price: null, alerts: [], unseen: 0,
-  tiles: {}, count: 0, sheetOpen: false, filter: "priority", seen: loadSeen(), lastTs: 0,
+  tiles: {}, count: 0, sheetOpen: false, filter: "priority", seen: loadSeen(), lastTs: 0, instrument: "options",
 };
 
 function loadSeen() {
@@ -30,6 +33,19 @@ const alertKey = (a) => `${a.ts}|${a.symbol}|${a.kind}|${a.zone_id || ""}`;
 const $ = (id) => document.getElementById(id);
 const istClock = (t) => new Date((t + IST_OFFSET) * 1000).toISOString().slice(11, 19);
 const minuteOf = (ts) => Math.floor(((ts + IST_OFFSET) % 86400) / 60) - SESSION_OPEN_MIN;
+const icon = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+const minus = (text) => text.replace(/(^|[\s(])-(?=\d)/g, "$1\u2212");  // typographic minus before numbers
+
+/** Where the exchange day is at `ts`, in words (holidays are not known here: the feed's silence shows them). */
+function sessionText(ts, status, practice) {
+  if (status !== "live") return status === "ended" ? "replay ended" : status || "";
+  if (practice) return "practice session";
+  const ist = new Date((ts + IST_OFFSET) * 1000);
+  const minute = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  if (WEEKEND.has(ist.getUTCDay())) return "market closed";
+  if (minute < SESSION_OPEN_MIN) return "pre-open";
+  return minute < SESSION_CLOSE_MIN ? "market open" : "market closed";
+}
 
 const chart = new ZoneChart($("chart"));
 const market = new MarketView({
@@ -137,10 +153,13 @@ function paintChartHead() {
   tweenNumber($("chartPrice"), state.price ?? t?.price, fmtPx);
   const trend = state.frames?.trend;
   $("chartTrend").textContent = trend ? `${state.tf}m ${trend}` : "";
-  $("chartTrend").className = `pill ${trend === "up" ? "up" : trend === "down" ? "down" : ""}`;
+  $("chartTrend").className = `tag ${trend === "up" ? "up" : trend === "down" ? "down" : ""}`;
   chart.setPlan(t?.setup);
   const s = t?.setup;
-  $("planStrip").innerHTML = s ? `<span class="grade g${s.grade}">${s.grade === "-" ? "·" : s.grade}</span>${esc(s.action)}` : "";
+  const own = t?.costs?.rows?.[state.instrument];
+  const net = own ? `<span class="tag ${rTone(own.net_r)}" title="an estimate, not a forecast">${fmtR(own.net_r)} after costs</span>` : "";
+  $("planStrip").innerHTML = s ? `<span class="grade g${s.grade}">${s.grade === "-" ? "" : s.grade}</span>`
+    + `<span>${esc(s.action)}</span>${net}` : "";
 }
 
 function buildTfSeg(timeframes) {
@@ -157,17 +176,23 @@ function routeText(a) {
   return parts.join(" · ");
 }
 
-function alertRow(a) {
+function alertRow(a, fresh) {
   const tier = a.tier || "low";
   const key = alertKey(a);
   const seen = state.seen.has(key);
+  const enter = fresh ? " enter" : "";
+  const label = `<span class="tier t-${esc(tier)}">${TIER_ICON[tier] ? icon(TIER_ICON[tier]) : ""}${TIER_LABEL[tier] || esc(tier)}</span>`;
+  if (a.kind === "digest") {
+    return `<div class="alert tier-digest${enter}"><div class="a-main"><span class="a-top">${label}<b>${esc(a.title || "Digest")}</b>
+      <span class="t">${esc(a.time || "")}</span></span><span class="a-plan">${esc(a.text)}</span></div></div>`;
+  }
   const loud = LOUD.has(tier);
   return `
-    <div class="alert tier-${esc(tier)}${seen ? " seen" : ""}">
+    <div class="alert tier-${esc(tier)}${seen ? " seen" : ""}${enter}">
       <button class="a-main" type="button" data-symbol="${esc(a.symbol)}">
-        <span class="a-top"><span class="tier t-${esc(tier)}">${TIER_LABEL[tier] || esc(tier)}</span>
-          <b class="${a.direction === "bull" ? "up" : "down"}">${esc(a.symbol)}</b>
-          ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}<span class="t">${esc(a.time)}</span></span>
+        <span class="a-top">${label}<b class="${a.direction === "bull" ? "up" : a.direction === "bear" ? "down" : ""}">${esc(a.symbol)}</b>
+          ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}${a.practice ? '<span class="tag">practice</span>' : ""}
+          <span class="t">${esc(a.time)}</span></span>
         <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
         <span class="a-why">${esc(a.why || "")}${a.route ? ` · ${esc(routeText(a))}` : ""}</span>
       </button>
@@ -178,12 +203,20 @@ function alertRow(a) {
     </div>`;
 }
 
+const shownAlerts = new Set();  // alert keys already on screen
 function renderAlerts() {
-  const list = state.filter === "priority" ? state.alerts.filter((a) => LOUD.has(a.tier)) : state.alerts;
+  const list = state.filter === "priority" ? state.alerts.filter((a) => LOUD.has(a.tier) || a.kind === "digest")
+    : state.alerts;
   const empty = state.filter === "priority"
-    ? "Nothing critical or high yet. Critical means a grade-A plan's zone was touched; All shows every alert."
+    ? "Nothing critical or high yet. Critical means a grade-A plan whose stop covers your costs (an estimate); All shows every alert."
     : "No alerts yet. Zone touches, sweeps and breakouts land here with their plan and priority.";
-  $("alerts").innerHTML = list.slice(0, 120).map(alertRow).join("") || `<div class="empty">${empty}</div>`;
+  // Only rows not shown before slide in; a re-render never replays the animation on the whole list.
+  const rows = list.slice(0, 120);
+  const html = rows.map((a) => alertRow(a, shownAlerts.size > 0 && !shownAlerts.has(alertKey(a)))).join("")
+    || `<div class="empty">${empty}</div>`;
+  const host = $("alerts");
+  if (host._h !== html) { host.innerHTML = html; host._h = html; }
+  for (const a of rows) shownAlerts.add(alertKey(a));
 }
 
 function paintAlertBadge() {
@@ -195,9 +228,10 @@ function paintAlertBadge() {
 function notifyDesktop(a) {
   if (isNative || !("Notification" in window) || Notification.permission !== "granted") return;
   if (!a.route?.phone?.send) return;
-  const title = `${a.practice ? "[Practice] " : ""}${TIER_LABEL[a.tier] || ""} ${a.symbol}`;
-  const note = new Notification(title, { body: a.plan ? `${a.text}\n${a.plan}` : a.text, tag: alertKey(a) });
-  note.onclick = () => { window.focus(); select(a.symbol, true); };
+  const title = a.kind === "digest" ? a.title : `${a.practice ? "[Practice] " : ""}${TIER_LABEL[a.tier] || ""} ${a.symbol}`;
+  const body = [a.text, a.plan, a.why].filter(Boolean).join("\n");
+  const note = new Notification(title, { body, tag: alertKey(a) });
+  note.onclick = () => { window.focus(); if (a.symbol) select(a.symbol, true); };
 }
 
 function onAlert(alert) {
@@ -233,18 +267,26 @@ function paintRecord() {
   const msg = host.dataset.msg ? `<small class="ok">${esc(host.dataset.msg)}</small>` : "";
   const rec = lastRecord?.record || {};
   const open = lastRecord?.open || 0;
-  const cell = (g) => {
+  const practice = lastRecord?.practice;
+  const rows = ["A", "B", "C", "all"].filter((g) => rec[g]).map((g) => {
     const r = rec[g];
-    return r ? `<span><b>${g === "all" ? "All" : `Grade ${g}`}</b> n=${r.n} · ${Math.round(r.win * 100)}% win · `
-      + `<b class="${r.avg_r >= 0 ? "up" : "down"}">${r.avg_r >= 0 ? "+" : ""}${r.avg_r.toFixed(2)}R</b> ±${r.se.toFixed(2)}</span>` : "";
-  };
-  const rows = ["A", "B", "C", "all"].map(cell).filter(Boolean).join("");
+    return `<span>${g === "all" ? "All" : `<span class="grade g${g}">${g}</span>`}</span><span>${r.n} · ${Math.round(r.win * 100)}% win</span>`
+      + `<b class="${rTone(r.avg_r) === "down" ? "down" : rTone(r.avg_r) ? "up" : ""}">${fmtR(r.avg_r)}</b>`
+      + `<span class="muted">±${r.se.toFixed(2)}</span>`;
+  }).join("");
   const n = rec.all?.n || 0;
   const verdict = n === 0 ? "No plan alert has finished yet; this fills in as the app runs in market hours."
-    : n < 30 ? `Too few to judge (${n}); 30+ before trusting the average.` : "";
-  host.innerHTML = `<div class="r-head">Live record <small>plan alerts, entry at the alert, before costs`
-    + `${open ? ` · ${open} open` : ""}</small></div>${rows ? `<div class="r-rows">${rows}</div>` : ""}`
-    + `${verdict ? `<small class="note">${verdict}</small>` : ""}${msg}`;
+    : n < 30 ? `Too few to judge (${n}); wait for 30+ before trusting the average.` : "";
+  const pr = lastRecord?.protocol;
+  const next = pr?.next_look || pr?.looks?.[pr.looks.length - 1] || 1;
+  const ft = pr ? `<div class="ft"><div class="r-head"><b>Forward test</b><small>grade A, ${esc(lastRecord.instrument)}, `
+    + `after costs, real trades only</small></div>
+      <div class="ft-bar" title="${pr.n} of ${next} trades to the next look"><i style="width:${Math.min(100, pr.n / next * 100)}%"></i></div>
+      <small class="note">${esc(pr.text)}</small></div>` : "";
+  host.innerHTML = `<div class="r-head"><b>${practice ? "Practice record" : "Live record"}</b><small>plan alerts, entry at the alert, `
+    + `before costs${open ? ` · ${open} open` : ""}</small></div>`
+    + `${rows ? `<div class="r-grid"><span class="h">Grade</span><span class="h">Trades</span><span class="h">Avg</span><span class="h">SE</span>${rows}</div>` : ""}`
+    + `${verdict ? `<small class="note">${verdict}</small>` : ""}${ft}${msg}`;
 }
 
 // ----- live messages ---------------------------------------------------------------------------
@@ -252,9 +294,11 @@ function setBadge(meta, status, error, feedError, stale = 0) {
   const badge = $("feedBadge");
   const label = meta?.practice ? "PRACTICE DATA" : (meta?.feed || "").toUpperCase();
   const problem = error || feedError || (stale ? `${stale} stale price${stale > 1 ? "s" : ""}` : "");
-  badge.textContent = problem ? `${label} · ${problem}` : status === "live" ? label : `${label} · ${status}`;
-  badge.title = badge.textContent;
-  badge.className = `badge ${problem ? "error" : meta?.practice ? "sim" : status === "live" ? "live" : ""}`;
+  const long = problem ? `${label} · ${problem}` : status === "live" ? `${label} · LIVE` : `${label} · ${status}`;
+  const short = problem ? "DATA ERROR" : meta?.practice ? "PRACTICE" : status === "live" ? "LIVE" : String(status).toUpperCase();
+  badge.innerHTML = `<span class="long">${esc(long)}</span><span class="short">${esc(short)}</span>`;
+  badge.title = long;
+  badge.className = `status-chip ${problem ? "is-error" : meta?.practice ? "is-practice" : status === "live" ? "is-live" : ""}`;
 }
 
 function applyMeta(meta) {
@@ -269,6 +313,7 @@ function applyMeta(meta) {
     state.frames = null;
   }
   setBadge(meta, meta.status, meta.error, meta.feed_error);
+  $("footMeta").textContent = `obscan ${meta.version || ""}`;
 }
 
 function onPulse(msg) {
@@ -276,14 +321,18 @@ function onPulse(msg) {
   state.tiles = Object.fromEntries([...msg.tiles, ...indices].map((t) => [t.symbol, t]));
   setWatched(Object.keys(state.tiles));
   state.count = msg.breadth.n;
+  state.instrument = msg.instrument || "options";
+  setContext({ breadth: msg.breadth, instrument: state.instrument });
+  paintCalendar(msg.calendar);
   document.body.classList.toggle("warming", msg.status !== "live" && msg.status !== "ended");
   setBadge(state.meta, msg.status, msg.error, msg.feed_error, msg.stale || 0);
   if (msg.ts) { $("clock").textContent = istClock(msg.ts); state.lastTs = msg.ts; }
+  $("sessionLabel").textContent = sessionText(msg.ts || state.lastTs, msg.status, msg.practice);
   market.update(msg);
   if (msg.paths) since.paths = msg.paths;
   since.visible = market.visibleSet();
   since.setReference(indices[0]?.symbol, new Set(indices.map((t) => t.symbol)));
-  $("sinceRef").textContent = indices.length ? `· dashed: ${indices[0].name}` : "";
+  $("sinceRef").textContent = indices.length ? `dashed: ${indices[0].name}` : "";
   since.setLive([...msg.tiles, ...indices], minuteOf);
   if (!state.selected && msg.tiles.length) select(msg.picks[0] || market.tiles[0]?.symbol);
   renderCards();
@@ -300,6 +349,7 @@ function handle(msg) {
       if (state.selected) loadChart();
       break;
     case "outcome":
+    case "option_outcome":
       loadRecord();
       break;
     case "pulse":
@@ -330,6 +380,118 @@ function handle(msg) {
     default:
       break;
   }
+}
+
+// ----- today's calendar: expiries and the events entered in Settings ---------------------------------
+function paintCalendar(cal) {
+  const host = $("calendar");
+  if (!cal) { host.hidden = true; return; }
+  const items = [];
+  if (cal.expiries.length) {
+    items.push(`<span class="cal-item expiry" title="options expiring today (holiday shifts aside)">${icon("clock")}`
+      + `Expiry: ${esc(cal.expiries.join(", "))}</span>`);
+  }
+  for (const e of cal.events) {
+    items.push(`<span class="cal-item event">${icon("calendar")}${e.time ? `${esc(e.time)} ` : ""}${esc(e.label)}</span>`);
+  }
+  for (const e of cal.upcoming.slice(0, 2)) {
+    items.push(`<span class="cal-item">${icon("calendar")}${esc(e.date.slice(5))} ${esc(e.label)}</span>`);
+  }
+  const html = items.join("");
+  if (host._h !== html) { host.innerHTML = html; host._h = html; }
+  host.hidden = !items.length;
+}
+
+// ----- evidence: what the backtest measured, and where the forward test stands ---------------------
+let evidence = null;
+async function loadEvidence() {
+  const res = await api("GET", "/api/evidence");
+  if (!res.ok) return;
+  evidence = res.body;
+  setContext({ evidence });
+  $("fitnessText").textContent = minus(evidence.fitness);
+  $("fitnessBadge").textContent = evidence.badge;
+  renderCards();
+}
+
+function evidenceHtml(ev) {
+  const g = ev.grades.map((r) => `<tr class="${r.grade === "A" ? "em" : ""}"><td>Grade ${r.grade}</td><td>${r.n.toLocaleString("en-IN")}</td>`
+    + `<td>${fmtR(r.edge_r)}</td><td>±${r.se.toFixed(3)}</td></tr>`).join("");
+  const net = ev.net.map((r) => `<tr><td>${r.instrument === "cash" ? "Cash intraday" : "Futures"}</td><td>${fmtR(r.mean_r)}</td>`
+    + `<td>±${r.se.toFixed(3)}</td></tr>`).join("");
+  const opt = ev.options.map((r) => `<tr><td>ATM, IV ${r.iv_pct}%, spread ${r.spread_pct}% of premium</td><td>${fmtR(r.mean_r)}</td>`
+    + `<td>±${r.se.toFixed(3)}</td></tr>`).join("");
+  const halves = ev.halves.map((h) => `<tr><td>${esc(h.period)}</td><td>${fmtR(h.edge_r)}</td></tr>`).join("");
+  const pr = ev.protocol;
+  return `<div class="ev"><p class="ev-lead">${esc(minus(ev.fitness))}</p>
+    <h3>Before costs, by grade</h3><table class="ev-table"><tr><th>Grade</th><th>Alerts</th><th>Mean R</th><th>SE</th></tr>${g}</table>
+    <p>${esc(ev.source)}. Standard errors are clustered by trading day.</p>
+    <h3>Grade A after costs, every alert at its own stop</h3><table class="ev-table"><tr><th>Instrument</th><th>Mean R</th><th>SE</th></tr>${net}</table>
+    <h3>Grade A as an option trade (replayed on the real price paths)</h3><table class="ev-table"><tr><th>Assumption</th><th>Mean R</th><th>SE</th></tr>${opt}</table>
+    <p>One point of implied volatility moves a grade-A option trade by about ${ev.vol_point_r.toFixed(2)}R (median), more
+      than the whole edge, so the option result is mostly a bet on volatility. The median grade-A stop is
+      ${ev.median_stop_bps} bps; only stops wider than about 25-35 bps get near break-even in futures.</p>
+    <h3>Grade A by half-year</h3><table class="ev-table"><tr><th>Period</th><th>Mean R</th></tr>${halves}</table>
+    <h3>Forward test</h3>
+    <p>Registered ${esc(pr.registered)}, before any live trade: grade-A trades in your instrument (${esc(ev.instrument)}),
+      after real costs, judged at ${pr.looks.join(", ")} trades. It stops early for futility when the upper bound
+      falls below zero. ${ev.trades_to_confirm} trades would be needed to tell +0.12R from zero, so a positive verdict is
+      unlikely within the test even if the edge is real: run it on paper; it can only catch a clear loser.</p>
+    <p><b>Now:</b> ${esc(pr.text)}</p></div>`;
+}
+
+function openEvidence() {
+  $("evBody").innerHTML = evidence ? evidenceHtml(evidence) : '<p class="empty">Loading…</p>';
+  $("evidence").showModal();
+  loadEvidence().then(() => { if (evidence) $("evBody").innerHTML = evidenceHtml(evidence); });
+}
+
+// ----- data health: can the numbers on screen be trusted right now ----------------------------------
+let health = null;
+async function loadHealth() {
+  const res = await api("GET", "/api/health");
+  if (!res.ok) return;
+  health = res.body;
+  const problems = [];
+  if (health.error || health.feed_error) problems.push(["bad", "Feed error"]);
+  if (health.stale?.length) problems.push(["warn", `${health.stale.length} stale`]);
+  if (health.gaps_last_hour) problems.push(["warn", `${health.gaps_last_hour} gap${health.gaps_last_hour > 1 ? "s" : ""}`]);
+  if (!health.practice && health.clock_skew_sec != null && Math.abs(health.clock_skew_sec) > 5) {
+    problems.push(["warn", "Clock skew"]);
+  }
+  if (health.price_jumps?.length) problems.push(["warn", "Price jump"]);
+  const [level, text] = problems.find((p) => p[0] === "bad") || problems[0] || ["ok", "Data OK"];
+  const btn = $("healthBtn");
+  btn.className = `status-chip health ${level}`;
+  $("healthText").textContent = text;
+  btn.title = problems.length ? problems.map((p) => p[1]).join(" · ") : "Feed, clock and prices look fine";
+  if ($("health").open) $("hlBody").innerHTML = healthHtml(health);
+}
+
+function healthHtml(h) {
+  const skew = h.practice ? "simulated (practice data runs on its own clock)"
+    : h.clock_skew_sec == null ? "no ticks yet" : `${h.clock_skew_sec >= 0 ? "+" : ""}${h.clock_skew_sec}s vs this device`;
+  const rows = [
+    ["Feed", `${esc(h.feed)}${h.practice ? " (practice data)" : ""} · ${esc(h.status)}`],
+    ["Problem", esc(h.error || h.feed_error || "none")],
+    ["Exchange clock", skew],
+    ["Stale prices", h.stale?.length ? esc(h.stale.join(", ")) : "none"],
+    ["Gaps, last hour", h.gaps_last_hour ? h.gaps.map((g) => `${esc(g.symbol)} ${g.minutes} min`).join(", ") : "none"],
+    ["Corporate actions", h.price_jumps?.length ? h.price_jumps.map(esc).join("<br>") : "none found in the warm-up"],
+    ["History cache", h.history_cache ? `${h.history_cache.hits} days from disk, ${h.history_cache.misses} fetched` : "off"],
+    ["Option watch", h.option_watch ? `${h.option_watch.priced} plans priced${h.option_watch.practice ? " (practice)" : ""}` : "off"],
+    ["Open plans", String(h.open_plans)],
+    ["Alert channels", esc((h.channels || []).join(", "))],
+    ["Journal", h.journal ? `on · schema ${h.schema}` : "off"],
+    ["Config", `${esc(h.config_hash || "—")} · weights ${esc(h.weights_version || "—")}`],
+  ];
+  return `<dl class="hl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+}
+
+function openHealth() {
+  $("hlBody").innerHTML = health ? healthHtml(health) : '<p class="empty">Loading…</p>';
+  $("health").showModal();
+  loadHealth();
 }
 
 // ----- controls ----------------------------------------------------------------------------------
@@ -370,13 +532,18 @@ function wireControls() {
     renderAlerts();
   });
   wireSheet();
+  $("fitnessMore").addEventListener("click", openEvidence);
+  $("evidenceBtn").addEventListener("click", openEvidence);
+  $("evClose").addEventListener("click", () => $("evidence").close());
+  $("healthBtn").addEventListener("click", openHealth);
+  $("hlClose").addEventListener("click", () => $("health").close());
 }
 
 async function init() {
   document.body.classList.add("warming");
   let res = await api("GET", "/api/meta");
   while (!res.ok) {  // the engine may still be starting (app launch)
-    $("feedBadge").textContent = "starting…";
+    $("feedBadge").textContent = "STARTING…";
     await new Promise((r) => setTimeout(r, 500));
     res = await api("GET", "/api/meta");
   }
@@ -387,6 +554,9 @@ async function init() {
   document.body.classList.toggle("native", isNative);
   renderAlerts();
   paintRecord();
+  loadEvidence();
+  loadHealth();
+  setInterval(loadHealth, HEALTH_POLL_MS);
   subscribe(handle, (up) => $("connDot").classList.toggle("ok", up));
 }
 

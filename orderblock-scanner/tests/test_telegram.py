@@ -3,12 +3,14 @@ import json
 
 import pytest
 
+from obscan.calendar import parse_events
 from obscan.config import ScannerConfig
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.net import BrokerError
 from obscan.priority import NotifyPrefs, Router
 from obscan.runtime import IdleFeed, Runtime
 from obscan.telegram import MAX_MESSAGE, TelegramBot, TelegramClient, detect_chats, format_alert, routed_to
+from obscan.timeutil import day_start_utc
 from tests.fakes import FakeHttp
 
 TOKEN = "123456789:AAH" + "x" * 32
@@ -95,7 +97,9 @@ def test_commands():
     runtime = make_runtime()
     bot, _clock = make_bot(runtime)
     assert "/zones SYMBOL" in bot.handle_update(message("/help"))
-    assert bot.handle_update(message("/start@my_bot")).startswith("obscan commands")
+    start = bot.handle_update(message("/start@my_bot"))
+    assert start.startswith("Stock-zone context with a measured negative option expectancy")
+    assert "obscan commands:" in start
     status = bot.handle_update(message("/status"))
     assert "Feed: idle" in status and "Symbols: 2" in status
     zones = bot.handle_update(message("/zones aaa"))
@@ -111,6 +115,11 @@ def test_commands():
     assert bot.handle_update(message("/priority")).startswith(("No high", "❗", "‼️", "▲", "▼"))
     assert bot.handle_update(message("/digest")).startswith(("Nothing was held back", "Held back"))
     assert "plan alert" in bot.handle_update(message("/record"))
+    assert "Forward test (registered 2026-12-13)" in bot.handle_update(message("/record"))
+    runtime.events = parse_events(["2026-12-29 TCS results"])
+    runtime.exchange_now = lambda: day_start_utc(20816) + 10 * 3600  # 29 Dec 2026, 10:00 IST
+    events = bot.handle_update(message("/events"))
+    assert "Expiring today: NIFTY, BANKNIFTY" in events and "Event: TCS results" in events
     assert "snoozed for 30 min" in bot.handle_update(message("/mute AAA 30"))
     assert runtime.routers["telegram"].snoozed["AAA"] > 0
     assert bot.handle_update(message("/unmute")) == "Alerts resumed." and not runtime.routers["telegram"].snoozed
@@ -125,7 +134,7 @@ def test_commands():
 def test_commands_while_starting():
     bot, _ = make_bot(None)
     for cmd in ("/status", "/near", "/zones AAA", "/level high", "/priority", "/digest", "/record",
-                "/flip", "/mute AAA"):
+                "/flip", "/mute AAA", "/events"):
         assert bot.handle_update(message(cmd)) == "Starting..."
 
 
@@ -156,5 +165,5 @@ def test_bot_loops_send_batches_and_replies(monkeypatch):
         return sent
 
     sent = asyncio.run(run())
-    assert any(t.startswith("obscan commands") for t in sent) and any("AAA" in t for t in sent)
+    assert any("obscan commands:" in t for t in sent) and any("AAA" in t for t in sent)
     assert bot.last_error == "network down"

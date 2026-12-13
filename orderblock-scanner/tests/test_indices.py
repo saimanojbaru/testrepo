@@ -98,6 +98,16 @@ def index_engine(price, trend=Trend.UP):
     return eng
 
 
+def test_overlapping_demand_and_supply_read_as_one_contested_band():
+    eng = index_engine(100.5)
+    eng.zones.add(zone(top=100.9, bottom=100.2, zid="D1"))                      # demand around price
+    eng.zones.add(zone(I.Direction.BEAR, top=101.0, bottom=100.4, zid="S1"))   # supply overlapping it
+    s = I.build_setup(eng)
+    assert (s.support.id, s.resistance.id) == ("D1", "S1")
+    assert "overlap at 100.20–101.00: a contested area, not a level" in s.action
+    assert "Support 100.20" not in s.action and "Resistance 100.40" not in s.action
+
+
 def test_index_gets_levels_not_a_trade_plan():
     eng = index_engine(100.5)
     eng.zones.add(zone(top=100.8, bottom=100.3, zid="D1"))                      # demand, price inside
@@ -134,7 +144,9 @@ def test_index_zone_alerts_never_buzz_and_carry_no_plan():
     tag = Classifier().tag
     zone_alert = {"kind": "zone_touched", "symbol": "NIFTY", "score": 99, "plan": "x", "grade": "A"}
     assert tag(zone_alert)["tier"] == "low"
-    assert tag({**zone_alert, "symbol": "SBIN"})["tier"] == "critical"
+    stock = {**zone_alert, "symbol": "SBIN", "ts": 1000,
+             "costs": {"rows": {"options": {"cost_r": 0.05, "net_r": 0.096}}}}
+    assert tag(stock)["tier"] == "critical"
     assert tag({"kind": "breakout", "symbol": "NIFTY"})["tier"] == "high"  # a PDH/PDL break is still news
     feed = SimulatedFeed(symbols=["NIFTY", "SBIN"], seed=3, warmup_days=0)
     rt = Runtime(IdleFeed(["NIFTY", "SBIN"]), CFG, 0)

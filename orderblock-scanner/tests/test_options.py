@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from obscan.evidence import GRADE_EDGE_R
 from obscan.net import BrokerError
 from obscan.options import (
     YEAR_SEC,
@@ -13,14 +14,19 @@ from obscan.options import (
     Quote,
     bs_price,
     charges,
+    choose_row,
     delta_theta,
     expiry_ts,
+    gamma_vega,
     implied_vol,
     kite_contracts,
+    option_text,
     overlay,
     pick,
+    pin_of,
     sim_contracts,
     sim_quote,
+    summary,
     upstox_contracts,
 )
 from tests.fakes import FakeHttp
@@ -43,9 +49,9 @@ def test_black_scholes_parity_iv_round_trip_and_greeks():
 
 
 def test_charges_by_hand():
-    # 1 lot of 100 bought at 10, sold at 12: turnover 2,200.
-    exchange = 0.000355 * 2200
-    expected = 40 + 0.001 * 1200 + exchange + 0.18 * (40 + exchange) + 0.00003 * 1000
+    # 1 lot of 100 bought at 10, sold at 12: premium turnover 2,200 (FY2025-26 rates, obscan.costs).
+    fees = 0.0003503 * 2200 + 0.000001 * 2200
+    expected = 40 + 0.001 * 1200 + fees + 0.18 * (40 + fees) + 0.00003 * 1000
     assert charges(10, 12, 1, 100) == pytest.approx(expected)
 
 
@@ -121,11 +127,16 @@ def test_practice_chain():
     chain = sim_contracts("NIFTY", 25930, NOW)
     strikes = sorted({c.strike for c in chain})
     assert len(chain) == 26 and strikes[1] - strikes[0] == 100 and 25900 in strikes
-    assert all(c.expiry == expiry_ts("2026-12-17") and c.lot == 75 for c in chain)  # Thursday
-    on_thursday = sim_contracts("NIFTY", 25930, expiry_ts("2026-12-17") + 60)
-    assert on_thursday[0].expiry == expiry_ts("2026-12-24")
+    assert all(c.expiry == expiry_ts("2026-12-15") and c.lot == 65 for c in chain)  # NIFTY: weekly, Tuesday
+    after_expiry = sim_contracts("NIFTY", 25930, expiry_ts("2026-12-15") + 60)
+    assert after_expiry[0].expiry == expiry_ts("2026-12-22")
     stock = sim_contracts("RELIANCE", 1460, NOW)
     assert stock[0].lot == 350 and sorted({c.strike for c in stock})[1] - sorted({c.strike for c in stock})[0] == 5
+    assert stock[0].expiry == expiry_ts("2026-12-29")  # stocks: monthly, the last Tuesday
+    assert sim_contracts("RELIANCE", 1460, expiry_ts("2027-02-24"))[0].expiry == expiry_ts("2027-03-30")
+    assert sim_contracts("SENSEX", 84000, NOW)[0].expiry == expiry_ts("2026-12-17")  # BSE: Thursday
+    assert sim_contracts("BANKEX", 62000, NOW)[0].expiry == expiry_ts("2026-12-31")  # monthly, last Thursday
+    assert sim_contracts("BANKNIFTY", 59000, NOW)[0].lot == 30
     q = sim_quote(chain[0], 25930, NOW)
     assert q.bid < q.ltp < q.ask
 
@@ -148,7 +159,9 @@ def test_desk_upstox_loads_once_a_day_and_caches_quotes():
     plan = desk.plan("RELIANCE", "bull", 1462, 1462, 1458, 1470, {"RELIANCE"}, risk_per_trade=3000, grade="A")
     assert [c["key"] for c in plan["contracts"]] == ["NSE_FO|1", "NSE_FO|5"] and not plan["practice"]
     first = plan["contracts"][0]
-    assert plan["edge_r"] == 0.12 and first["ev_r"] == pytest.approx(0.12 - first["cost_r"])
+    edge = GRADE_EDGE_R["A"]
+    assert plan["edge_r"] == edge and first["ev_r"] == pytest.approx(edge - first["cost_r"], abs=0.006)
+    assert plan["chosen"] == "NSE_FO|1" and first["moneyness"] == "ATM" and first["liquidity"] == "ok"
     assert plan["contracts"][0]["spread"] == pytest.approx(0.4) and plan["contracts"][0]["oi"] == 5
     desk.plan("RELIANCE", "bull", 1462, 1462, 1458, 1470, {"RELIANCE"})
     assert len(calls) == 1  # quotes cached for a few seconds
@@ -272,3 +285,53 @@ def test_option_route_and_telegram_command():
         return codes
 
     assert asyncio.run(body()) == [404, 400]
+
+
+def test_overlay_states_costs_against_the_options_own_move_and_its_volatility_risk():
+    c = contract()
+    row = overlay(c, quote_for(c, 0.4), 1460, 1460, 1456, 1468, NOW)
+    gross = row["at_entry"] - row["at_stop"]
+    assert row["cost_r"] == pytest.approx(row["costs_lot"] / c.lot / gross, abs=0.02)  # costs over the 1R move
+    t = (c.expiry - NOW) / YEAR_SEC
+    _, vega = gamma_vega(1460, c.strike, t, row["iv"] / 100)
+    assert row["vol_point_r"] == pytest.approx(vega / gross, abs=0.02) and row["vol_point_r"] > 0.5
+    assert row["gamma_1pct"] > 0 and row["estimate"] and row["moneyness"] == "ATM" and row["liquidity"] == "ok"
+
+
+def test_liquidity_flags_one_sided_or_wide_quotes():
+    c = contract()
+    one_sided = overlay(c, Quote(20.0, None, 20.5), 1460, 1460, 1456, 1468, NOW)
+    assert one_sided["liquidity"] == "thin" and one_sided["liquidity_why"] == "no two-sided quote"
+    wide = overlay(c, quote_for(c, 2.0), 1460, 1460, 1456, 1468, NOW, max_spread_pct=2.0)
+    assert wide["spread_pct"] > 2 and wide["liquidity"] == "thin" and "limit 2%" in wide["liquidity_why"]
+
+
+def test_the_alert_carries_the_atm_contract_when_it_trades_properly():
+    atm = {"key": "A", "moneyness": "ATM", "cost_r": 0.4, "liquidity": "ok"}
+    itm = {"key": "I", "moneyness": "ITM", "cost_r": 0.3, "liquidity": "ok"}
+    thin_atm = {**atm, "liquidity": "thin"}
+    assert choose_row([itm, atm])["key"] == "A"
+    assert choose_row([thin_atm, itm])["key"] == "I"         # thin ATM: the cheapest liquid one
+    assert choose_row([thin_atm])["key"] == "A"              # nothing liquid: still show something
+    assert choose_row([{"key": "X"}]) is None
+    plan = {"contracts": [itm, atm], "chosen": "A", "practice": True, "pin": None, "priced_at": 5}
+    assert summary(plan)["key"] == "A" and summary(plan)["practice"] and summary({"contracts": []}) is None
+
+
+def test_expiry_day_pin_is_the_strike_with_most_open_interest():
+    chain = [contract(kind, k, key=f"{kind}{k}") for kind in ("CE", "PE") for k in (1440.0, 1460.0, 1480.0)]
+    quotes = {c.key: Quote(10, 9.9, 10.1, oi={1440.0: 100, 1460.0: 900, 1480.0: 300}[c.strike]) for c in chain}
+    pin = pin_of(chain, quotes, 1452.0)
+    assert pin == {"strike": 1460.0, "distance_pct": pytest.approx(0.55, abs=0.01), "oi_share": 0.69}
+    assert pin_of(chain, {}, 1452.0) is None
+
+
+def test_desk_reads_open_interest_around_the_money_on_expiry_day():
+    today = expiry_ts("2026-12-14")
+    desk = OptionDesk("sim", clock=lambda: NOW)
+    plan = desk.plan("NIFTY", "bull", 25930, 25930, 25900, 26000, {"NIFTY"}, grade=None)
+    assert plan["pin"] is None and today < plan["contracts"][0]["expiry_ts"]  # NIFTY's next expiry is Tuesday
+    tuesday = OptionDesk("sim", clock=lambda: expiry_ts("2026-12-15") - 3 * 3600)
+    on_expiry = tuesday.plan("NIFTY", "bull", 25930, 25930, 25900, 26000, {"NIFTY"})
+    assert on_expiry["contracts"][0]["expiry_today"] and "EXPIRY TODAY" in option_text(
+        {**on_expiry, "levels": {"entry": 25930, "stop": 25900, "target": 26000, "source": "test"}})

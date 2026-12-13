@@ -1,6 +1,7 @@
 package com.obscan.app
 
 import android.content.Context
+import android.util.Log
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 
@@ -46,6 +47,8 @@ object Engine {
 
 /** Called from Python (the engine thread). Method names must match obscan/mobile.py. */
 class EngineListener(private val context: Context) {
+    private val vault by lazy { Vault.androidKeystore() }
+
     fun onMessage(text: String) {
         PushHub.deliver(text)
     }
@@ -56,6 +59,21 @@ class EngineListener(private val context: Context) {
 
     @Suppress("UNUSED_PARAMETER")
     fun onStatus(text: String) = Unit
+
+    /** Secrets in settings.json, sealed by the Keystore. If the Keystore fails, the value stays as it was. */
+    fun seal(text: String): String = try {
+        vault.seal(text)
+    } catch (e: Exception) {
+        Log.w("obscan", "keystore unavailable; secret left unsealed", e)
+        text
+    }
+
+    fun open(text: String): String = try {
+        vault.open(text)
+    } catch (e: Exception) {
+        Log.w("obscan", "keystore unavailable; sealed secret cannot be read", e)
+        ""
+    }
 }
 
 /** Routes live pushes to the visible screen, if any. */

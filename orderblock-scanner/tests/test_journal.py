@@ -118,3 +118,55 @@ def test_record_command(tmp_path, capsys):
     main(["record", "--journal", str(tmp_path), "--cost-bps", "5"])
     out = capsys.readouterr().out
     assert "2 finished plan alert(s)" in out and "Costs: 5.0 bps" in out and "avg +0.45R" in out
+
+
+def test_record_command_leaves_practice_out_and_shows_options_and_the_forward_test(tmp_path, capsys, monkeypatch):
+    from obscan.__main__ import main
+
+    monkeypatch.setenv("OBSCAN_HOME", str(tmp_path / "home"))  # default settings: options at Rs 5L
+    j = Journal(tmp_path / "journal")
+    for d, r in enumerate([2.0, -1.0]):
+        j.write("outcome", ts(d, 11, 0), {"alert_ts": ts(d, 10, 0), "grade": "A", "r": r,
+                                          "outcome": "win" if r > 0 else "loss", "entry": 100.0, "stop": 99.0})
+    j.write("outcome", ts(2, 11, 0), {"alert_ts": ts(2, 10, 0), "grade": "A", "r": 2.0, "outcome": "win",
+                                      "entry": 100.0, "stop": 99.0, "practice": True})
+    j.write("option_outcome", ts(2, 11, 0), {"alert_ts": ts(2, 10, 0), "grade": "A", "r": 1.5, "practice": True})
+    main(["record", "--journal", str(tmp_path / "journal")])
+    out = capsys.readouterr().out
+    assert "1 practice result(s) (simulated prices) left out" in out and "avg +0.50R" in out
+    assert "Option results: none yet (1 practice result(s) left out)" in out
+    assert "Instrument in settings: options" in out and "Forward test (registered 2026-12-13)" in out
+
+
+def test_rows_carry_schema_and_app_version(tmp_path):
+    from obscan import __version__
+    from obscan.journal import SCHEMA_VERSION
+
+    j = Journal(tmp_path)
+    j.write("alert", ts(0, 10, 0), symbol="SBIN")
+    row = j.rows("alert")[0]
+    assert row["v"] == SCHEMA_VERSION and row["app"] == __version__
+
+
+def test_outcome_rows_keep_what_an_audit_needs():
+    t = PlanTracker()
+    t.watch({**plan(), "zone_id": "z1", "checks": {"time": True, "vwap": False}})
+    out = t.on_bar(minute(10, 2, 100.0, 102.5, 99.8, 102.2))
+    assert out[0]["zone_id"] == "z1" and out[0]["checks"] == {"time": True, "vwap": False}
+    assert out[0]["exit_price"] == 102.0 and out[0]["outcome"] == "win"
+
+
+def test_option_result_is_net_of_spread_and_charges_over_the_cards_risk():
+    from obscan.costs import charges
+    from obscan.journal import option_record, option_result
+
+    alert = {**plan(), "option": {"key": "K", "label": "TEST 100 CE", "lot": 500, "risk_lot": 1000, "practice": False}}
+    outcome = {"exit_ts": ts(0, 10, 30), "r": 2.0, "outcome": "win"}
+    row = option_result(alert, {"ask": 10.0, "spread": 0.2}, 12.0, 0.2, outcome)
+    pnl = (12.0 - 10.0) * 500 - charges("options", 5000, 6000)
+    assert row["r"] == pytest.approx(pnl / 1000, abs=0.001) and row["stock_r"] == 2.0 and not row["practice"]
+    missing = option_result(alert, {}, 12.0, 0.2, outcome)
+    assert missing["r"] is None and "no quote" in missing["error"]
+    rows = [row, {**row, "alert_ts": ts(1, 10, 1), "r": -1.0}, missing]
+    rec = option_record(rows)
+    assert rec["A"]["n"] == 2 and rec["A"]["days"] == 2 and rec["all"]["win"] == 0.5

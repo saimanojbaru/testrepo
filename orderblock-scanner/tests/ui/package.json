@@ -1,0 +1,11 @@
+{
+  "name": "obscan-ui-smoke",
+  "private": true,
+  "description": "UI smoke test for the obscan web app (see smoke.cjs)",
+  "scripts": {
+    "smoke": "node smoke.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

@@ -4,6 +4,7 @@ settings and run the two-step broker login."""
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from .config import ScannerConfig
 from .feeds.base import Feed
@@ -15,8 +16,11 @@ def scanner_config(settings: Settings) -> ScannerConfig:
     return ScannerConfig(timeframes=settings.timeframes)
 
 
-def make_feed(settings: Settings, http: Http | None = None, now: float | None = None) -> Feed:
-    """The feed the settings ask for. Raises ValueError with a user-facing reason."""
+def make_feed(settings: Settings, http: Http | None = None, now: float | None = None,
+              cache_dir: Path | None = None) -> Feed:
+    """The feed the settings ask for. Raises ValueError with a user-facing reason.
+
+    With ``cache_dir``, finished days of warm-up history are kept there (see ``feeds.cache``)."""
     effective = with_env(settings)
     symbols = list(effective.symbols)
     extras = index_extras(symbols) if effective.index_members else []
@@ -27,13 +31,17 @@ def make_feed(settings: Settings, http: Http | None = None, now: float | None = 
     auth = effective.auth(effective.feed)
     if not token_fresh(auth, effective.feed, time.time() if now is None else now):
         raise ValueError(f"{effective.feed} login has expired (tokens reset every night): log in again")
+    from .feeds.cache import HistoryCache
+
+    cache = HistoryCache(cache_dir, effective.feed) if cache_dir is not None else None
     if effective.feed == "upstox":
         from .feeds.upstox import UpstoxFeed
 
-        return UpstoxFeed(auth.access_token, symbols, effective.warmup_days, http=http, extras=extras)
+        return UpstoxFeed(auth.access_token, symbols, effective.warmup_days, http=http, extras=extras, cache=cache)
     from .feeds.kite import KiteFeed
 
-    return KiteFeed(auth.api_key, auth.access_token, symbols, effective.warmup_days, http=http, extras=extras)
+    return KiteFeed(auth.api_key, auth.access_token, symbols, effective.warmup_days, http=http, extras=extras,
+                    cache=cache)
 
 
 def index_extras(symbols: list[str]) -> list[str]:

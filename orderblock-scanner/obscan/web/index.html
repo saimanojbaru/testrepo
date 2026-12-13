@@ -3,63 +3,113 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0e13">
-  <title>obscan · live order blocks &amp; decisions</title>
+  <meta name="theme-color" content="#0c0e12">
+  <title>obscan · order blocks, liquidity and plans for F&amp;O stocks</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-view="market">
-  <header>
-    <div class="brand">obscan</div>
-    <div class="live"><span id="connDot" class="dot" title="connection"></span><span id="clock">--:--</span></div>
-    <div id="breadth" class="breadth" title="advancing vs declining (vs yesterday's close)">
-      <span class="b-up">▲ <b id="bUp">0</b></span>
-      <div class="b-bar"><i id="bUpBar"></i><i id="bDownBar"></i></div>
-      <span class="b-down"><b id="bDown">0</b> ▼</span>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 24 24"><rect x="3" y="4.5" width="12" height="6" rx="1.6"/><rect x="9" y="13.5" width="12" height="6" rx="1.6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.8 2.8 19.5h18.4z"/><path d="M12 9.5v4.6M12 16.9v.1"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-candles" viewBox="0 0 24 24"><path d="M8 3.5v3M8 17.5v3M16 6v3M16 15v3"/><rect x="5.5" y="6.5" width="5" height="11" rx="1"/><rect x="13.5" y="9" width="5" height="6" rx="1"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 6 5 17h14z" class="fill"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 18 5 7h14z" class="fill"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5l-5 8.6a1.6 1.6 0 0 0 1.4 2.4h10.2a1.6 1.6 0 0 0 1.4-2.4l-5-8.6V3.5"/><path d="M7.8 14h8.4"/></symbol>
+  </svg>
+
+  <header class="appbar">
+    <div class="brand" aria-label="obscan"><svg class="ico logo"><use href="#i-logo"/></svg><span>obscan</span></div>
+    <div class="session" title="exchange time (IST) of the latest price">
+      <span id="connDot" class="dot" aria-label="connection"></span>
+      <span id="clock" class="num">--:--:--</span>
+      <span id="sessionLabel" class="session-label">connecting</span>
     </div>
-    <div id="feedBadge" class="badge">connecting…</div>
-    <button id="settingsBtn" class="icon" type="button" title="Data feed, broker login, Telegram" aria-label="settings">⚙</button>
+    <div id="feedBadge" class="status-chip">connecting…</div>
+    <div id="breadth" class="breadth" title="advancing vs declining, against yesterday's close">
+      <span class="b-up"><svg class="ico tri"><use href="#i-up"/></svg><b id="bUp" class="num">0</b></span>
+      <div class="b-bar" role="img" aria-label="breadth"><i id="bUpBar"></i><i id="bDownBar"></i></div>
+      <span class="b-down"><b id="bDown" class="num">0</b><svg class="ico tri"><use href="#i-down"/></svg></span>
+    </div>
+    <div class="bar-actions">
+      <button id="healthBtn" class="status-chip health" type="button" aria-haspopup="dialog"
+        title="whether the numbers on screen can be trusted right now">
+        <svg class="ico"><use href="#i-pulse"/></svg><span id="healthText">Data</span></button>
+      <button id="evidenceBtn" class="icon-btn" type="button" aria-label="evidence"
+        title="What the backtest measured, and the forward test"><svg class="ico"><use href="#i-flask"/></svg></button>
+      <button id="settingsBtn" class="icon-btn" type="button" aria-label="settings"
+        title="Data feed, broker login, costs, notifications, calendar, Telegram"><svg class="ico"><use href="#i-sliders"/></svg></button>
+    </div>
   </header>
+
+  <div id="fitness" class="fitness" role="note">
+    <span class="f-badge"><svg class="ico"><use href="#i-alert"/></svg><span id="fitnessBadge">Negative expectancy after costs (estimate)</span></span>
+    <span id="fitnessText" class="f-text">Stock-zone context with a measured negative option expectancy. Use it on paper
+      until the forward test decides.</span>
+    <button id="fitnessMore" class="link" type="button">Evidence</button>
+  </div>
 
   <main>
     <section class="panel market" aria-label="market">
-      <div id="indices" class="indices" aria-label="indices" hidden></div>
+      <div class="block">
+        <div class="block-head"><h2>Indices</h2><small id="indexNote">tap one for what is moving it</small></div>
+        <div id="indices" class="indices" aria-label="indices" hidden></div>
+      </div>
+      <div id="calendar" class="calendar" hidden></div>
       <div id="sectors" class="chips" role="tablist" aria-label="sectors"></div>
-      <div class="since">
-        <div class="since-head"><span>Since the open</span><small id="sinceInfo">every stock's move from 09:15</small><small class="ref-key" id="sinceRef"></small></div>
+      <div class="block since">
+        <div class="block-head"><h2>Since the open</h2><small id="sinceInfo">% move from 09:15, hover or tap a line</small>
+          <small class="ref-key" id="sinceRef"></small></div>
         <canvas id="sinceCanvas" aria-label="every stock's move since the open"></canvas>
       </div>
-      <div class="picks-head"><span>Setups now</span><small>graded A/B · in or near the zone</small></div>
-      <div id="picks" class="picks"></div>
-      <div class="tiles-head">
-        <div class="seg" id="sortSeg">
-          <button type="button" data-sort="strength" class="on">Strongest</button>
-          <button type="button" data-sort="setups">Setups</button>
-          <button type="button" data-sort="weakest">Weakest</button>
-        </div>
-        <input id="search" type="search" placeholder="find" autocomplete="off" aria-label="find a symbol">
+      <div class="block">
+        <div class="block-head"><h2>Setups now</h2><small id="picksNote">graded A or B, in or near the zone</small></div>
+        <div id="picks" class="picks"></div>
       </div>
-      <div id="tiles" class="tiles"></div>
+      <div class="block">
+        <div class="tiles-head">
+          <div class="seg" id="sortSeg" role="tablist" aria-label="sort">
+            <button type="button" data-sort="strength" class="on">Strongest</button>
+            <button type="button" data-sort="setups">Setups</button>
+            <button type="button" data-sort="weakest">Weakest</button>
+          </div>
+          <label class="search"><svg class="ico"><use href="#i-search"/></svg>
+            <input id="search" type="search" placeholder="Find" autocomplete="off" aria-label="find a symbol"></label>
+        </div>
+        <div id="tiles" class="tiles"></div>
+      </div>
     </section>
 
     <section class="panel chart-panel" aria-label="chart">
       <div class="chart-head">
-        <button id="chartBack" class="icon back" type="button" aria-label="back to market">‹</button>
+        <button id="chartBack" class="icon-btn back" type="button" aria-label="back to market"><svg class="ico"><use href="#i-back"/></svg></button>
         <b id="chartTitle">—</b>
         <span id="chartPrice" class="num"></span>
-        <div class="seg" id="tfSeg"></div>
-        <span id="chartTrend" class="pill"></span>
+        <span id="chartTrend" class="tag"></span>
+        <div class="seg" id="tfSeg" aria-label="timeframe"></div>
       </div>
       <div id="planStrip" class="plan-strip"></div>
       <div id="chart"></div>
-      <div class="legend"><i class="sw bull"></i>demand <i class="sw bear"></i>supply · dashed: entry / stop / targets
-        · dotted: resting liquidity</div>
+      <div class="legend"><span><i class="sw bull"></i>Demand</span><span><i class="sw bear"></i>Supply</span>
+        <span><i class="sw broken"></i>Broken zone</span>
+        <span><i class="ln plan"></i>Entry, stop, targets</span><span><i class="ln liq"></i>Resting liquidity</span></div>
     </section>
 
     <aside class="panel side" aria-label="decision and alerts">
       <div id="cardDesk" class="card-host"></div>
-      <div class="feed-head"><span>Priority</span>
+      <div class="feed-head"><h2>Alerts</h2>
         <div class="seg" id="alertSeg">
-          <button type="button" data-filter="priority" class="on" title="critical and high alerts">Priority</button>
+          <button type="button" data-filter="priority" class="on" title="critical and high alerts, and digests">Priority</button>
           <button type="button" data-filter="all" title="every alert, with why it did or did not buzz">All</button>
         </div></div>
       <div id="record" class="record"></div>
@@ -76,27 +126,39 @@
   </div>
 
   <nav id="tabs" aria-label="views">
-    <button type="button" data-view="market" class="on"><span>◉</span>Market</button>
-    <button type="button" data-view="chart"><span>▤</span>Chart</button>
-    <button type="button" data-view="side"><span>✦</span>Priority<i id="alertBadge" hidden></i></button>
+    <button type="button" data-view="market" class="on"><svg class="ico"><use href="#i-grid"/></svg>Market</button>
+    <button type="button" data-view="chart"><svg class="ico"><use href="#i-candles"/></svg>Chart</button>
+    <button type="button" data-view="side"><svg class="ico"><use href="#i-bell"/></svg>Alerts<i id="alertBadge" hidden></i></button>
   </nav>
 
-  <dialog id="settings">
-    <div class="dlg-head"><b>Settings</b><button id="setClose" type="button" aria-label="close">✕</button></div>
+  <dialog id="evidence" class="dlg wide" aria-label="evidence">
+    <div class="dlg-head"><b>Evidence</b><button id="evClose" class="icon-btn" type="button" aria-label="close"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div id="evBody" class="dlg-body"></div>
+  </dialog>
+
+  <dialog id="health" class="dlg" aria-label="data health">
+    <div class="dlg-head"><b>Data health</b><button id="hlClose" class="icon-btn" type="button" aria-label="close"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div id="hlBody" class="dlg-body"></div>
+  </dialog>
+
+  <dialog id="settings" class="dlg" aria-label="settings">
+    <div class="dlg-head"><b>Settings</b><button id="setClose" class="icon-btn" type="button" aria-label="close"><svg class="ico"><use href="#i-x"/></svg></button></div>
     <div class="dlg-body">
       <fieldset>
         <legend>Data feed</legend>
-        <label><input type="radio" name="feed" value="sim"> Simulator (practice data)</label>
-        <label><input type="radio" name="feed" value="upstox"> Upstox</label>
-        <label><input type="radio" name="feed" value="kite"> Zerodha Kite</label>
-        <label class="col">Watchlist (NSE symbols, comma-separated)
+        <div class="radios">
+          <label><input type="radio" name="feed" value="sim"> Simulator <small>practice prices</small></label>
+          <label><input type="radio" name="feed" value="upstox"> Upstox</label>
+          <label><input type="radio" name="feed" value="kite"> Zerodha Kite</label>
+        </div>
+        <label class="col">Watchlist <small>NSE symbols, comma-separated</small>
           <textarea id="setSymbols" rows="3" spellcheck="false"></textarea></label>
         <div class="row2">
-          <label class="col">Timeframes (min)<input id="setTimeframes" inputmode="numeric"></label>
+          <label class="col">Timeframes <small>minutes</small><input id="setTimeframes" inputmode="numeric"></label>
           <label class="col">"Strong zone" label at score<input id="setAlertScore" type="number" min="0" max="100"></label>
         </div>
-        <label><input id="setIndexMembers" type="checkbox"> Index drivers: also price each index's other members
-          (light data, shows what is moving the index)</label>
+        <label class="check"><input id="setIndexMembers" type="checkbox"> Index drivers: also price each index's
+          other members (light data; shows what is moving the index)</label>
       </fieldset>
 
       <fieldset>
@@ -127,24 +189,56 @@
       </fieldset>
 
       <fieldset>
+        <legend>How you trade the setups</legend>
+        <p class="hint">Sets which costs decide an alert's priority and what the forward test scores. A grade-A
+          alert is critical only when its stop is wide enough to cover this instrument's costs (an estimate).</p>
+        <div class="row2">
+          <label class="col">Instrument<select id="ntInstrument">
+            <option value="options">Options (buy the ATM call or put)</option>
+            <option value="futures">Futures</option>
+            <option value="cash">Cash intraday</option></select></label>
+          <label class="col">Position size <small>₹, for brokerage</small><input id="ntTradeValue" type="number" min="10000" step="10000"></label>
+        </div>
+        <div class="row2">
+          <label class="col">Risk per trade <small>₹, sizes option lots; 0 = off</small><input id="ntRisk" type="number" min="0" step="100"></label>
+          <label class="col">Thin option above <small>% spread of premium</small><input id="ntSpread" type="number" min="0.1" max="50" step="0.1"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
         <legend>Notifications</legend>
-        <p class="hint">Alerts have a priority. Critical: a grade-A plan's zone was touched (the only setup with an
-          edge on stocks it was not designed on, before costs). High: a grade-A plan stopped out, or a major sweep or
-          PDH/PDL break on an index. Medium: grade-B plans, heavyweight sweeps. Low: everything else. The app lists
-          every alert either way, with why it did or did not buzz.</p>
+        <p class="hint">Critical: a grade-A plan whose stop covers your instrument's costs (estimated, unproven).
+          High: other grade-A plans, late grade-A plans, major sweeps and breaks on an index. Low: grade-B and C
+          plans, whose measured edge is far below any cost. Every alert is listed either way, with why it did or
+          did not buzz.</p>
         <div class="row2">
           <label class="col">Phone / desktop<select id="ntLevel"></select></label>
           <label class="col">Telegram<select id="ntTgLevel"></select></label>
         </div>
-        <label class="col">Core symbols (one step louder)<input id="ntCore" spellcheck="false" placeholder="HDFCBANK, RELIANCE"></label>
-        <label class="col">Muted symbols (never buzz)<input id="ntMuted" spellcheck="false"></label>
         <div class="row2">
-          <label class="col">Cooldown per symbol (min)<input id="ntCooldown" type="number" min="0" max="240"></label>
+          <label class="col">Cooldown per symbol <small>min</small><input id="ntCooldown" type="number" min="0" max="240"></label>
           <label class="col">Most per hour<input id="ntCap" type="number" min="1" max="120"></label>
+          <label class="col">Critical per hour<input id="ntCritCap" type="number" min="1" max="60"></label>
         </div>
-        <label class="col">Risk per trade (₹, sizes option lots; 0 = off)<input id="ntRisk" type="number" min="0" step="100"></label>
+        <div class="row2">
+          <label class="col">Digest of held alerts<select id="ntDigest">
+            <option value="0">Only when asked</option><option value="15">Every 15 min</option>
+            <option value="30">Every 30 min</option><option value="60">Every hour</option></select></label>
+        </div>
+        <label class="col">Quiet and focus windows <small>IST, one per line: 12:00-13:00 critical · 15:15-15:30 off</small>
+          <textarea id="ntWindows" rows="2" spellcheck="false" placeholder="12:00-13:00 critical"></textarea></label>
+        <label class="col">Core symbols <small>one step louder</small><input id="ntCore" spellcheck="false" placeholder="HDFCBANK, RELIANCE"></label>
+        <label class="col">Muted symbols <small>never buzz</small><input id="ntMuted" spellcheck="false"></label>
         <div class="row2" id="desktopNotify" hidden><button id="ntDesktop" type="button">Allow desktop notifications</button>
           <span id="ntDesktopMsg" class="msg"></span></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Calendar</legend>
+        <p class="hint">Results, policy days and other events, one per line: <code>2026-12-18 TCS results</code> or
+          <code>2027-02-01 11:00 Budget</code>. An event naming a stock warns on that stock's card and alerts; one naming
+          none warns on all of them. Option expiries are added automatically.</p>
+        <textarea id="setEvents" rows="4" spellcheck="false" placeholder="2026-12-18 TCS results"></textarea>
       </fieldset>
 
       <fieldset>
@@ -152,7 +246,7 @@
         <p class="hint">Create a bot with @BotFather, paste its token, send /start to it, then tap Detect.</p>
         <label class="col">Bot token<input id="tgToken" type="password" autocomplete="off"></label>
         <label class="col">Chat id<input id="tgChat" inputmode="numeric"></label>
-        <label><input id="tgEnabled" type="checkbox"> Send alerts to Telegram</label>
+        <label class="check"><input id="tgEnabled" type="checkbox"> Send alerts to Telegram</label>
         <div class="row2"><button id="tgDetect" type="button">Detect chat</button>
           <button id="tgTest" type="button">Send test</button></div>
         <span id="tgMsg" class="msg"></span>
@@ -162,9 +256,8 @@
   </dialog>
 
   <footer>
-    Personal decision-support tool, not investment advice. Grades come from a backtest on the underlying, entering at
-    the alert's close, before costs: the best grade's edge (about +0.12R) is smaller than typical option costs. Check the
-    card's option costs before acting.
+    <span>Personal decision-support tool, not investment advice.</span>
+    <span id="footMeta" class="num"></span>
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>

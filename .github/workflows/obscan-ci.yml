@@ -1,0 +1,89 @@
+# Checks every change to the obscan app: engine tests with a coverage floor and lint on the oldest
+# and newest supported Python, the web modules' syntax, a UI smoke test in a real browser (desktop
+# and phone sizes) and the Android unit tests. The APK itself is built by hand (obscan-android.yml).
+name: obscan CI
+
+on:
+  push:
+    paths:
+      - "orderblock-scanner/**"
+      - ".github/workflows/obscan-ci.yml"
+  pull_request:
+    paths:
+      - "orderblock-scanner/**"
+      - ".github/workflows/obscan-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obscan-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: orderblock-scanner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check obscan tests
+      - name: Tests with coverage
+        run: pytest -q --cov=obscan --cov-report=term-missing:skip-covered --cov-fail-under=90
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: orderblock-scanner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the app
+        run: pip install -e .
+      - name: Web modules parse
+        run: for f in obscan/web/*.js; do node --check "$f"; done
+      - name: Browser
+        working-directory: orderblock-scanner/tests/ui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: UI smoke test (desktop and phone)
+        run: node tests/ui/smoke.cjs
+
+  android-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: orderblock-scanner/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5   # Chaquopy needs the same Python version as the app (3.13)
+        with:
+          python-version: "3.13"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests (vault, login redirects)
+        run: ./gradlew --no-daemon testDebugUnitTest

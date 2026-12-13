@@ -7,12 +7,13 @@ import struct
 import threading
 import time
 import urllib.parse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from obscan.feeds import kite, upstox, upstox_rest
 from obscan.feeds import protowire as pw
+from obscan.feeds.cache import HistoryCache
 from obscan.feeds.socket import SocketRunner
 from obscan.net import BrokerError, get_json
 from obscan.timeutil import IST
@@ -349,6 +350,18 @@ def test_urllib_http_against_local_server():
             self.wfile.write(data)
 
         def do_GET(self):
+            if self.path == "/limited":  # rate-limited once, then fine
+                hits["limited"] = hits.get("limited", 0) + 1
+                if hits["limited"] == 1:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "2")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self._reply(200, b'{"ok": true}')
+                return
+            route = self.path.split("?")[0]
+            hits[route] = hits.get(route, 0) + 1
             routes = {"/ok": (200, b'{"a": 1}', True),
                       "/upstox-err": (401, b'{"errors": [{"message": "Invalid token"}]}', False),
                       "/kite-err": (403, b'{"status": "error", "message": "TokenException"}', True),
@@ -362,12 +375,15 @@ def test_urllib_http_against_local_server():
             self._reply(200, json.dumps({"got": self.rfile.read(length).decode(),
                                          "type": self.headers["Content-Type"]}).encode())
 
+    hits: dict[str, int] = {}
+    sleeps: list[float] = []
     server = HTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
-    http = UrllibHttp(timeout=5)
+    http = UrllibHttp(timeout=5, sleep=sleeps.append)
     try:
+        assert get_json(http, f"{base}/limited") == {"ok": True} and sleeps == [2.0]  # honours Retry-After
         assert get_json(http, f"{base}/ok") == {"a": 1}
         with pytest.raises(BrokerError, match="HTTP 401: Invalid token"):
             http.get(f"{base}/upstox-err?token=secret")
@@ -376,13 +392,63 @@ def test_urllib_http_against_local_server():
         assert "secret" not in str(info.value)
         with pytest.raises(BrokerError, match="HTTP 500"):
             http.get(f"{base}/html")
+        assert hits["/html"] == 3 and sleeps[-2:] == [0.5, 1.5]  # a 5xx is tried three times
+        assert hits["/upstox-err"] == 1  # a 401 is not retried
         echoed = json.loads(http.post(f"{base}/p", {"a": "1 2"}))
         assert echoed == {"got": "a=1+2", "type": "application/x-www-form-urlencoded"}
         assert json.loads(http.post(f"{base}/p", b"raw"))["got"] == "raw"
         with pytest.raises(BrokerError, match="did not answer"):
-            UrllibHttp(timeout=0.3).get(f"{base}/slow")
+            UrllibHttp(timeout=0.3, sleep=lambda _s: None).get(f"{base}/slow")
     finally:
         server.shutdown()
         server.server_close()
     with pytest.raises(BrokerError, match="cannot reach"):
-        UrllibHttp(timeout=2).get(f"http://127.0.0.1:{server.server_port}/gone")
+        UrllibHttp(timeout=2, sleep=lambda _s: None).get(f"http://127.0.0.1:{server.server_port}/gone")
+
+
+# ----- warm-up history cache -------------------------------------------------------------------
+def test_upstox_restart_reads_finished_days_from_the_cache(tmp_path):
+    now = ts(4, 10, 0, 30)
+    routes = {"NSE.json.gz": gz_json(MASTER),
+              "/intraday/": candles("2026-01-05", [("09:15", 100.0), ("09:59", 101.0)]),
+              "/v3/historical-candle/": candles("2026-01-02", [("09:15", 98.0), ("15:29", 99.0)])}
+
+    def history(http):
+        feed = upstox.UpstoxFeed("tok", ["RELIANCE"], warmup_days=2, http=http, clock=lambda: now,
+                                 cache=HistoryCache(tmp_path, "upstox", clock=lambda: now))
+        return asyncio.run(feed.history()), feed.history_cache
+
+    cold_http, warm_http = FakeHttp(routes), FakeHttp(routes)
+    cold, cache = history(cold_http)
+    warm, warm_cache = history(warm_http)
+    assert warm == cold and len(cold) == 4
+    past_calls = [c for c in warm_http.calls if "historical-candle" in c[1] and "/intraday/" not in c[1]]
+    assert not past_calls and [c for c in warm_http.calls if "/intraday/" in c[1]]  # only today was asked for
+    assert cache.stats() == {"hits": 0, "misses": 1} and warm_cache.stats() == {"hits": 1, "misses": 0}
+
+
+def kite_every_day(url, _data):
+    """A 09:15 candle for every day from ``from`` to ``to``, like the real endpoint."""
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    first, last = (datetime.strptime(query[k][0], "%Y-%m-%d %H:%M:%S").date() for k in ("from", "to"))
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    return {"status": "success", "data": {"candles": [[f"{d}T09:15:00+0530", 100, 101, 99, 100.5, 1000]
+                                                      for d in days]}}
+
+
+def test_kite_restart_asks_only_for_today(tmp_path):
+    now = ts(4, 10, 0, 30)
+
+    def history(http):
+        feed = kite.KiteFeed("key", "acc", ["RELIANCE"], warmup_days=3, http=http, clock=lambda: now,
+                             cache=HistoryCache(tmp_path, "kite", clock=lambda: now))
+        return asyncio.run(feed.history())
+
+    cold_http = FakeHttp({"/instruments/historical/": kite_every_day, "/instruments/NSE": KITE_CSV})
+    warm_http = FakeHttp({"/instruments/historical/": kite_every_day, "/instruments/NSE": KITE_CSV})
+    cold = history(cold_http)
+    warm = history(warm_http)
+    asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(c[1]).query) for c in warm_http.calls
+             if "/historical/" in c[1]]
+    assert [q["from"][0] for q in asked] == ["2026-01-05 00:00:00"]
+    assert [b.start for b in warm] == [b.start for b in cold] and cold[-1].start == ts(4, 9, 15)

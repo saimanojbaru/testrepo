@@ -10,6 +10,7 @@ from obscan.feeds.simulator import SimulatedFeed
 from obscan.feeds.upstox import UpstoxFeed
 from obscan.settings import (
     BrokerAuth,
+    NotifySettings,
     Settings,
     SettingsStore,
     TelegramSettings,
@@ -143,3 +144,49 @@ def test_login_url_and_complete_login():
     assert after.upstox.access_token == "UT" and after.kite.access_token == "KT"
     with pytest.raises(ValueError, match="secret"):
         live.complete_login(Settings().with_auth("kite", api_key="k"), "kite", "r", http)
+
+
+def test_notify_settings_for_costs_caps_windows_and_digest():
+    n = NotifySettings()
+    assert (n.instrument, n.trade_value, n.max_spread_pct, n.critical_per_hour, n.digest_min) == (
+        "options", 500_000.0, 2.0, 4, 0)
+    for bad, match in (({"instrument": "crypto"}, "instrument"), ({"trade_value": 5}, "trade value"),
+                       ({"max_spread_pct": 0}, "spread"), ({"critical_per_hour": 0}, "critical"),
+                       ({"digest_min": 5}, "digest"), ({"windows": ("lunch",)}, "window")):
+        with pytest.raises(ValueError, match=match):
+            NotifySettings(**bad)
+    s = from_dict({"notify": {"instrument": "futures", "trade_value": "1000000", "max_spread_pct": "1.5",
+                              "critical_per_hour": "2", "digest_min": "30",
+                              "windows": "9:15-9:30 off; 12:00-13:00 critical"}})
+    assert s.notify.instrument == "futures" and s.notify.trade_value == 1_000_000.0
+    assert s.notify.windows == ("09:15-09:30 off", "12:00-13:00 critical") and s.notify.digest_min == 30
+    view = public_view(s, 0)
+    assert view["notify"]["instrument"] == "futures" and tuple(view["notify"]["windows"]) == s.notify.windows
+
+
+class FakeSealer:
+    """Reversible stand-in for the Android Keystore vault."""
+
+    def seal(self, text):
+        return "enc:v1:" + text[::-1]
+
+    def open(self, text):
+        return text.removeprefix("enc:v1:")[::-1]
+
+
+def test_secrets_are_sealed_at_rest_and_plain_files_migrate(tmp_path):
+    path = tmp_path / "settings.json"
+    plain = SettingsStore(path)
+    s = Settings(feed="upstox").with_auth("upstox", api_key="key", api_secret="s3cret", access_token="tok")
+    s = replace(s, telegram=TelegramSettings(enabled=True, bot_token="123:abc", chat_id="9"))
+    plain.save(s)  # an older version wrote secrets in plain text
+    sealed_store = SettingsStore(path, sealer=FakeSealer())
+    loaded = sealed_store.load()
+    assert loaded.upstox.api_secret == "s3cret" and loaded.telegram.bot_token == "123:abc"
+    text = path.read_text()
+    assert "s3cret" not in text and "123:abc" not in text and "tok" not in text.replace("token", "")
+    assert '"enc:v1:' in text and '"key"' in text  # the API key is not a secret
+    assert sealed_store.load() == loaded
+    assert plain.load().upstox.api_secret == ""  # without the key, a sealed secret is just missing
+    sealed_store.save(loaded)
+    assert sealed_store.load().kite.api_secret == ""  # empty stays empty, never sealed

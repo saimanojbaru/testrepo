@@ -201,6 +201,11 @@ def _index_context(base: dict, zones: list[Zone], price: float) -> Setup:
     head = {"bull": "Up", "bear": "Down"}.get(base["bias"], "Mixed")
     why = ", ".join(base["reasons"]) or "no structure yet"
     parts = [f"{head}: {why}."]
+    if support is not None and resistance is not None and support.top > resistance.bottom:
+        # Price sits where a demand and a supply zone overlap: one contested band, not two levels.
+        low, high = min(support.bottom, resistance.bottom), max(support.top, resistance.top)
+        parts.append(f"Demand and supply overlap at {_px(low)}–{_px(high)}: a contested area, not a level.")
+        return Setup(**base, state="index", support=support, resistance=resistance, action=" ".join(parts))
     for label, z in (("Support", support), ("Resistance", resistance)):
         if z is not None:
             where = "price is inside" if z.bottom <= price <= z.top else f"{z.distance_pct(price):.2f}% away"

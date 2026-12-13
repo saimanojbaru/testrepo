@@ -68,8 +68,15 @@ object Notifications {
             "high" -> "❗ "
             else -> ""
         }
-        val title = "$mark${alert.optString("symbol")} · ${alert.optInt("tf")}m"
-        val text = alert.optString("text")
+        val digest = alert.optString("kind") == "digest"
+        val title = if (digest) alert.optString("title") else "$mark${alert.optString("symbol")} · ${alert.optInt("tf")}m"
+        // A plan alert says why it got its tier (for grade A: the estimated result after costs).
+        val why = alert.optString("why")
+        val text = if (!digest && alert.has("plan") && why.isNotEmpty()) {
+            "${alert.optString("text")}\n$why"
+        } else {
+            alert.optString("text")
+        }
         // Only the tiers the user should act on now may interrupt; the rest arrive quietly.
         val loud = tier == "critical" || tier == "high"
         val notification = NotificationCompat.Builder(context, ALERT_CHANNEL)

@@ -1,18 +1,24 @@
 // "Since the open": every stock's % move from 09:15 as one line, strongest and weakest labelled,
 // the current spread of moves as a strip on the right, and the lead index (NIFTY) as a dashed
-// reference line, so "beating the market" is visible at a glance. Tap a line (or a dot) to pick it.
+// reference line, so "beating the market" is visible at a glance. Hover for a readout; tap a line
+// (or a dot) to pick it. Only the labelled lines carry colour; the rest are context in grey.
 
 const SESSION_MIN = 375;           // 09:15 -> 15:30
-const AFTERNOON_MIN = 225;         // 13:00, start of the backtest's strongest window
+const AFTERNOON_MIN = 225;         // 13:00: grade A needs it (the backtest's strongest window)
+const LATE_MIN = 345;              // 15:00: later grade-A plans are not critical (trades too short)
 const MIN_VIEW = 45;               // early in the day show at least 09:15 -> 10:00
 const HEADROOM = 1.25;             // the latest point sits at 80% of the width
 const MIN_GUTTER = 48;             // right-hand strip for dots and labels
 const LABELLED = 3;                // strongest and weakest lines get a name
-const LABEL_FONT = "10px system-ui, sans-serif";
+const LABEL_GAP = 11;              // px between names in the strip, so they never overlap
+const LABEL_FONT = "500 10px Inter, system-ui, sans-serif";
+const TIP_FONT = "600 11px Inter, system-ui, sans-serif";
 const TICK_GAP = 46;               // px between time labels
 const PICK_RADIUS = 14;
-const COLORS = { up: "38,166,154", down: "239,83,80", sel: "#f0b429", grid: "rgba(255,255,255,.06)", text: "#7d8794",
-  ref: "rgba(230,236,243,.85)" };
+// The validated palette (dark surface #12151b): data marks in up/down, text in the text inks.
+const COLORS = { up: "34,171,148", down: "242,54,69", sel: "#3d8bfd", grid: "rgba(255,255,255,.07)", text: "#7c8592",
+  ink: "#a2abb7", strong: "#e7eaf0", ref: "#a2abb7", quiet: "rgba(124,133,146,.30)", band: "rgba(61,139,253,.06)",
+  bandInk: "#6aa5ff", backing: "rgba(18,21,27,.92)" };
 const TIME_TICKS = [[0, "09:15"], [45, "10:00"], [105, "11:00"], [165, "12:00"], [225, "13:00"],
   [285, "14:00"], [345, "15:00"], [375, "15:30"]];
 
@@ -27,8 +33,17 @@ export class SinceChart {
     this.visible = null;   // Set of symbols to draw, or null for all
     this.ref = null;       // the index drawn as the dashed reference line
     this.indices = new Set();  // index symbols: never drawn as stock lines
+    this.hover = null;     // {s, m, v} under the pointer
     new ResizeObserver(() => this.resize()).observe(canvas);
-    canvas.addEventListener("click", (e) => this.pick(e));
+    canvas.addEventListener("click", (e) => { const hit = this.hit(e); if (hit) this.onPick(hit.s); });
+    canvas.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") this.setHover(this.hit(e)); });
+    canvas.addEventListener("pointerleave", () => this.setHover(null));
+  }
+
+  setHover(hit) {
+    if (hit?.s === this.hover?.s && hit?.m === this.hover?.m) return;
+    this.hover = hit;
+    this.draw();
   }
 
   resize() {
@@ -87,7 +102,7 @@ export class SinceChart {
 
   gutter(lines) {
     const ranked = [...lines].sort((a, b) => last(b) - last(a));
-    const named = [...ranked.slice(0, LABELLED), ...ranked.slice(-LABELLED)];
+    const named = [...ranked.slice(0, LABELLED), ...ranked.slice(-LABELLED), ...lines.filter((l) => l.s === this.selected)];
     this.ctx.font = LABEL_FONT;
     let widest = 0;
     for (const l of named) widest = Math.max(widest, this.ctx.measureText(short(l.s)).width);
@@ -103,12 +118,48 @@ export class SinceChart {
     this.drawFrame(L);
     const ranked = [...L.lines].sort((a, b) => last(b) - last(a));
     const loud = new Set([...ranked.slice(0, LABELLED), ...ranked.slice(-LABELLED)].map((l) => l.s));
-    for (const l of L.lines) if (!loud.has(l.s) && l.s !== this.selected) this.line(L, l, 0.22, 1);
-    for (const l of L.lines) if (loud.has(l.s) && l.s !== this.selected) this.line(L, l, 0.85, 1.6);
+    const focus = this.hover?.s;
+    for (const l of L.lines) if (!loud.has(l.s) && l.s !== this.selected && l.s !== focus) this.line(L, l, 1, 1, COLORS.quiet);
+    for (const l of L.lines) if (loud.has(l.s) && l.s !== this.selected && l.s !== focus) this.line(L, l, 0.9, 2);
     if (L.ref) this.drawRef(L);
+    const hov = focus && focus !== this.selected ? [...L.lines, L.ref].find((l) => l && l.s === focus) : null;
+    if (hov) this.line(L, hov, 1, 2, COLORS.strong);
     const sel = [...L.lines, L.ref].find((l) => l && l.s === this.selected);
-    if (sel) this.line(L, sel, 1, 2.6, COLORS.sel);
+    if (sel) this.line(L, sel, 1, 2.5, COLORS.sel);
+    // Text goes on top of every line, so nothing is struck through.
+    this.drawScale(L);
+    if (L.ref) this.drawRefLabel(L);
     this.drawStrip(L, ranked, loud);
+    if (this.hover) this.drawReadout(L);
+  }
+
+  // Crosshair at the hovered minute and a readout of the line under the pointer.
+  drawReadout(L) {
+    const { ctx, h } = this;
+    const { s, m, v } = this.hover;
+    const px = L.x(m);
+    ctx.strokeStyle = "rgba(231,234,240,.25)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px + 0.5, 0);
+    ctx.lineTo(px + 0.5, h - 14);
+    ctx.stroke();
+    ctx.fillStyle = s === this.selected ? COLORS.sel : COLORS.strong;
+    ctx.beginPath();
+    ctx.arc(px, L.y(v), 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    const text = `${short(s)}  ${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toFixed(2)}%  ${clock(m)}`;
+    ctx.font = TIP_FONT;
+    const tw = ctx.measureText(text).width + 14;
+    const tx = px + 10 + tw > L.plotW ? px - 10 - tw : px + 10;
+    const ty = Math.max(4, Math.min(h - 40, L.y(v) - 26));
+    ctx.fillStyle = COLORS.backing;
+    roundRect(ctx, Math.max(0, tx), ty, tw, 22, 6);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,.12)";
+    ctx.stroke();
+    ctx.fillStyle = COLORS.strong;
+    ctx.fillText(text, Math.max(0, tx) + 7, ty + 15);
   }
 
   drawFrame(L) {
@@ -121,6 +172,15 @@ export class SinceChart {
     ctx.moveTo(0, L.y(0));
     ctx.lineTo(L.plotW, L.y(0));
     ctx.stroke();
+    ctx.strokeStyle = COLORS.grid;
+    ctx.setLineDash([2, 3]);
+    for (const v of [L.span / 2, -L.span / 2]) {
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(L.y(v)) + 0.5);
+      ctx.lineTo(L.plotW, Math.round(L.y(v)) + 0.5);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.fillStyle = COLORS.text;
     let prev = -TICK_GAP;
     for (const [m, label] of TIME_TICKS) {
@@ -130,26 +190,38 @@ export class SinceChart {
       ctx.fillText(label, tx, h - 3);
       prev = tx;
     }
-    ctx.fillText(`+${L.span.toFixed(1)}%`, 2, 11);
-    ctx.fillText(`-${L.span.toFixed(1)}%`, 2, h - 14);
   }
 
-  // The 13:00-15:30 band: shaded once it is on the axis, otherwise a pointer at the right edge.
+  // The % scale sits at the right edge of the plot: the lines stop short of it until late in the day.
+  drawScale(L) {
+    const { ctx } = this;
+    ctx.font = LABEL_FONT;
+    const half = (L.span / 2).toFixed(1);
+    this.scaleW = 0;
+    for (const [v, text] of [[L.span / 2, `+${half}%`], [0, "0%"], [-L.span / 2, `\u2212${half}%`]]) {
+      const width = ctx.measureText(text).width;
+      this.scaleW = Math.max(this.scaleW, width);
+      backed(ctx, text, L.plotW - width - 3, Math.round(L.y(v)) - 3, COLORS.text);
+    }
+  }
+
+  // The grade-A window, 13:00-15:00: shaded once it is on the axis, otherwise a pointer at the right edge.
   drawWindow(L) {
     const { ctx, h } = this;
-    ctx.fillStyle = "rgba(240,180,41,.55)";
+    ctx.font = LABEL_FONT;
+    ctx.fillStyle = COLORS.bandInk;
     if (L.end <= AFTERNOON_MIN) {
-      const hint = "best window 13:00+ \u203a";
+      const hint = "grade-A window from 13:00 \u203a";
       ctx.fillText(hint, Math.max(0, L.plotW - ctx.measureText(hint).width - 4), 11);
       return;
     }
     const x0 = L.x(AFTERNOON_MIN);
-    const room = L.plotW - x0 - 8;
-    ctx.fillStyle = "rgba(240,180,41,.05)";
-    ctx.fillRect(x0, 0, L.plotW - x0, h);
-    ctx.fillStyle = "rgba(240,180,41,.55)";
-    const label = ["13:00+ best window in backtest", "13:00+ best window", "best"]
-      .find((t) => ctx.measureText(t).width <= room);
+    const x1 = L.x(Math.min(LATE_MIN, L.end));
+    ctx.fillStyle = COLORS.band;
+    ctx.fillRect(x0, 0, x1 - x0, h - 14);
+    ctx.fillStyle = COLORS.bandInk;
+    const label = ["Grade-A window 13:00\u201315:00", "Grade-A window", "Grade A"]
+      .find((t) => ctx.measureText(t).width <= x1 - x0 - 8);
     if (label) ctx.fillText(label, x0 + 4, 11);
   }
 
@@ -157,19 +229,22 @@ export class SinceChart {
     const { ctx } = this;
     ctx.save();
     ctx.setLineDash([5, 4]);
-    this.line(L, L.ref, 1, 1.8, COLORS.ref);
+    this.line(L, L.ref, 1, 1.5, COLORS.ref);
     ctx.restore();
+  }
+
+  // NIFTY's own label, at the end of its dashed line, with a backing so it reads over the stock lines.
+  drawRefLabel(L) {
+    const { ctx } = this;
     const [m, v] = L.ref.pts[L.ref.pts.length - 1];
     ctx.font = LABEL_FONT;
-    ctx.fillStyle = COLORS.ref;
-    const label = `${short(L.ref.s)} ${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+    const label = `${short(L.ref.s)} ${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toFixed(2)}%`;
     const width = ctx.measureText(label).width;
-    const tx = Math.max(2, Math.min(L.x(m) - width - 4, L.plotW - width));
+    // Right-aligned to the end of the line, but never into the % scale at the right edge.
+    const limit = L.plotW - (this.scaleW || 0) - 10;
+    const tx = Math.max(2, Math.min(L.x(m) - width - 4, limit - width));
     const ty = Math.max(22, Math.min(this.h - 16, L.y(v) - 6));
-    ctx.fillStyle = "rgba(22,27,34,.88)";  // a backing so the label reads over the stock lines
-    ctx.fillRect(tx - 3, ty - 10, width + 6, 13);
-    ctx.fillStyle = COLORS.ref;
-    ctx.fillText(label, tx, ty);
+    backed(ctx, label, tx, ty, COLORS.ref);
   }
 
   line(L, l, alpha, width, color) {
@@ -182,31 +257,37 @@ export class SinceChart {
     ctx.stroke();
   }
 
+  // Today's spread of moves as dots; the labelled names sit beside them in text ink, keyed by a dot.
   drawStrip(L, ranked, loud) {
     const { ctx } = this;
     const x0 = L.plotW + 6;
     for (const l of ranked) {
       const v = last(l);
-      ctx.fillStyle = l.s === this.selected ? COLORS.sel : `rgba(${v >= 0 ? COLORS.up : COLORS.down},.9)`;
+      const on = loud.has(l.s) || l.s === this.selected;
+      ctx.fillStyle = l.s === this.selected ? COLORS.sel : on ? `rgb(${v >= 0 ? COLORS.up : COLORS.down})` : COLORS.quiet;
       ctx.beginPath();
-      ctx.arc(x0, L.y(v), l.s === this.selected ? 3.5 : 2.2, 0, Math.PI * 2);
+      ctx.arc(x0, L.y(v), l.s === this.selected ? 3.5 : on ? 2.6 : 2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.font = LABEL_FONT;
-    let lastY = -99;
-    for (const l of [...ranked.slice(0, LABELLED), ...ranked.slice(-LABELLED)]) {
-      if (!loud.has(l.s)) continue;
+    // The picked line is always named; the strongest and weakest follow wherever they fit.
+    const picked = ranked.filter((l) => l.s === this.selected);
+    const extremes = [...ranked.slice(0, LABELLED), ...ranked.slice(-LABELLED)]
+      .filter((l) => loud.has(l.s) && l.s !== this.selected);
+    const taken = [];
+    for (const l of [...picked, ...extremes]) {
       const yy = Math.max(10, Math.min(this.h - 6, L.y(last(l)) + 3));
-      if (Math.abs(yy - lastY) < 10) continue;
-      lastY = yy;
-      ctx.fillStyle = last(l) >= 0 ? `rgb(${COLORS.up})` : `rgb(${COLORS.down})`;
-      ctx.fillText(short(l.s), x0 + 6, yy);
+      if (taken.some((t) => Math.abs(t - yy) < LABEL_GAP)) continue;
+      taken.push(yy);
+      ctx.fillStyle = l.s === this.selected ? COLORS.strong : COLORS.ink;
+      ctx.fillText(short(l.s), x0 + 7, yy);
     }
   }
 
-  pick(e) {
+  /** The line nearest the pointer, within reach: {s, m, v}, or null. */
+  hit(e) {
     const L = this.cache;
-    if (!L) return;
+    if (!L) return null;
     const r = this.canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
@@ -215,14 +296,34 @@ export class SinceChart {
     for (const l of L.ref ? [...L.lines, L.ref] : L.lines) {
       const pt = px > L.plotW ? l.pts[l.pts.length - 1] : nearest(l.pts, (px / L.plotW) * L.end);
       const d = Math.abs(L.y(pt[1]) - py);
-      if (d < bestD) { bestD = d; best = l.s; }
+      if (d < bestD) { bestD = d; best = { s: l.s, m: pt[0], v: pt[1] }; }
     }
-    if (best) this.onPick(best);
+    return best;
   }
 }
 
 const last = (l) => l.pts[l.pts.length - 1][1];
 const short = (s) => s.split("|").pop().split(":").pop().slice(0, 10);
+const clock = (m) => { const t = 555 + m; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
+// Text on a small panel of the chart's own background, so lines under it never strike it through.
+function backed(ctx, text, x, y, color) {
+  const width = ctx.measureText(text).width;
+  ctx.fillStyle = COLORS.backing;
+  ctx.fillRect(x - 3, y - 10, width + 6, 13);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
 
 function nearest(pts, minute) {
   let lo = 0;

@@ -44,6 +44,15 @@ class Touch:
     edge: float     # trade R minus the mean R of random entries at the same minute
     r: float = 0.0  # the trade's own R, after any costs
     risk_bps: float = 0.0  # stop distance in basis points of the entry price (costs in R scale with 1/this)
+    # Enough to replay the trade later (option repricing, regime splits), exported by ``--json``.
+    symbol: str = ""
+    direction: str = ""
+    entry_ts: int = 0   # start of the touching bar; a close entry fills at entry_ts + 60
+    entry: float = 0.0
+    stop: float = 0.0
+    target: float = 0.0
+    exit_ts: int = 0
+    outcome: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +139,9 @@ def _score(pending: list[_Pending], by_symbol: dict[str, list[Bar]], cfg: EvalCo
         base = _baseline_rs(bars, pool, trade, cfg, rng, close_min)
         out.append(Touch(ist_day(bars[item.index].start), item.checks, item.grade,
                          trade.r - sum(base) / len(base), trade.r,
-                         abs(trade.entry - trade.stop) / trade.entry * 1e4))
+                         abs(trade.entry - trade.stop) / trade.entry * 1e4,
+                         trade.symbol, trade.direction, trade.entry_ts, trade.entry, trade.stop,
+                         trade.target, trade.exit_ts, trade.outcome))
     return out
 
 

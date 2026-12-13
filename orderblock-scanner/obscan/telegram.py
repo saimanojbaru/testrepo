@@ -18,8 +18,10 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from .calendar import calendar_text, today
+from .evidence import FITNESS
 from .indices import canonical_index
-from .journal import record_text
+from .journal import option_record_text, record_text
 from .linkage import flip_map, flip_text
 from .net import BrokerError, Http, UrllibHttp
 from .options import NoPlan, option_inputs, option_text, price_inputs
@@ -75,6 +77,7 @@ def format_drivers(index: str, d: dict[str, Any], level: float | None) -> str:
 
 
 HELP = (
+    f"{FITNESS}\n\n"
     "obscan commands:\n"
     "/status - feed and scanner state\n"
     "/picks - the indices, then the best stock setups with entry, stop and target\n"
@@ -86,7 +89,8 @@ HELP = (
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
     "/level [critical|high|medium|low] - which alerts reach this chat\n"
-    "/record - how the app's plan alerts have actually done, by grade\n"
+    "/record - how the app's plan alerts have actually done, by grade, and the forward test\n"
+    "/events - today's expiries and events, and the events of the week ahead\n"
     "/mute [minutes] or /mute SYMBOL [minutes] - pause everything, or one symbol (default 60)\n"
     "/unmute - resume alerts"
 )
@@ -132,10 +136,14 @@ def detect_chats(client: TelegramClient) -> list[dict[str, str]]:
 
 def format_alert(alert: dict[str, Any]) -> str:
     practice = "[Practice] " if alert.get("practice") else ""
+    if alert.get("kind") == "digest":
+        return f"{practice}{alert['title']}\n{alert['text']}"
     mark = TIER_MARK.get(str(alert.get("tier", "")), "")
     line = (f"{practice}{mark}{ARROW.get(alert.get('direction', ''), '•')} {alert['time']} "
             f"{alert['symbol']}: {alert['text']}")
-    return f"{line}\n{alert['plan']}" if alert.get("plan") else line
+    if not alert.get("plan"):
+        return line
+    return f"{line}\n{alert['plan']}\n{alert['why']}" if alert.get("why") else f"{line}\n{alert['plan']}"
 
 
 def routed_to(alert: dict[str, Any], channel: str) -> bool:
@@ -153,7 +161,8 @@ class OptionRequest:
         assert self.rt.options is not None
         try:
             plan = await asyncio.to_thread(price_inputs, self.rt.options, self.inputs,
-                                           set(self.rt.scanner.symbols), self.rt.risk_per_trade)
+                                           set(self.rt.scanner.symbols), self.rt.risk_per_trade,
+                                           self.rt.max_spread_pct)
         except BrokerError as exc:
             return f"Option quotes unavailable: {exc}"
         return option_text(plan)
@@ -211,6 +220,7 @@ class TelegramBot:
             "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
+            "/events": self._events,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -348,13 +358,23 @@ class TelegramBot:
             return "Starting..."
         return digest(router.take_held())
 
+    def _events(self, _args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        return calendar_text(today(rt.exchange_now(), rt.events))
+
     def _record(self, _args: list[str]) -> str:
         rt = self._runtime()
         if rt is None:
             return "Starting..."
         rec = rt.record()
-        text = record_text(rec["record"])
-        return f"{text}\nStill open: {rec['open']}" if rec["open"] else text
+        parts = [record_text(rec["record"], rec["practice"])]
+        if rec["open"]:
+            parts.append(f"Still open: {rec['open']}")
+        parts.append(option_record_text(rec["options"], rec["practice_options"]))
+        parts.append(rec["protocol"]["text"])
+        return "\n".join(parts)
 
     def _option(self, args: list[str]) -> str | OptionRequest:
         rt = self._runtime()

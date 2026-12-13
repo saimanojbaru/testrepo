@@ -1,22 +1,27 @@
 """The plan in option terms: which contract, what it costs, and what the stop and target mean.
 
-For a stock or index plan the overlay picks the nearest expiry's at-the-money and next
-out-of-the-money call (bull) or put (bear), reads its quote (bid, ask, last, open interest),
+For a stock or index plan the overlay picks the nearest expiry's in-the-money, at-the-money and
+next out-of-the-money call (bull) or put (bear), reads each quote (bid, ask, last, open interest),
 backs out the implied volatility from the mid price, and reprices the option with Black-Scholes
 at the plan's stop and target, at the same volatility and time. That gives, per lot:
 
-* the premium and the bid-ask spread, and the spread as a share of the plan's risk;
-* the loss if the underlying reaches the stop and the gain if it reaches the target;
-* approximate charges (brokerage, STT, exchange fees, GST, stamp duty at 2025 rates);
-* the reward-to-risk after costs, delta, theta per day, and lots for the user's risk per trade.
+* the premium, the bid-ask spread and a liquidity flag (no two-sided quote, or a spread wider than
+  the user's limit, marks a contract thin);
+* the loss if the underlying reaches the stop (``risk_lot``: buy at the ask, sell at the bid, plus
+  charges) and the gain if it reaches the target;
+* ``cost_r``: the spread and charges as a share of the option's move between entry and stop, which
+  is the plan's 1R in option terms, so ``ev_r = edge - cost_r`` compares like with like;
+* ``vol_point_r``: what one point of implied volatility is worth in that same R. With intraday
+  stops it is often more than half an R, so a small change in volatility can outweigh the setup;
+* delta, gamma (delta's change for a 1% move), theta per day, and lots for the user's risk.
 
-The backtest found the best setup's edge is about +0.1R before costs on held-out stocks, so
-the cost lines are the ones to read first: when the spread alone is a large part of the risk,
-the setup cannot pay for itself in that contract.
+On expiry day the plan also carries the strike with the most open interest near the price (where
+expiring options tend to pin), because gamma there is extreme.
 
-Estimates, not quotes for execution: volatility is held fixed, dividends are ignored and the
-rate is a constant. Contract lists come from the broker's instrument master; quotes from its
-REST API (polled when a card is opened, not streamed).
+These are estimates from one moment, not quotes for execution: volatility is held fixed, the
+path to the stop or target is ignored, dividends are ignored and the rate is a constant. The
+replay of every grade-A alert along its real path (README, "Options") is the measured check.
+Contract lists come from the broker's instrument master; quotes from its REST API.
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from .costs import charges as _charges
+from .evidence import GRADE_EDGE_R
 from .net import BrokerError, Http, get_json
 from .timeutil import IST_OFFSET_SEC, ist_day
 
@@ -42,22 +49,20 @@ if TYPE_CHECKING:
 RATE = 0.065                  # annual risk-free rate used for pricing
 YEAR_SEC = 365 * 86400
 MIN_T_SEC = 1800              # never price with less than half an hour to expiry
-BROKERAGE_PER_ORDER = 20.0    # flat discount-broker brokerage, rupees
-STT_SELL = 0.001              # on the sell-side premium
-EXCHANGE_FEE = 0.000355       # of premium turnover, both sides (NSE options)
-GST = 0.18                    # on brokerage and exchange fees
-STAMP_BUY = 0.00003           # on the buy-side premium
 QUOTE_TTL_SEC = 5.0
+MAX_SPREAD_PCT = 2.0          # default liquidity limit: a wider spread (% of mid) marks a contract thin
+PIN_STRIKES = 3               # expiry day: strikes either side of the money to read open interest from
 EXPIRY_CLOSE_MIN = 15 * 60 + 30
 UPSTOX_API = "https://api.upstox.com"
 KITE_API = "https://api.kite.trade"
 UPSTOX_MASTERS = {"NSE": "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz",
                   "BSE": "https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz"}
 BSE_UNDERLYINGS = ("SENSEX", "BANKEX")
-# Mean R per trade before costs, by grade, with live timing (entry at the alert bar's close) and a
-# 2R target, on 102 stocks the grade was not designed on (Dec 2025 - Dec 2026, 1-minute data).
-# Set against each contract's costs in R, it gives a rough expected value per trade.
-GRADE_EDGE_R = {"A": 0.12, "B": 0.01, "C": 0.03}
+# Practice chains: exchange lot sizes (Dec 2026) and expiry rules. NSE expires on Tuesdays (NIFTY
+# weekly, the rest monthly on the last Tuesday), BSE on Thursdays (SENSEX weekly, BANKEX monthly).
+INDEX_LOTS = {"NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120, "SENSEX": 20, "BANKEX": 30}
+WEEKLY = ("NIFTY", "SENSEX")
+THURSDAY, TUESDAY = 3, 1
 INDEX_STOP_PCT = 0.3          # an index card without a zone on that side: price a 0.3% adverse move
 
 
@@ -134,13 +139,17 @@ def delta_theta(spot: float, strike: float, t: float, vol: float, call: bool) ->
     return _cdf(d1) - 1, (decay + RATE * strike * math.exp(-RATE * t) * _cdf(-d2)) / 365
 
 
+def gamma_vega(spot: float, strike: float, t: float, vol: float) -> tuple[float, float]:
+    """Gamma (per rupee of the underlying) and vega (rupees per one point of volatility)."""
+    d1 = (math.log(spot / strike) + (RATE + vol * vol / 2) * t) / (vol * math.sqrt(t))
+    return _pdf(d1) / (spot * vol * math.sqrt(t)), spot * _pdf(d1) * math.sqrt(t) / 100
+
+
 def charges(buy: float, sell: float, lots: int, lot: int) -> float:
-    """Approximate round-trip charges in rupees for buying and selling ``lots`` lots."""
+    """Round-trip charges in rupees for buying and selling ``lots`` lots at these premiums
+    (the statutory rates and brokerage in ``obscan.costs``)."""
     qty = lots * lot
-    turnover = (buy + sell) * qty
-    exchange = EXCHANGE_FEE * turnover
-    return (2 * BROKERAGE_PER_ORDER + STT_SELL * sell * qty + exchange
-            + GST * (2 * BROKERAGE_PER_ORDER + exchange) + STAMP_BUY * buy * qty)
+    return _charges("options", buy * qty, sell * qty)
 
 
 # ----- choosing contracts --------------------------------------------------------------------------
@@ -150,8 +159,10 @@ def expiry_ts(day: str) -> int:
     return int(d.timestamp()) - IST_OFFSET_SEC + EXPIRY_CLOSE_MIN * 60
 
 
-def pick(contracts: Iterable[Contract], kind: str, spot: float, now: float, n_otm: int = 1) -> list[Contract]:
-    """The nearest live expiry's ATM strike and the next ``n_otm`` out of the money, for one side."""
+def pick(contracts: Iterable[Contract], kind: str, spot: float, now: float, n_otm: int = 1,
+         n_itm: int = 0) -> list[Contract]:
+    """The nearest live expiry's ATM strike, then the next ``n_otm`` out of the money, then
+    ``n_itm`` in the money, for one side."""
     side = [c for c in contracts if c.kind == kind and c.expiry > now]
     if not side or spot <= 0:
         return []
@@ -160,31 +171,43 @@ def pick(contracts: Iterable[Contract], kind: str, spot: float, now: float, n_ot
     atm = min(range(len(chain)), key=lambda i: abs(chain[i].strike - spot))
     step = 1 if kind == "CE" else -1  # out of the money: higher strikes for calls, lower for puts
     picked = [chain[atm]]
-    for i in range(1, n_otm + 1):
+    for i in (*range(1, n_otm + 1), *range(-1, -n_itm - 1, -1)):
         j = atm + step * i
         if 0 <= j < len(chain):
             picked.append(chain[j])
     return picked
 
 
+def moneyness(contract: Contract, spot: float) -> str:
+    if spot <= 0 or abs(contract.strike - spot) <= _strike_step(spot) / 2:
+        return "ATM"
+    itm = contract.strike < spot if contract.kind == "CE" else contract.strike > spot
+    return "ITM" if itm else "OTM"
+
+
 def overlay(contract: Contract, quote: Quote, spot: float, entry: float, stop: float, target: float | None,
-            now: float, risk_per_trade: float = 0.0) -> dict[str, Any]:
+            now: float, risk_per_trade: float = 0.0, max_spread_pct: float = MAX_SPREAD_PCT) -> dict[str, Any]:
     call = contract.kind == "CE"
     t = max(contract.expiry - now, MIN_T_SEC) / YEAR_SEC
     mid = quote.mid
+    spread_pct = None if quote.spread is None or mid <= 0 else round(quote.spread / mid * 100, 2)
     out: dict[str, Any] = {
         "key": contract.key, "label": contract.label, "kind": contract.kind, "strike": contract.strike,
+        "moneyness": moneyness(contract, spot), "expiry_ts": contract.expiry,
         "expiry": datetime.fromtimestamp(contract.expiry + IST_OFFSET_SEC, UTC).strftime("%d %b"),
         "expiry_today": ist_day(contract.expiry) == ist_day(int(now)), "lot": contract.lot,
         "ltp": quote.ltp, "bid": quote.bid, "ask": quote.ask, "mid": round(mid, 2), "oi": quote.oi,
         "volume": quote.volume, "spread": None if quote.spread is None else round(quote.spread, 2),
+        "spread_pct": spread_pct, "estimate": True,
     }
+    out.update(_liquidity(quote, spread_pct, max_spread_pct))
     vol = implied_vol(mid, spot, contract.strike, t, call)
     out["iv"] = None if vol is None else round(vol * 100, 1)
     if vol is None or mid <= 0:
         out["note"] = "No implied volatility from this price (stale or below intrinsic value)."
         return out
     delta, theta = delta_theta(spot, contract.strike, t, vol, call)
+    gamma, vega = gamma_vega(spot, contract.strike, t, vol)
     # Price the plan at its own levels (entry may differ from the price now), at today's volatility.
     at_entry = bs_price(entry, contract.strike, t, vol, call)
     at_stop = bs_price(stop, contract.strike, t, vol, call)
@@ -192,18 +215,58 @@ def overlay(contract: Contract, quote: Quote, spot: float, entry: float, stop: f
     spread = quote.spread or 0.0
     lot = contract.lot
     fees_stop = charges(at_entry, at_stop, 1, lot) / lot
-    risk = (at_entry - at_stop) + spread + fees_stop  # per unit: buy at the ask, sell at the bid
-    out.update({"delta": round(delta, 3), "theta_day": round(theta * lot), "at_entry": round(at_entry, 2),
-                "at_stop": round(at_stop, 2), "at_target": None if at_target is None else round(at_target, 2),
+    gross = at_entry - at_stop          # the plan's 1R in option terms, before costs
+    risk = gross + spread + fees_stop   # per unit: buy at the ask, sell at the bid, plus charges
+    out.update({"delta": round(delta, 3), "gamma_1pct": round(gamma * spot * 0.01, 3),
+                "theta_day": round(theta * lot), "vega_lot": round(vega * lot),
+                "at_entry": round(at_entry, 2), "at_stop": round(at_stop, 2),
+                "at_target": None if at_target is None else round(at_target, 2),
                 "risk_lot": round(risk * lot), "costs_lot": round((spread + fees_stop) * lot)})
-    if risk > 0:
-        out["cost_r"] = round((spread + fees_stop) / risk, 2)
+    if gross > 0:
+        out["cost_r"] = round((spread + fees_stop) / gross, 2)
+        out["vol_point_r"] = round(vega / gross, 2)
         if at_target is not None:
             reward = (at_target - at_entry) - spread - charges(at_entry, at_target, 1, lot) / lot
             out["rr_after_costs"] = round(reward / risk, 2)
         if risk_per_trade > 0:
             out["lots"] = int(risk_per_trade // (risk * lot))
     return out
+
+
+def _liquidity(quote: Quote, spread_pct: float | None, max_spread_pct: float) -> dict[str, Any]:
+    if quote.bid is None or quote.ask is None or quote.spread is None:
+        return {"liquidity": "thin", "liquidity_why": "no two-sided quote"}
+    if spread_pct is not None and spread_pct > max_spread_pct:
+        why = f"spread {spread_pct:.1f}% of the price (limit {max_spread_pct:g}%)"
+        return {"liquidity": "thin", "liquidity_why": why}
+    return {"liquidity": "ok", "liquidity_why": ""}
+
+
+def choose_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The contract an alert carries and the journal follows: at the money when it trades properly
+    (what the replay measured; it did no worse than 2% in the money), otherwise the cheapest liquid one."""
+    priced = [r for r in rows if r.get("cost_r") is not None]
+    liquid = [r for r in priced if r.get("liquidity") == "ok"]
+    atm = next((r for r in liquid if r.get("moneyness") == "ATM"), None)
+    if atm is not None:
+        return atm
+    pool = liquid or priced
+    return min(pool, key=lambda r: r["cost_r"]) if pool else None
+
+
+def pin_of(chain: list[Contract], quotes: dict[str, Quote], spot: float) -> dict[str, Any] | None:
+    """Expiry day: the strike near the price with the most open interest (calls and puts together)."""
+    oi: dict[float, float] = {}
+    for c in chain:
+        q = quotes.get(c.key)
+        if q is not None and q.oi:
+            oi[c.strike] = oi.get(c.strike, 0.0) + q.oi
+    total = sum(oi.values())
+    if not total or spot <= 0:
+        return None
+    strike = max(oi, key=lambda k: oi[k])
+    return {"strike": strike, "distance_pct": round((strike - spot) / spot * 100, 2),
+            "oi_share": round(oi[strike] / total, 2)}
 
 
 # ----- contract lists ------------------------------------------------------------------------------
@@ -247,16 +310,36 @@ def _strike_step(spot: float) -> float:
     return next(m * mag for m in (5, 2, 1) if raw >= m * mag)
 
 
+def _expiry_day(day: int, weekday: int, weekly: bool) -> int:
+    """The first expiry on or after IST ``day``: the next ``weekday``, or the month's last one."""
+    if weekly:
+        return day + (weekday - (day + 3) % 7) % 7  # 1970-01-01 (day 0) was a Thursday
+    for month_offset in range(3):
+        start = datetime.fromtimestamp(day * 86400, UTC).replace(day=1)
+        month = (start.month - 1 + month_offset) % 12 + 1
+        year = start.year + (start.month - 1 + month_offset) // 12
+        nxt = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=UTC)
+        last = int(nxt.timestamp()) // 86400 - 1
+        last -= ((last + 3) % 7 - weekday) % 7
+        if last >= day:
+            return last
+    raise ValueError("no expiry found")  # pragma: no cover - three months always contain one
+
+
 def sim_contracts(underlying: str, spot: float, now: float) -> list[Contract]:
-    """A practice chain: strikes around the price, expiring at the next Thursday's close."""
+    """A practice chain on the exchange's real schedule (holidays aside): strikes around the price,
+    the exchange lot for indices and about Rs 5 lakh of stock for stocks."""
     step = _strike_step(spot)
     base = round(spot / step) * step
+    weekday = THURSDAY if underlying in BSE_UNDERLYINGS else TUESDAY
+    weekly = underlying in WEEKLY
     day = ist_day(int(now))
-    weekday = (day + 3) % 7  # 1970-01-01 (day 0) was a Thursday; Monday is 0
-    expiry = (day + (3 - weekday) % 7) * 86400 - IST_OFFSET_SEC + EXPIRY_CLOSE_MIN * 60
+    expiry_day = _expiry_day(day, weekday, weekly)
+    expiry = expiry_day * 86400 - IST_OFFSET_SEC + EXPIRY_CLOSE_MIN * 60
     if expiry <= now:
-        expiry += 7 * 86400
-    lot = 75 if spot >= 10_000 else max(25, round(500_000 / spot / 25) * 25)
+        expiry_day = _expiry_day(expiry_day + 1, weekday, weekly)
+        expiry = expiry_day * 86400 - IST_OFFSET_SEC + EXPIRY_CLOSE_MIN * 60
+    lot = INDEX_LOTS.get(underlying) or max(25, round(500_000 / spot / 25) * 25)
     out = []
     for i in range(-6, 7):
         k = round(base + i * step, 2)
@@ -366,13 +449,17 @@ class OptionDesk:
 
     def plan(self, underlying: str, direction: str, spot: float, entry: float, stop: float,
              target: float | None, watched: set[str], risk_per_trade: float = 0.0,
-             grade: str | None = None) -> dict[str, Any]:
+             grade: str | None = None, max_spread_pct: float = MAX_SPREAD_PCT) -> dict[str, Any]:
         kind = "CE" if direction == "bull" else "PE"
-        chain = pick(self.contracts(underlying, spot, watched), kind, spot, self.clock())
+        now = self.clock()
+        contracts = self.contracts(underlying, spot, watched)
+        chain = pick(contracts, kind, spot, now, n_otm=1, n_itm=1)
         if not chain:
             raise BrokerError(f"no {kind} options found for {underlying}")
-        quotes = self.quotes(chain, spot)
-        rows = [overlay(c, quotes[c.key], spot, entry, stop, target, self.clock(), risk_per_trade)
+        expiry_today = ist_day(chain[0].expiry) == ist_day(int(now))
+        near = _near_strikes(contracts, chain[0], PIN_STRIKES) if expiry_today else []
+        quotes = self.quotes(list({c.key: c for c in (*chain, *near)}.values()), spot)
+        rows = [overlay(c, quotes[c.key], spot, entry, stop, target, now, risk_per_trade, max_spread_pct)
                 for c in chain if c.key in quotes]
         if not rows:
             raise BrokerError(f"no quotes for {underlying} options right now")
@@ -381,8 +468,37 @@ class OptionDesk:
             for row in rows:
                 if "cost_r" in row:
                     row["ev_r"] = round(edge - row["cost_r"], 2)
+        rows.sort(key=lambda r: ("ATM", "ITM", "OTM").index(r["moneyness"]))
+        chosen = choose_row(rows)
         return {"symbol": underlying, "kind": kind, "spot": spot, "practice": self.broker == "sim",
-                "grade": grade, "edge_r": edge, "contracts": rows}
+                "grade": grade, "edge_r": edge, "contracts": rows, "chosen": chosen["key"] if chosen else None,
+                "pin": pin_of(near, quotes, spot) if expiry_today else None, "priced_at": int(now),
+                "estimate": "Black-Scholes at the current implied volatility, held fixed; one moment, not the path"}
+
+
+def _near_strikes(contracts: list[Contract], atm: Contract, n: int) -> list[Contract]:
+    """Calls and puts of ``atm``'s expiry within ``n`` strikes of it (for open interest on expiry day)."""
+    same = [c for c in contracts if c.expiry == atm.expiry]
+    strikes = sorted({c.strike for c in same})
+    if atm.strike not in strikes:
+        return []
+    i = strikes.index(atm.strike)
+    keep = set(strikes[max(0, i - n):i + n + 1])
+    return [c for c in same if c.strike in keep]
+
+
+def summary(plan: dict[str, Any]) -> dict[str, Any] | None:
+    """The chosen contract of a priced plan in a few fields (tiles, alerts, the journal)."""
+    row = next((r for r in plan.get("contracts", []) if r["key"] == plan.get("chosen")), None)
+    if row is None:
+        return None
+    keys = ("key", "label", "kind", "strike", "expiry", "expiry_ts", "expiry_today", "lot", "bid", "ask",
+            "spread_pct", "liquidity", "liquidity_why", "iv", "cost_r", "vol_point_r", "ev_r", "risk_lot",
+            "gamma_1pct", "moneyness")
+    out = {k: row.get(k) for k in keys}
+    out.update({"practice": plan.get("practice", False), "pin": plan.get("pin"),
+                "priced_at": plan.get("priced_at"), "estimate": True})
+    return out
 
 
 class NoPlan(ValueError):
@@ -420,10 +536,10 @@ def option_inputs(engine: SymbolEngine, side: str | None = None) -> dict[str, An
 
 
 def price_inputs(desk: OptionDesk, inputs: dict[str, Any], watched: set[str],
-                 risk_per_trade: float = 0.0) -> dict[str, Any]:
+                 risk_per_trade: float = 0.0, max_spread_pct: float = MAX_SPREAD_PCT) -> dict[str, Any]:
     """The network half (contract list, quotes): safe to run in a worker thread."""
     plan = desk.plan(inputs["symbol"], inputs["direction"], inputs["spot"], inputs["entry"], inputs["stop"],
-                     inputs["target"], watched, risk_per_trade, inputs["grade"])
+                     inputs["target"], watched, risk_per_trade, inputs["grade"], max_spread_pct)
     plan["levels"] = {k: inputs[k] for k in ("entry", "stop", "target", "source")}
     return plan
 
@@ -433,19 +549,29 @@ def option_text(plan: dict[str, Any]) -> str:
     tgt = f"{lv['target']:.2f}" if lv["target"] is not None else "none"
     head = (f"{'[Practice] ' if plan['practice'] else ''}{plan['symbol']} {plan['kind']} for {lv['source']}: "
             f"entry {lv['entry']:.2f}, stop {lv['stop']:.2f}, target {tgt}")
-    lines = [head]
+    lines = [head, "Estimates at today's volatility, not quotes for execution."]
+    pin = plan.get("pin")
+    if pin:
+        lines.append(f"EXPIRY TODAY: most open interest at {pin['strike']:g} ({pin['distance_pct']:+.2f}% away); "
+                     "gamma is extreme, small moves swing these numbers.")
     for c in plan["contracts"]:
         spread = f"spread {c['spread']:.2f}" if c.get("spread") is not None else "no bid/ask"
-        lines.append(f"{c['label']} · {c['expiry']}{' (EXPIRY TODAY)' if c['expiry_today'] else ''} · "
+        chosen = " (followed by the journal)" if c.get("key") and c.get("key") == plan.get("chosen") else ""
+        today = " (EXPIRY TODAY)" if c["expiry_today"] else ""
+        lines.append(f"{c['label']}{chosen} · {c.get('moneyness', '?')} · {c['expiry']}{today} · "
                      f"mid {c['mid']:.2f} · {spread} · lot {c['lot']}")
+        if c.get("liquidity") == "thin":
+            lines.append(f"  thin: {c['liquidity_why']}")
         if "risk_lot" in c:
             rr = f", reward/risk after costs {c['rr_after_costs']:.2f}" if "rr_after_costs" in c else ""
             lots = f", {c['lots']} lot(s) for your risk" if "lots" in c else ""
             lines.append(f"  risk ₹{c['risk_lot']:,.0f}/lot, of which costs ₹{c['costs_lot']:,.0f} "
                          f"({c['cost_r']:.2f}R){rr}{lots}; delta {c['delta']:+.2f}, IV {c['iv']:.0f}%")
+            if c.get("vol_point_r") is not None:
+                lines.append(f"  1 point of IV moves this trade by {c['vol_point_r']:.2f}R")
         if "ev_r" in c:
             lines.append(f"  measured edge {plan['edge_r']:+.2f}R - costs {c['cost_r']:.2f}R "
-                         f"= {c['ev_r']:+.2f}R per trade")
+                         f"= {c['ev_r']:+.2f}R per trade (estimate)")
         if c.get("note"):
             lines.append(f"  {c['note']}")
     return "\n".join(lines)

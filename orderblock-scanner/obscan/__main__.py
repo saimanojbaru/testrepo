@@ -228,16 +228,27 @@ def cmd_config(args: argparse.Namespace) -> None:
 
 
 def cmd_record(args: argparse.Namespace) -> None:
-    from .journal import Journal, record, record_text
-    from .settings import default_path
+    from .costs import instrument_cost_bps
+    from .journal import Journal, option_record, option_record_text, record, record_text
+    from .protocol import forward_status
+    from .settings import SettingsStore, default_path
 
     folder = Path(args.journal) if args.journal else default_path().parent / "journal"
     journal = Journal(folder)
-    outcomes = journal.rows("outcome")
+    outcomes, options = journal.rows("outcome"), journal.rows("option_outcome")
+    real = [r for r in outcomes if not r.get("practice")]
+    real_options = [r for r in options if not r.get("practice")]
     print(f"Journal: {folder} ({len(journal.days())} day(s), {len(outcomes)} finished plan alert(s))")
+    if len(real) < len(outcomes):
+        print(f"{len(outcomes) - len(real)} practice result(s) (simulated prices) left out")
     if args.cost_bps:
         print(f"Costs: {args.cost_bps} bps round trip taken off every trade")
-    print(record_text(record(outcomes, args.cost_bps)))
+    print(record_text(record(real, args.cost_bps)))
+    print(option_record_text(option_record(real_options), len(options) - len(real_options)))
+    notify = SettingsStore().load().notify
+    print(f"Instrument in settings: {notify.instrument}")
+    cost = instrument_cost_bps(notify.instrument, notify.trade_value)
+    print(forward_status(options, outcomes, notify.instrument, cost).text)
 
 
 def cmd_bot(_args: argparse.Namespace) -> None:

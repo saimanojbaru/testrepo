@@ -173,7 +173,7 @@ def test_runtime_pulse_and_plan_on_touch_alerts():
     planned = [a for a in touches if "plan" in a]
     for a in planned:
         assert a["plan"].startswith(f"Grade {a['grade']} · stop ")
-        assert format_alert(a).endswith(a["plan"])
+        assert f"{a['plan']}\n{a['why']}" in format_alert(a)  # the plan, then why it got its tier
     other = {"kind": "sweep", "symbol": "AAA"}
     assert rt._with_plan(other) is other
     assert rt._with_plan({"kind": "zone_touched", "symbol": "ZZZ"})["symbol"] == "ZZZ"

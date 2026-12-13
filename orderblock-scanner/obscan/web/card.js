@@ -1,22 +1,42 @@
 // The decision card: one stock's plan in the order a trader reads it.
-// Side, grade, the action sentence, a price ladder (stop / zone / entry / price / targets),
-// the checklist behind the grade and the numbers that matter for an options entry.
+// Price and side, the action sentence, what today's calendar and breadth say, what the plan is worth
+// after costs (an estimate, per instrument), the price ladder, the plan's numbers, the option it maps to,
+// and the checklist behind the grade.
 // An index gets a context card instead: what is moving it (points by sector and stock, breadth),
 // direction, support and resistance, and why there is no plan.
 // The layout is built once per stock/state; live numbers are patched in place every second,
 // so buttons never disappear under a finger and nothing re-animates.
-import { STATE_TEXT, esc, fmtPct, fmtPx } from "./market.js";
+import { STATE_TEXT, arrow, esc, fmtPct, fmtPx, fmtR, rSign, rTone } from "./market.js";
 import { sparkPath, sparkZero, tweenNumber } from "./fx.js";
 import { api, errorText } from "./transport.js";
 
-const GRADE_NOTE = "Measured entering at the alert's close on 102 stocks the grade was not designed on "
-  + "(13 months of 1-minute data): A averaged +0.12R per trade, B +0.01R, C +0.03R, before costs. "
-  + "Break-even costs are about 2 bps of the stock price; most option trades cost more. See 'In option terms'.";
-const OPT_NOTE = "Estimates: Black-Scholes at today's implied volatility, costs at 2025 charge rates; quotes are "
+const OPT_NOTE = "Estimates: Black-Scholes at today's implied volatility, charges at FY2025-26 rates; quotes are "
   + "read when you tap, not streamed. Costs in R = spread and charges as a share of what you would lose at the stop.";
-const optState = new Map(); // symbol -> { side, data, error, loading }
+const DRIVERS_NOTE = "Points are first-order estimates on fitted index weights, everything else unchanged: they "
+  + "explain the move so far, not the next one. On 13 months of data, broad moves continued a little more than "
+  + "narrow ones, but not reliably enough to trade on.";
+const INSTRUMENTS = { options: "Options", futures: "Futures", cash: "Cash intraday" };
+const BREADTH_LEAN = 0.6;  // a side is "most of the market" from 60% of the watched stocks
 
+const optState = new Map(); // symbol -> { side, data, error, loading }
+const ctx = { watched: new Set(), breadth: null, instrument: "options", evidence: null };
 let drvWin = "day"; // the index card's drivers window: "day" (vs previous close) or "15m"
+
+export function setWatched(symbols) { ctx.watched = new Set(symbols); }
+export function setContext({ breadth, instrument, evidence }) {
+  if (breadth !== undefined) ctx.breadth = breadth;
+  if (instrument !== undefined) ctx.instrument = instrument;
+  if (evidence !== undefined) ctx.evidence = evidence;
+}
+
+const icon = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+const fmtPts = (p) => (p == null ? "—" : `${p >= 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}`);
+const rupees = (v) => {
+  if (v == null) return "—";
+  const n = Number(v);
+  return `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+};
+const grade = (g) => (ctx.evidence?.grades || []).find((r) => r.grade === g);
 
 export function renderCard(host, t, count) {
   host._t = t;
@@ -42,8 +62,7 @@ export function renderCard(host, t, count) {
   }
   const s = t.setup;
   const key = [t.symbol, s.bias, s.state, s.grade, s.zone?.id, s.support?.id, s.resistance?.id, s.targets.length, !!t.drivers,
-    !!t.flip, !!t.impact?.length,
-    s.checks.map((c) => c.ok).join(), s.reasons.join()].join("|");
+    !!t.flip, !!t.impact?.length, !!t.costs?.rows, s.checks.map((c) => c.ok).join(), s.reasons.join()].join("|");
   if (host._key !== key) {
     const animate = host._symbol !== t.symbol;
     host.innerHTML = s.state === "index" ? indexShell(t, animate) : shell(t, animate);
@@ -53,78 +72,141 @@ export function renderCard(host, t, count) {
   fill(host, t, count);
 }
 
+function head(t, sub) {
+  return `
+      <div class="c-head">
+        <div class="c-title"><b class="c-name">${esc(t.name)}</b><small>${esc(sub)}</small></div>
+        <button class="icon-btn c-close" type="button" data-close aria-label="close">${icon("x")}</button>
+      </div>
+      <div class="c-price"><span class="big" data-k="price"></span><span class="chg num" data-k="chg"></span>
+        <small data-k="move"></small></div>`;
+}
+
 function shell(t, animate) {
   const s = t.setup;
-  const bull = s.bias === "bull";
-  const side = s.bias === "neutral" ? "NO SIDE" : bull ? "BULLISH" : "BEARISH";
+  const side = s.bias === "neutral" ? "No side" : s.bias === "bull" ? "Bullish" : "Bearish";
   const hasPlan = s.entry != null && s.stop != null;
   return `
     <div class="card ${s.bias}${animate ? " enter" : ""}">
-      <div class="c-head">
-        <div><b class="c-name">${esc(t.name)}</b><small>${esc(t.sector)}</small></div>
-        <button class="icon c-close" type="button" data-close aria-label="close">✕</button>
-      </div>
-      <div class="c-price"><span class="num big" data-k="price"></span><span class="num" data-k="chg"></span>
-        <small data-k="move"></small></div>
-      <div class="c-tags"><span class="bias-tag ${s.bias}">${side}</span>
-        ${s.grade !== "-" ? `<span class="grade g${s.grade}">Grade ${s.grade}</span>` : ""}
-        <span class="state s-${s.state}">${STATE_TEXT[s.state] || ""}</span><small data-k="rank"></small></div>
-      <small class="c-inidx" data-k="inidx"></small>
+      ${head(t, t.sector)}
+      <div class="c-tags"><span class="tag ${s.bias}">${arrow(s.bias)}&nbsp;${side}</span>
+        ${s.grade !== "-" ? `<span class="grade g${s.grade}" title="grade ${s.grade}">${s.grade}</span>` : ""}
+        <span class="tag s-${s.state}">${esc(STATE_TEXT[s.state] || "")}</span></div>
+      <div class="c-meta" data-k="meta"></div>
       <p class="c-action" data-k="action"></p>
-      ${hasPlan ? '<div class="ladder" data-k="ladder"></div>' : ""}
-      <div class="c-grid">
-        ${hasPlan ? cell("Entry", "entry") + cell("Stop", "stop", "down") + cell("Target 1", "t1", "up")
-          + cell("Target 2", "t2", "up") + cell("Risk : reward", "rr") + cell("Risk", "risk") : ""}
-        ${cell("VWAP", "vwap")}${cell("Day range", "range")}
-        ${cell("Zone", "zone")}${cell("Options", "opt")}
-        ${hasPlan && t.impact?.length ? '<div class="cell wide"><small>Index points if it reaches target / stop (others unchanged)</small><b class="num" data-k="impact"></b></div>' : ""}
-      </div>
+      <div class="notices" data-k="notices"></div>
+      ${hasPlan ? '<div data-k="xp"></div>' : ""}
+      ${hasPlan ? `<div class="section"><div class="section-head"><span class="c-sub">Plan</span></div>
+        <div class="ladder" data-k="ladder"></div>
+        <div class="kv">${kv("Entry", "entry")}${kv("Stop", "stop", "down")}${kv("Target 1", "t1", "up")}
+          ${kv("Target 2", "t2", "up")}${kv("Risk : reward", "rr")}${kv("Stop distance", "risk")}</div></div>` : ""}
+      <div class="section"><div class="section-head"><span class="c-sub">Context</span></div>
+        <div class="kv">${kv("VWAP", "vwap")}${kv("Day range", "range")}${kv("Zone", "zone")}${kv("Option side", "opt")}
+          ${hasPlan && t.impact?.length ? `<div class="wide"><small>Index points at target / stop (est., others unchanged)</small>
+            <b class="num" data-k="impact"></b></div>` : ""}</div></div>
       ${hasPlan ? optionsShell(t, false) : ""}
       ${checks(s)}
       <div class="c-why">${s.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
       <div class="c-spark"><small>Today from the open</small><svg viewBox="0 0 100 40" preserveAspectRatio="none">
         <line x1="0" x2="100" class="zero"/><path/></svg></div>
-      <button class="primary c-chart" type="button" data-chart="${esc(t.symbol)}">Open chart with plan</button>
+      <button class="c-chart" type="button" data-chart="${esc(t.symbol)}">Open chart with plan</button>
     </div>`;
 }
 
 function indexShell(t, animate) {
   const s = t.setup;
-  const dir = s.bias === "bull" ? "UP" : s.bias === "bear" ? "DOWN" : "MIXED";
+  const dir = s.bias === "bull" ? "Up" : s.bias === "bear" ? "Down" : "Mixed";
   return `
     <div class="card ${s.bias}${animate ? " enter" : ""}">
-      <div class="c-head">
-        <div><b class="c-name">${esc(t.name)}</b><small>${esc(t.full_name || "index")}</small></div>
-        <button class="icon c-close" type="button" data-close aria-label="close">✕</button>
-      </div>
-      <div class="c-price"><span class="num big" data-k="price"></span><span class="num" data-k="chg"></span>
-        <small data-k="move"></small></div>
-      <div class="c-tags"><span class="bias-tag ${s.bias}">${dir}</span>
-        <span class="state s-index">${STATE_TEXT.index}</span></div>
+      ${head(t, t.full_name || "index")}
+      <div class="c-tags"><span class="tag ${s.bias}">${arrow(s.bias)}&nbsp;${dir}</span>
+        <span class="tag">Context only</span></div>
       <p class="c-action" data-k="action"></p>
+      <div class="notices" data-k="notices"></div>
       ${t.drivers ? driversShell(t) : ""}
-      <div class="ladder" data-k="ladder"></div>
-      <div class="c-grid">
-        ${cell("Support", "sup", "up")}${cell("Resistance", "res", "down")}
-        ${cell("Day range", "range")}${cell("Prev close", "pc")}
-        ${cell("Structure", "struct")}${cell("Last event", "event")}
-        ${t.moves_with?.length ? '<div class="cell wide"><small>Moves with (15-min correlation)</small><b class="num" data-k="mw"></b></div>' : ""}
-      </div>
-      ${t.flip ? flipShell(t) : ""}
+      <div class="section"><div class="section-head"><span class="c-sub">Levels</span></div>
+        <div class="ladder" data-k="ladder"></div>
+        <div class="kv">${kv("Support", "sup", "up")}${kv("Resistance", "res", "down")}
+          ${kv("Day range", "range")}${kv("Prev close", "pc")}${kv("Structure", "struct")}${kv("Last event", "event")}
+          ${t.moves_with?.length ? '<div class="wide"><small>Moves with (15-min correlation)</small><b class="num" data-k="mw"></b></div>' : ""}
+        </div></div>
+      ${t.flip ? flipShell() : ""}
       ${optionsShell(t, true)}
-      <div class="c-checks"><div class="c-sub">Why no grade or trade plan</div>
+      <div class="section"><span class="c-sub">Why no grade or trade plan</span>
         <small class="note">${esc(s.note || "")}</small></div>
       <div class="c-why">${s.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
       <div class="c-spark"><small>Today from the open</small><svg viewBox="0 0 100 40" preserveAspectRatio="none">
         <line x1="0" x2="100" class="zero"/><path/></svg></div>
-      <button class="primary c-chart" type="button" data-chart="${esc(t.symbol)}">Open chart</button>
+      <button class="c-chart" type="button" data-chart="${esc(t.symbol)}">Open chart</button>
     </div>`;
 }
 
+const kv = (label, k, cls = "") => `<div><small>${label}</small><b class="num ${cls}" data-k="${k}"></b></div>`;
+
+// ----- notices: what today's calendar, breadth and the option market say about this card ---------------
+function noticesHtml(t) {
+  const out = [];
+  const s = t.setup;
+  for (const e of t.events || []) {
+    out.push(["warn", "calendar", `Event today: <b>${esc(e)}</b>. The backtest never saw events; expect wider moves.`]);
+  }
+  if (t.expiry_today) {
+    out.push(["warn", "clock", s.state === "index"
+      ? `${esc(t.name)} options expire today: premiums swing on gamma, and prices can pin near big strikes.`
+      : "Stock options expire today: premiums swing on gamma, and prices can pin near big strikes."]);
+  }
+  if (t.opt?.liquidity === "thin") {
+    out.push(["warn", "alert", `The option for this plan is thin (${esc(t.opt.liquidity_why)}): costs and slippage run high.`]);
+  }
+  const b = ctx.breadth;
+  if (b && b.n && s.state !== "index" && (s.bias === "bull" || s.bias === "bear")) {
+    const share = (s.bias === "bull" ? b.down : b.up) / b.n;
+    const lean = share >= BREADTH_LEAN ? ` This ${s.bias === "bull" ? "long" : "short"} goes against most of the market.` : "";
+    out.push(["info", "pulse", `Breadth ${b.up} up, ${b.down} down.${lean} Context only: the grade does not use it.`]);
+  }
+  return out.map(([cls, ic, text]) => `<div class="notice ${cls}">${icon(ic)}<span>${text}</span></div>`).join("");
+}
+
+// ----- what the plan is worth after costs, per instrument (estimates) ----------------------------------
+function expectancyHtml(t) {
+  const c = t.costs;
+  const s = t.setup;
+  if (!c || c.edge_r == null || !c.rows) {
+    return `<div class="xp"><div class="xp-head"><span class="c-sub">After costs</span>
+      <span class="xp-badge na">No measured edge</span></div>
+      <div class="xp-foot"><small class="note">Grade ${esc(s.grade)} has no measured edge to set against costs.</small></div></div>`;
+  }
+  const mine = ctx.instrument;
+  const rows = ["options", "futures", "cash"].map((k) => {
+    const r = c.rows[k];
+    const who = k === "options" ? (r?.contract ? `<small>${esc(r.contract)} · ${esc(r.basis)}</small>`
+      : "<small>not priced yet: tap Price it</small>") : `<small>${esc(r?.basis || "")}</small>`;
+    const cls = k === mine ? " mine" : "";
+    return `<div class="who${cls}">${INSTRUMENTS[k]}${k === mine ? " · yours" : ""}${who}</div>`
+      + `<div class="r${cls}">${r ? `${r.cost_r.toFixed(2)}R` : "—"}</div>`
+      + `<div class="r${cls} ${r ? rTone(r.net_r) : ""}">${r ? fmtR(r.net_r) : "—"}</div>`;
+  }).join("");
+  const own = c.rows[mine];
+  const badge = !own ? `<span class="xp-badge na">${INSTRUMENTS[mine]} not priced</span>`
+    : rSign(own.net_r) < 0 ? `<span class="xp-badge neg">${icon("alert")}Negative after costs (est.)</span>`
+      : rSign(own.net_r) === 0 ? `<span class="xp-badge na">No edge after costs (est.)</span>`
+        : `<span class="xp-badge pos">${icon("alert")}Covers costs here (est., unproven)</span>`;
+  const g = grade(s.grade);
+  const se = g ? ` ±${g.se.toFixed(2)}` : "";
+  const vol = t.opt?.vol_point_r ?? ctx.evidence?.vol_point_r;
+  const volText = vol ? ` One point of implied volatility moves the option result by about ${vol.toFixed(2)}R.` : "";
+  return `<div class="xp"><div class="xp-head"><span class="c-sub">After costs</span>${badge}</div>
+    <div class="xp-table"><div class="h">Instrument</div><div class="h r">Costs</div><div class="h r">Expected</div>${rows}</div>
+    <div class="xp-foot"><small class="note">Expected = grade ${esc(s.grade)}'s measured edge
+      (${fmtR(c.edge_r)}${se} a trade, before costs) less this plan's costs at a ${c.stop_bps} bps stop.
+      Estimates, not a forecast.${volText}</small></div></div>`;
+}
+
+// ----- index drivers -------------------------------------------------------------------------------
 function driversShell(t) {
   return `
       <div class="drv">
-        <div class="drv-head"><div class="c-sub">What's moving ${esc(t.name)}</div>
+        <div class="drv-head"><span class="c-sub">What's moving ${esc(t.name)}</span>
           <div class="seg drv-win" data-k="drv-win"></div></div>
         <div class="drv-breadth"><div class="wbar" data-k="drv-bar"></div><small data-k="drv-b"></small></div>
         <div class="drv-sec" data-k="drv-sec"></div>
@@ -136,10 +218,6 @@ function driversShell(t) {
       </div>`;
 }
 
-const DRIVERS_NOTE = "Points are exact arithmetic on fitted index weights: they explain the move so far, "
-  + "not the next one. On 13 months of data, broad moves continued a little more than narrow ones, "
-  + "but not reliably enough to trade on.";
-
 function fillDrivers(set, t) {
   const all = t.drivers;
   if (!all) return;
@@ -148,18 +226,18 @@ function fillDrivers(set, t) {
     + `${w === "day" ? "Today" : "15 min"}</button>`).join(""));
   const upW = Math.round(d.up_weight * 100);
   set("drv-bar", `<i class="up" style="width:${upW}%"></i><i class="down" style="width:${100 - upW}%"></i>`);
-  set("drv-b", `${d.up} up · ${d.down} down · <b>${upW}%</b> of weight rising`);
+  set("drv-b", `${d.up} up · ${d.down} down · <b>${upW}%</b> of the weight rising`);
   const top = Math.max(1e-9, ...d.sectors.map((r) => Math.abs(r.points)));
   set("drv-sec", d.sectors.map((r) => {
     const w = (Math.abs(r.points) / top * 50).toFixed(1);
     const pos = r.points >= 0;
     return `<div class="sec-row"><span>${esc(r.sector)}</span><div class="dbar"><i class="${pos ? "up" : "down"}"
       style="${pos ? "left:50%" : `left:${(50 - w).toFixed(1)}%`};width:${w}%"></i></div>
-      <b class="num ${pos ? "up" : "down"}">${fmtPts(r.points)}</b></div>`;
+      <b class="${pos ? "up" : "down"}">${fmtPts(r.points)}</b></div>`;
   }).join("") || '<small class="note">Waiting for member prices.</small>');
   const row = (r) => `<li ${r.watched ? `data-sym="${esc(r.symbol)}"` : ""} class="${r.watched ? "tap" : ""}">
     <b>${esc(r.symbol)}</b><small>${fmtPct(r.pct)} · ${(r.weight * 100).toFixed(1)}%</small>
-    <span class="num ${r.points >= 0 ? "up" : "down"}">${fmtPts(r.points)}</span></li>`;
+    <span class="${r.points >= 0 ? "up" : "down"}">${fmtPts(r.points)}</span></li>`;
   set("drv-add", d.adding.map(row).join("") || "<li class=\"none\">—</li>");
   set("drv-drag", d.dragging.map(row).join("") || "<li class=\"none\">—</li>");
   const explain = d.actual != null ? `Members explain ${fmtPts(d.points)} of ${fmtPts(d.actual)} pts`
@@ -170,41 +248,32 @@ function fillDrivers(set, t) {
     + `Weights fitted to ${esc(all.fitted)} (R² ${all.r2.toFixed(3)}). ${DRIVERS_NOTE}`);
 }
 
-const fmtPts = (p) => (p == null ? "—" : `${p >= 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}`);
-const rupees = (v) => {
-  if (v == null) return "—";
-  const n = Number(v);
-  const sign = n < 0 ? "−" : "";
-  return `${sign}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-};
-
 // ----- index reverse map: what it would take from each heavyweight -----------------------------------
-function flipShell(t) {
-  return `<div class="flip"><div class="c-sub">What it takes</div><small class="note" data-k="flip-head"></small>
+function flipShell() {
+  return `<div class="section flip"><span class="c-sub">What it takes</span><small class="note" data-k="flip-head"></small>
     <ul data-k="flip"></ul></div>`;
 }
 
 function fillFlip(set, t) {
   const f = t.flip;
   if (!f) return;
-  set("flip-head", `To move ${esc(t.name)} by ${f.points} pts, one member alone would need to move:`);
+  set("flip-head", `To move ${esc(t.name)} by ${f.points} pts, one member alone would need to move about `
+    + "(estimated weights, everything else unchanged):");
   set("flip", f.members.map((m) => {
     const z = m.zone;
     const tag = z ? `<span class="zone-tag ${z.role}">${z.state === "in_zone" ? "in" : "near"} ${z.tf}m `
       + `${z.role === "support" ? "demand: can hold it up" : "supply: can cap it"}</span>` : "";
-    const tap = state.watched.has(m.symbol);
+    const tap = ctx.watched.has(m.symbol);
     return `<li ${tap ? `data-sym="${esc(m.symbol)}" class="tap"` : ""}><b>${esc(m.symbol)}</b>`
       + `<span class="num">±${m.pct.toFixed(1)}%</span><small>${(m.share * 100).toFixed(0)}% of index</small>${tag}</li>`;
   }).join(""));
 }
-const state = { watched: new Set() };
-export function setWatched(symbols) { state.watched = new Set(symbols); }
 
 // ----- the plan in option terms -------------------------------------------------------------------------
 function optionsShell(t, index) {
   const sideSeg = index ? `<div class="seg" data-k="opt-side"></div>` : "";
-  return `<div class="opt"><div class="opt-head"><div class="c-sub">In option terms</div>${sideSeg}
-    <button class="small" type="button" data-opt="${esc(t.symbol)}">Price it</button></div>
+  return `<div class="section opt"><div class="section-head"><span class="c-sub">In option terms</span>${sideSeg}
+    <button type="button" data-opt="${esc(t.symbol)}">Price it</button></div>
     <div data-k="opt-body"></div></div>`;
 }
 
@@ -221,21 +290,23 @@ async function loadOption(host, symbol, side) {
 
 function optRow(c, plan) {
   const ev = c.ev_r != null ? `<div class="wide opt-ev ${c.ev_r < 0 ? "neg" : "pos"}">Measured edge `
-    + `${plan.edge_r >= 0 ? "+" : ""}${plan.edge_r.toFixed(2)}R − costs ${c.cost_r.toFixed(2)}R = `
-    + `${c.ev_r >= 0 ? "+" : ""}${c.ev_r.toFixed(2)}R per trade</div>` : "";
+    + `${fmtR(plan.edge_r)} − costs ${c.cost_r.toFixed(2)}R = ${fmtR(c.ev_r)} a trade (estimate)</div>` : "";
   const priced = c.risk_lot != null ? `
     <div><small>Risk per lot</small>${rupees(c.risk_lot)}</div>
-    <div><small>Costs per lot (in R)</small>${rupees(c.costs_lot)} (${c.cost_r.toFixed(2)}R)</div>
-    <div><small>Reward : risk after costs</small>${c.rr_after_costs != null ? c.rr_after_costs.toFixed(2) : "no target"}</div>
+    <div><small>Costs per lot</small>${rupees(c.costs_lot)} (${c.cost_r.toFixed(2)}R)</div>
+    <div><small>Reward : risk net</small>${c.rr_after_costs != null ? c.rr_after_costs.toFixed(2) : "no target"}</div>
     <div><small>Delta · IV</small>${c.delta.toFixed(2)} · ${c.iv.toFixed(0)}%</div>
-    <div><small>Time decay per day</small>${rupees(c.theta_day)}/lot</div>
-    <div><small>Lots for your risk</small>${c.lots != null ? c.lots : "set it in Settings"}</div>` : "";
-  return `<div class="opt-row"><div class="wide"><b>${esc(c.label)}</b> · ${esc(c.expiry)}`
+    <div><small>Decay per day</small>${rupees(c.theta_day)}/lot</div>
+    <div><small>Lots for your risk</small>${c.lots != null ? c.lots : "set in Settings"}</div>
+    ${c.vol_point_r != null ? `<div class="wide"><small>Volatility</small>1 point of IV moves this trade by
+      ${c.vol_point_r.toFixed(2)}R</div>` : ""}` : "";
+  const thin = c.liquidity === "thin" ? `<div class="wide down">Thin: ${esc(c.liquidity_why)}</div>` : "";
+  return `<div class="opt-row num"><div class="wide"><b>${esc(c.label)}</b> · ${esc(c.expiry)}`
     + `${c.expiry_today ? ' · <b class="down">EXPIRY TODAY</b>' : ""} · lot ${c.lot}</div>
     <div><small>Mid</small>${fmtPx(c.mid)}</div>
-    <div><small>Spread</small>${c.spread != null ? fmtPx(c.spread) : "no bid/ask"}</div>
+    <div><small>Spread</small>${c.spread != null ? `${fmtPx(c.spread)}${c.spread_pct != null ? ` (${c.spread_pct.toFixed(1)}%)` : ""}` : "no bid/ask"}</div>
     <div><small>Open interest</small>${c.oi ? Number(c.oi).toLocaleString("en-IN") : "—"}</div>
-    ${priced}${ev}${c.note ? `<div class="wide note">${esc(c.note)}</div>` : ""}</div>`;
+    ${priced}${ev}${thin}${c.note ? `<div class="wide note">${esc(c.note)}</div>` : ""}</div>`;
 }
 
 function fillOption(set, t) {
@@ -249,28 +320,51 @@ function fillOption(set, t) {
   if (st.error) { set("opt-body", `<small class="note down">${esc(st.error)}</small>`); return; }
   const plan = st.data;
   if (!plan) {
-    set("opt-body", '<small class="note">Tap "Price it" for the nearest expiry\'s ATM and next OTM contract: '
-      + "spread, risk per lot and what costs do to this plan.</small>");
+    set("opt-body", '<small class="note">Price it shows the nearest expiry\'s ATM and neighbouring contracts: '
+      + "spread, risk per lot, and what costs and volatility do to this plan.</small>");
     return;
   }
   const lv = plan.levels;
-  const head = `${plan.practice ? "<b>Practice prices.</b> " : ""}Priced for ${esc(lv.source)}: entry ${fmtPx(lv.entry)}, `
-    + `stop ${fmtPx(lv.stop)}, target ${lv.target != null ? fmtPx(lv.target) : "none"}.`;
-  set("opt-body", `<small class="note">${head}</small>${plan.contracts.map((c) => optRow(c, plan)).join("")}`
+  const pin = plan.pin ? ` Expiry-day pin: ${fmtPx(plan.pin.strike)} holds ${Math.round(plan.pin.oi_share * 100)}% of the `
+    + `nearby open interest, ${plan.pin.distance_pct.toFixed(2)}% away.` : "";
+  const lead = `${plan.practice ? "<b>Practice prices.</b> " : ""}Priced for ${esc(lv.source)}: entry ${fmtPx(lv.entry)}, `
+    + `stop ${fmtPx(lv.stop)}, target ${lv.target != null ? fmtPx(lv.target) : "none"}.${pin}`;
+  set("opt-body", `<small class="note">${lead}</small>${plan.contracts.map((c) => optRow(c, plan)).join("")}`
     + `<small class="note">${OPT_NOTE}</small>`);
 }
 
-function inIndexText(t) {
+function metaText(t, count) {
+  const parts = [];
+  if (t.rank) parts.push(`#${t.rank} of ${count} by strength`);
   const rows = t.in_index || [];
-  if (!rows.length) return "";
-  const parts = rows.slice(0, 3).map((r) => `${esc(r.index)} ${(r.weight * 100).toFixed(1)}%`);
-  const first = rows[0];
-  const pts = first.points ? ` · <span class="${first.points >= 0 ? "up" : "down"}">${fmtPts(first.points)} pts</span> `
-    + `to ${esc(first.index)} today` : "";
-  return `Weight in ${parts.join(" · ")}${pts}`;
+  if (rows.length) {
+    parts.push(`weight in ${rows.slice(0, 3).map((r) => `${esc(r.index)} ${(r.weight * 100).toFixed(1)}%`).join(", ")}`);
+    const first = rows[0];
+    if (first.points) {
+      parts.push(`<span class="${first.points >= 0 ? "up" : "down"}">${fmtPts(first.points)} pts</span> to ${esc(first.index)} today`);
+    }
+  }
+  return parts.join(" · ");
 }
 
-const cell = (label, k, cls = "") => `<div class="cell"><small>${label}</small><b class="num ${cls}" data-k="${k}"></b></div>`;
+function gradeNote(s) {
+  const ev = ctx.evidence;
+  if (!ev) return "";
+  const parts = ev.grades.map((g) => `${g.grade} ${fmtR(g.edge_r)} ±${g.se.toFixed(2)}`).join(", ");
+  return `Measured on stocks and years the rules were not designed on (${ev.grades.reduce((n, g) => n + g.n, 0)
+    .toLocaleString("en-IN")} alerts, entry at the alert's close, before costs): ${parts} a trade. `
+    + `Grade ${esc(s.grade)}'s edge sits ${s.grade === "A" ? "below" : "far below"} typical costs; see After costs.`;
+}
+
+function checks(s) {
+  if (!s.checks.length) return "";
+  const rows = s.checks.map((c) => {
+    const mark = c.ok === null ? "" : icon(c.ok ? "check" : "x");
+    return `<li class="${c.ok === null ? "na" : c.ok ? "ok" : "no"}"><i>${mark}</i>${esc(c.label)}</li>`;
+  }).join("");
+  return `<div class="section c-checks"><span class="c-sub">Why grade ${esc(s.grade)}</span><ul>${rows}</ul>
+    <small class="note" data-k="gnote"></small></div>`;
+}
 
 function fill(host, t, count) {
   const s = t.setup;
@@ -278,17 +372,19 @@ function fill(host, t, count) {
   const priceEl = host.querySelector('[data-k="price"]');
   if (priceEl) tweenNumber(priceEl, t.price, fmtPx);
   set("chg", fmtPct(t.chg));
-  host.querySelector('[data-k="chg"]')?.setAttribute("class", `num ${t.chg >= 0 ? "up" : "down"}`);
-  set("move", t.move == null ? "" : `${fmtPct(t.move)} from open`);
-  set("rank", t.rank ? `#${t.rank} of ${count} by strength` : "");
+  host.querySelector('[data-k="chg"]')?.setAttribute("class", `chg num ${t.chg >= 0 ? "up" : "down"}`);
+  set("move", t.move == null ? "" : `${fmtPct(t.move)} from the open`);
+  set("meta", metaText(t, count));
   set("action", esc(s.action));
-  set("inidx", inIndexText(t));
+  set("notices", noticesHtml(t));
+  set("xp", expectancyHtml(t));
+  set("gnote", gradeNote(s));
   set("entry", fmtPx(s.entry));
   set("stop", fmtPx(s.stop));
   set("t1", fmtPx(s.targets[0]));
   set("t2", fmtPx(s.targets[1]));
   set("rr", s.rr ? `1 : ${s.rr.toFixed(1)}` : "—");
-  set("risk", riskPct(s, t.price));
+  set("risk", riskText(s, t));
   const vwapWord = t.above_vwap == null ? "" : t.above_vwap ? "above" : "below";
   set("vwap", `${fmtPx(t.vwap)} <small>${vwapWord}</small>`);
   set("range", `${fmtPx(t.low)} – ${fmtPx(t.high)}`);
@@ -303,7 +399,7 @@ function fill(host, t, count) {
     set("pc", fmtPx(t.prev_close));
     set("struct", Object.entries(t.trends).map(([tf, v]) => `${tf}m ${esc(v)}`).join(" · "));
     set("event", t.sweep ? `sweep ${esc(t.sweep.source)}` : t.brk
-      ? `${esc(t.brk.kind)} ${t.brk.direction === "bull" ? "↑" : "↓"}` : "—");
+      ? `${esc(t.brk.kind)} ${t.brk.direction === "bull" ? "up" : "down"}` : "—");
     set("ladder", indexLadder(t));
     set("mw", (t.moves_with || []).map((m) => `${esc(m.index)} <small>${m.corr.toFixed(2)}</small>`).join(" · "));
     fillDrivers(set, t);
@@ -322,19 +418,10 @@ function zoneText(z, price) {
   return `${fmtPx(z.bottom)} – ${fmtPx(z.top)} <small>${z.tf}m · ${where}</small>`;
 }
 
-function riskPct(s, price) {
-  if (s.entry == null || s.stop == null || !price) return "—";
-  return `${(Math.abs(s.entry - s.stop) / price * 100).toFixed(2)}% of price`;
-}
-
-function checks(s) {
-  if (!s.checks.length) return "";
-  const rows = s.checks.map((c) => {
-    const mark = c.ok === null ? "·" : c.ok ? "✓" : "✕";
-    return `<li class="${c.ok === null ? "na" : c.ok ? "ok" : "no"}"><i>${mark}</i>${esc(c.label)}</li>`;
-  }).join("");
-  return `<div class="c-checks"><div class="c-sub">Why grade ${s.grade}</div><ul>${rows}</ul>
-    <small class="note">${GRADE_NOTE}</small></div>`;
+function riskText(s, t) {
+  if (s.entry == null || s.stop == null || !t.price) return "—";
+  const bps = t.costs?.stop_bps ?? Math.abs(s.entry - s.stop) / s.entry * 1e4;
+  return `${(Math.abs(s.entry - s.stop) / t.price * 100).toFixed(2)}% <small>${Math.round(bps)} bps</small>`;
 }
 
 /** A vertical price ladder: where price sits between stop, zone, entry and targets. */
@@ -359,9 +446,9 @@ function indexLadder(t) {
   return ladderHtml(marks, [s.support, s.resistance].filter(Boolean));
 }
 
-// Labels closer than this (in % of the ladder's 150px height, about one line of 11px text) are pushed apart;
+// Labels closer than this (in % of the ladder's height, about one line of text) are pushed apart;
 // the tick itself stays at its true price.
-const LABEL_GAP = 10;
+const LABEL_GAP = 11;
 
 /** Label heights for ticks at `ys` (0-100, any order): at least LABEL_GAP apart, kept inside 0-100. */
 function spreadLabels(ys) {

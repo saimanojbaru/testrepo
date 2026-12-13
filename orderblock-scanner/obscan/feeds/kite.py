@@ -30,6 +30,7 @@ from ..models import Bar, Tick
 from ..net import BrokerError, Http, UrllibHttp, get_json
 from ..timeutil import IST, in_session, parse_timestamp
 from .base import FeedEvent
+from .cache import HistoryCache
 from .socket import SocketRunner, WsFactory, default_ws_factory
 
 API = "https://api.kite.trade"
@@ -209,6 +210,7 @@ class KiteFeed:
         ws_factory: WsFactory = default_ws_factory,
         clock: Callable[[], float] = time.time,
         extras: list[str] | None = None,
+        cache: HistoryCache | None = None,
     ) -> None:
         if not api_key or not access_token:
             raise ValueError("no Kite access token: log in first (obscan login kite, or the app's Login)")
@@ -224,6 +226,7 @@ class KiteFeed:
         self._http = http or UrllibHttp()
         self._clock = clock
         self._tokens: dict[str, int] = {}
+        self.history_cache = cache
         self._runner = SocketRunner("kite", self._connect, self._on_open, self._parse, ws_factory)
 
     @property
@@ -250,11 +253,25 @@ class KiteFeed:
         now = self._clock()
         end = datetime.fromtimestamp(now, IST)
         start = end - timedelta(days=self.warmup_days + HISTORY_PAD_DAYS)
+        midnight = end.replace(hour=0, minute=0, second=0, microsecond=0)
+        first, yesterday = start.date(), (midnight - timedelta(days=1)).date()
         bars: list[Bar] = []
+        if self.history_cache is not None:
+            self.history_cache.prune()
         for symbol, token in tokens.items():
-            got = await asyncio.to_thread(fetch_history, self._http, self._api_key, self._access_token,
-                                          symbol, token, start, end)
-            bars.extend(b for b in got if b.start + 60 <= now)  # drop the still-forming minute
+            past = self.history_cache.load(symbol, first, yesterday) if self.history_cache is not None else None
+            if past is None:  # one request for the whole window; the finished days go to the cache
+                got = await asyncio.to_thread(fetch_history, self._http, self._api_key, self._access_token,
+                                              symbol, token, start, end)
+                past = [b for b in got if b.start < midnight.timestamp()]
+                todays = [b for b in got if b.start >= midnight.timestamp()]
+                if self.history_cache is not None:
+                    self.history_cache.save(symbol, first, yesterday, past)
+            else:  # the finished days came from disk: ask only for today's
+                todays = await asyncio.to_thread(fetch_history, self._http, self._api_key, self._access_token,
+                                                 symbol, token, midnight, end)
+            bars.extend(past)
+            bars.extend(b for b in todays if b.start + 60 <= now)  # drop the still-forming minute
         bars.sort(key=lambda b: (b.start, b.symbol))
         return bars
 

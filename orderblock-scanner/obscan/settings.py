@@ -1,7 +1,9 @@
 """User settings and broker tokens, kept in one JSON file only this user can read.
 
 Desktop: ``~/.obscan/settings.json`` (override the folder with ``OBSCAN_HOME``).
-Android: the app's private files directory, which other apps cannot read.
+Android: the app's private files directory, which other apps cannot read. There the secrets
+(API secrets, access tokens, the Telegram bot token) are also sealed with AES-GCM under a key
+held by the Android Keystore (``sealer``), so a copied file or backup does not give them away.
 API secrets can also come from the environment (``KITE_API_SECRET``, ``UPSTOX_API_SECRET``)
 so they never have to be written to disk on a desktop.
 """
@@ -13,7 +15,7 @@ import os
 import urllib.parse
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from .indices import INDEX_SYMBOLS, canonical_index
 from .timeutil import IST_OFFSET_SEC, SECONDS_PER_DAY
@@ -59,6 +61,8 @@ class TelegramSettings:
 
 
 NOTIFY_LEVELS = ("low", "medium", "high", "critical")
+INSTRUMENTS = ("options", "futures", "cash")
+DIGEST_CHOICES = (0, 15, 30, 60)
 
 
 @dataclass(frozen=True)
@@ -71,15 +75,34 @@ class NotifySettings:
     muted: tuple[str, ...] = ()    # symbols that never buzz (still listed in the app)
     cooldown_min: int = 5          # per symbol, except critical alerts
     max_per_hour: int = 10         # per channel, except critical alerts
+    critical_per_hour: int = 4     # critical alerts have their own, smaller cap
+    windows: tuple[str, ...] = ()  # e.g. ("12:00-13:00 critical", "15:15-15:30 off"), IST
+    digest_min: int = 0            # push held-back alerts every N minutes (0: only on request)
     risk_per_trade: float = 0.0    # rupees you accept losing per trade; sizes the option lots (0 = off)
+    instrument: str = "options"    # what you trade the setups with: sets which costs decide "critical"
+    trade_value: float = 500_000.0  # rupees per cash trade, for brokerage in the cost estimate
+    max_spread_pct: float = 2.0    # options wider than this (% of premium) are flagged as thin
 
     def __post_init__(self) -> None:
         if self.level not in NOTIFY_LEVELS or self.telegram_level not in NOTIFY_LEVELS:
             raise ValueError(f"notification levels must be one of {NOTIFY_LEVELS}")
         if not 0 <= self.cooldown_min <= 240 or not 1 <= self.max_per_hour <= 120:
             raise ValueError("cooldown must be 0-240 minutes and the hourly cap 1-120")
+        if not 1 <= self.critical_per_hour <= 60:
+            raise ValueError("the critical cap must be 1-60 an hour")
+        if self.digest_min not in DIGEST_CHOICES:
+            raise ValueError(f"digest interval must be one of {DIGEST_CHOICES} minutes")
         if self.risk_per_trade < 0:
             raise ValueError("risk per trade cannot be negative")
+        if self.instrument not in INSTRUMENTS:
+            raise ValueError(f"instrument must be one of {INSTRUMENTS}")
+        if not 10_000 <= self.trade_value <= 100_000_000:
+            raise ValueError("trade value must be between ₹10,000 and ₹10 crore")
+        if not 0.1 <= self.max_spread_pct <= 50:
+            raise ValueError("the spread limit must be 0.1-50% of the premium")
+        from .priority import parse_windows  # validates; stored as text so the file stays readable
+
+        parse_windows(self.windows)
 
 
 @dataclass(frozen=True)
@@ -94,6 +117,7 @@ class Settings:
     kite: BrokerAuth = field(default_factory=BrokerAuth)
     telegram: TelegramSettings = field(default_factory=TelegramSettings)
     notify: NotifySettings = field(default_factory=NotifySettings)
+    events: tuple[str, ...] = ()  # "2026-12-05 10:00 RBI policy": warnings on the day (see obscan.calendar)
 
     def __post_init__(self) -> None:
         if self.feed not in FEEDS:
@@ -104,6 +128,9 @@ class Settings:
             raise ValueError("scores must be between 0 and 100")
         if not self.timeframes or any(tf <= 1 for tf in self.timeframes):
             raise ValueError("timeframes must be minutes above 1, e.g. 5,15")
+        from .calendar import parse_events  # validates; kept as text so the file stays readable
+
+        parse_events(self.events)
 
     def auth(self, broker: str) -> BrokerAuth:
         if broker not in BROKERS:
@@ -128,9 +155,15 @@ def from_dict(data: dict[str, Any]) -> Settings:
     for key in ("core", "muted"):
         if key in notify:
             notify[key] = tuple(s for s in clean_symbols(notify[key]) if s)
-    for key, kind in (("cooldown_min", int), ("max_per_hour", int), ("risk_per_trade", float)):
+    for key, kind in (("cooldown_min", int), ("max_per_hour", int), ("risk_per_trade", float),
+                      ("critical_per_hour", int), ("digest_min", int), ("trade_value", float),
+                      ("max_spread_pct", float)):
         if key in notify:
             notify[key] = kind(notify[key])
+    if "windows" in notify:
+        from .priority import parse_windows, window_text
+
+        notify["windows"] = tuple(window_text(parse_windows(notify["windows"])))
     base["notify"] = NotifySettings(**notify)
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])
@@ -140,6 +173,10 @@ def from_dict(data: dict[str, Any]) -> Settings:
         base["timeframes"] = tuple(sorted({int(x) for x in base["timeframes"]}))
     if "index_members" in base:
         base["index_members"] = _flag(base["index_members"])
+    if "events" in base:
+        from .calendar import event_text, parse_events
+
+        base["events"] = tuple(event_text(parse_events(base["events"])))
     return Settings(**base)
 
 
@@ -194,13 +231,17 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
             "telegram": {"enabled": tg.enabled, "chat_id": tg.chat_id, "has_token": bool(tg.bot_token)},
             "notify": {"level": nt.level, "telegram_level": nt.telegram_level, "core": list(nt.core),
                        "muted": list(nt.muted), "cooldown_min": nt.cooldown_min, "max_per_hour": nt.max_per_hour,
-                       "risk_per_trade": nt.risk_per_trade}}
+                       "critical_per_hour": nt.critical_per_hour, "windows": list(nt.windows),
+                       "digest_min": nt.digest_min, "risk_per_trade": nt.risk_per_trade,
+                       "instrument": nt.instrument, "trade_value": nt.trade_value,
+                       "max_spread_pct": nt.max_spread_pct},
+            "events": list(settings.events)}
 
 
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     """Merge a UI/CLI update. Empty secret fields mean "keep the stored value"."""
     data = asdict(settings)
-    for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days", "index_members"):
+    for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days", "index_members", "events"):
         if key in update:
             data[key] = update[key]
     for section in ("upstox", "kite", "telegram", "notify"):
@@ -230,26 +271,62 @@ def extract_login_code(broker: str, text: str) -> str:
     return raw
 
 
+SEALED_PREFIX = "enc:v1:"
+SECRET_FIELDS = (("upstox", "api_secret"), ("upstox", "access_token"), ("kite", "api_secret"),
+                 ("kite", "access_token"), ("telegram", "bot_token"))
+
+
+class Sealer(Protocol):
+    """Encrypts secrets at rest (the Android app passes one backed by the Keystore)."""
+
+    def seal(self, text: str) -> str: ...
+
+    def open(self, text: str) -> str: ...
+
+
 class SettingsStore:
-    def __init__(self, path: Path | str | None = None) -> None:
+    def __init__(self, path: Path | str | None = None, sealer: Sealer | None = None) -> None:
         self.path = Path(path) if path else default_path()
+        self.sealer = sealer
 
     def load(self) -> Settings:
-        """The stored settings (without environment overrides, so saving never persists them)."""
+        """The stored settings (without environment overrides, so saving never persists them).
+
+        With a sealer, plain secrets left by an older version are sealed on the spot."""
         if not self.path.is_file():
             return Settings()
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise ValueError(f"cannot read settings at {self.path}: {exc}") from exc
-        return from_dict(data)
+        plain_found = False
+        for group, name in SECRET_FIELDS:
+            section = data.get(group)
+            value = section.get(name) if isinstance(section, dict) else None
+            if not isinstance(value, str) or not value:
+                continue
+            if value.startswith(SEALED_PREFIX):
+                # Without the key (another device, a reinstall) a sealed secret is simply missing.
+                section[name] = str(self.sealer.open(value)) if self.sealer is not None else ""
+            else:
+                plain_found = True
+        settings = from_dict(data)
+        if plain_found and self.sealer is not None:
+            self.save(settings)
+        return settings
 
     def save(self, settings: Settings) -> None:
+        data = asdict(settings)
+        if self.sealer is not None:
+            for group, name in SECRET_FIELDS:
+                value = data[group][name]
+                if value and not value.startswith(SEALED_PREFIX):
+                    data[group][name] = str(self.sealer.seal(value))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(asdict(settings), fh, indent=2)
+            json.dump(data, fh, indent=2)
         os.replace(tmp, self.path)
         os.chmod(self.path, FILE_MODE)
 

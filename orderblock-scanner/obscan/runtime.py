@@ -15,13 +15,16 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+from . import __version__
+from .calendar import CalendarEvent, expiring, for_symbol, today
 from .config import ScannerConfig
+from .costs import after_costs, instrument_cost_bps, stop_bps
 from .drivers import PriceBook, moves_with
 from .drivers import snapshot as drivers_snapshot
 from .engine import Scanner
 from .feeds.base import Feed, FeedEvent
 from .insights import Setup, build_setup
-from .journal import Journal, PlanTracker, record
+from .journal import Journal, PlanTracker, option_record, option_result, record
 from .linkage import flip_map, impact_text, plan_impact
 from .models import (
     Bar,
@@ -33,24 +36,31 @@ from .models import (
     Tick,
     ZoneEvent,
 )
-from .options import OptionDesk
-from .priority import Classifier, Router
+from .options import MAX_SPREAD_PCT, NoPlan, OptionDesk, option_inputs
+from .optwatch import WATCH_SEC, OptionWatch
+from .priority import Classifier, Router, digest
+from .protocol import forward_status
 from .pulse import snapshot
+from .quality import jump_text, trim_jumps
+from .sectors import is_index
 from .serialize import (
     alert_for,
     bar_dict,
     overview_row,
     structure_payload,
 )
-from .timeutil import in_session
+from .timeutil import fmt_ist, in_session, ist_day
 
 log = logging.getLogger(__name__)
+HOUR_SEC = 3600
 TICK_PUSH_SEC = 0.25
 PULSE_PUSH_SEC = 1.0
 PATHS_PUSH_SEC = 15.0
 CLIENT_QUEUE = 2000
 WARMUP_YIELD_EVERY = 2000
 STALE_SEC = 120  # no price for this long during market hours: the tile says so
+GAP_MIN = 3      # a liquid stock skipping this many minutes mid-session points at the feed, not the stock
+DIGEST_CHECK_SEC = 30.0
 PRACTICE_FEEDS = ("simulated", "replay")
 
 AlertSink = Callable[[dict[str, Any]], None]
@@ -126,16 +136,34 @@ class Runtime:
         self.prices = PriceBook()  # every instrument the feed sends, for the index drivers
         self.routers = routers if routers is not None else {}  # channel -> gate ("phone", "telegram")
         self.journal = journal
-        self.classifier = Classifier()
+        self.instrument = "options"   # what the user trades the plans with: options, futures or cash
+        self.trade_value = 500_000.0  # rupees per position, for the cash and futures cost estimates
+        self.classifier = Classifier(self.instrument)
         self.tracker = PlanTracker(journal, close_min=cfg.session_close_min)
         self.practice = feed.name in PRACTICE_FEEDS
         self.options: OptionDesk | None = None  # set by the controller (it knows the broker login)
+        self.option_watch: OptionWatch | None = None
         self.risk_per_trade = 0.0
+        self.max_spread_pct = MAX_SPREAD_PCT  # options wider than this (% of the price) are flagged thin
+        self.session_info: dict[str, Any] = {}  # config hash, weights version: written with the session row
+        self.gaps: deque[dict[str, Any]] = deque(maxlen=50)
+        self.events: tuple[CalendarEvent, ...] = ()  # from Settings: warnings on the day
+        self.jumps: list[dict[str, Any]] = []  # stocks whose history was cut at a corporate action
+        self._last_minute: dict[str, int] = {}
+        self._option_alerts: dict[tuple[str, int], dict[str, Any]] = {}
+        self._option_entries: dict[tuple[str, int], dict[str, Any]] = {}
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    def set_instrument(self, instrument: str, trade_value: float) -> None:
+        self.instrument, self.trade_value = instrument, trade_value
+        self.classifier = Classifier(instrument)
 
     async def run(self) -> None:
         try:
             self.status = "warming up"
-            history = await self.feed.history()
+            history, self.jumps = trim_jumps(await self.feed.history())
+            for jump in self.jumps:
+                log.warning("warm-up: %s", jump_text(jump))
             for n, bar in enumerate(history, start=1):
                 self.scanner.handle(bar)
                 self.prices.on_bar(bar)
@@ -144,14 +172,19 @@ class Runtime:
             self.status = "live"
             if self.journal is not None:
                 self.journal.write("session", self.exchange_now(), feed=self.feed.name,
-                                   symbols=len(self.scanner.symbols), practice=self.practice)
-            clock = asyncio.create_task(self._wall_clock()) if self.feed.needs_wall_clock else None
+                                   symbols=len(self.scanner.symbols), practice=self.practice,
+                                   instrument=self.instrument, **self.session_info)
+            loops = [asyncio.create_task(self._digests())]
+            if self.feed.needs_wall_clock:
+                loops.append(asyncio.create_task(self._wall_clock()))
+            if self.option_watch is not None:
+                loops.append(asyncio.create_task(self._watch_options()))
             try:
                 async for event in self.feed.stream():
                     self.process(event)
             finally:
-                if clock:
-                    clock.cancel()
+                for task in loops:
+                    task.cancel()
             self.status = "ended"
         except asyncio.CancelledError:
             raise
@@ -179,8 +212,12 @@ class Runtime:
         if isinstance(ev, BarClosed):
             b = ev.bar
             if b.tf == 1:
+                self._check_gap(b)
                 for outcome in self.tracker.on_bar(b):
                     self.hub.broadcast({"type": "outcome", "outcome": outcome})
+                    alert = self._option_alerts.pop((outcome["symbol"], outcome["alert_ts"]), None)
+                    if alert is not None:
+                        self._spawn(self._option_exit(alert, outcome, b.close))
             self._tick_dirty.add(b.symbol)
             if b.tf in self.scanner.cfg.timeframes:
                 self.hub.broadcast({"type": "bar", "symbol": b.symbol, "tf": b.tf, "bar": bar_dict(b)})
@@ -192,15 +229,41 @@ class Runtime:
         if alert:
             alert = self._routed(self.classifier.tag(self._with_plan(alert)))
             self.tracker.watch(alert)
-            if self.journal is not None:
-                self.journal.write("alert", alert["ts"], alert)
-            self.alerts.append(alert)
-            self.hub.broadcast({"type": "alert", "alert": alert})
-            for sink in self.sinks:
-                try:
-                    sink(alert)
-                except Exception:  # a broken notifier must not stop the scanner
-                    log.exception("alert sink failed")
+            if alert.get("option") and alert.get("plan") and self.option_watch is not None:
+                self._option_alerts[(alert["symbol"], int(alert["ts"]))] = alert
+                self._spawn(self._option_entry(alert))
+            self._deliver(alert)
+
+    def _deliver(self, alert: dict[str, Any]) -> None:
+        if self.journal is not None:
+            self.journal.write("alert", alert["ts"], alert)
+        self.alerts.append(alert)
+        self.hub.broadcast({"type": "alert", "alert": alert})
+        for sink in self.sinks:
+            try:
+                sink(alert)
+            except Exception:  # a broken notifier must not stop the scanner
+                log.exception("alert sink failed")
+
+    def _check_gap(self, bar: Bar) -> None:
+        """Remember minutes a stock skipped mid-session (a dropped feed looks like this)."""
+        last = self._last_minute.get(bar.symbol)
+        self._last_minute[bar.symbol] = bar.start
+        if last is None or ist_day(last) != ist_day(bar.start) or is_index(bar.symbol):
+            return
+        missing = (bar.start - last) // 60 - 1
+        if missing >= GAP_MIN:
+            self.gaps.append({"symbol": bar.symbol, "from": last + 60, "to": bar.start, "minutes": int(missing)})
+
+    def _spawn(self, coro: Any) -> None:
+        """Start background work when an event loop runs (tests drive ``process`` without one)."""
+        try:
+            task = asyncio.get_running_loop().create_task(coro)
+        except RuntimeError:
+            coro.close()
+            return
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def _with_plan(self, alert: dict[str, Any]) -> dict[str, Any]:
         """A touch alert carries the trade plan when the touched zone is the setup's entry zone."""
@@ -219,9 +282,18 @@ class Runtime:
         first = setup.targets[0] if setup.targets else None
         impact = plan_impact(engine.symbol, entry, setup.stop, first) if entry is not None else []
         if impact:
-            plan = f"{plan}\nIndex: {impact_text(impact)}"
+            plan = f"{plan}\nIndex (est., all else unchanged): {impact_text(impact)}"
+        events = for_symbol(today(alert["ts"], self.events)["events"], engine.symbol, self.scanner.symbols)
+        if events:
+            plan = f"{plan}\nEvent today: {'; '.join(events)} (the backtest never saw events)"
+        direction = setup.zone.direction.value
+        option = self.option_watch.cached(engine.symbol, direction) if self.option_watch is not None else None
+        costs = after_costs(setup.grade, entry, setup.stop, self.trade_value, option) if entry else None
         return {**alert, "grade": setup.grade, "plan": plan, "entry": entry, "stop": setup.stop,
-                "target": first, "impact": impact}
+                "target": first, "impact": impact, "direction": direction,
+                "checks": {c.key: c.ok for c in setup.checks},
+                "risk_bps": round(stop_bps(entry, setup.stop), 1) if entry else None,
+                "costs": costs, "option": option, "events": events}
 
     def _routed(self, alert: dict[str, Any]) -> dict[str, Any]:
         """Each channel's decision rides on the alert, so every screen can say why it did or did not buzz."""
@@ -229,9 +301,84 @@ class Runtime:
         return {**alert, "route": route, "practice": self.practice}
 
     def record(self) -> dict[str, Any]:
-        """The live record: every finished plan alert in the journal (or this session without one)."""
-        outcomes = self.journal.rows("outcome") if self.journal is not None else self.tracker.results
-        return {"record": record(outcomes), "open": self.tracker.pending()}
+        """The live record: every finished plan alert in the journal (or this session without one),
+        the option results beside it, and the forward test's verdict for the user's instrument."""
+        if self.journal is not None:
+            outcomes, options = self.journal.rows("outcome"), self.journal.rows("option_outcome")
+        else:
+            outcomes, options = self.tracker.results, []
+        real = [r for r in options if not r.get("practice")]
+        # Practice rows (simulated prices) and real rows never mix: show the ones of this session's kind.
+        mine = [o for o in outcomes if bool(o.get("practice")) == self.practice]
+        cost = instrument_cost_bps(self.instrument, self.trade_value)
+        status = forward_status(options, outcomes, self.instrument, cost)
+        return {"record": record(mine), "practice": self.practice, "other_kind": len(outcomes) - len(mine),
+                "options": option_record(real), "practice_options": len(options) - len(real),
+                "open": self.tracker.pending(), "protocol": status.as_dict(), "instrument": self.instrument}
+
+    # ----- option watch: priced plans, and the option side of every plan alert ----------------------------
+    async def _watch_options(self) -> None:
+        assert self.option_watch is not None
+        while True:
+            try:
+                setups = self.refresh_setups()
+                inputs = []
+                for symbol in self.option_watch.candidates(setups, is_index):
+                    try:
+                        inputs.append(option_inputs(self.scanner.engines[symbol]))
+                    except NoPlan:
+                        continue
+                if inputs:
+                    await asyncio.to_thread(self.option_watch.price_many, inputs, set(self.scanner.symbols))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # pricing is an add-on: never let it stop the scanner
+                log.exception("option watch failed")
+            await asyncio.sleep(WATCH_SEC)
+
+    async def _option_entry(self, alert: dict[str, Any]) -> None:
+        assert self.option_watch is not None
+        spot = float(alert.get("entry") or 0)
+        q = await asyncio.to_thread(self.option_watch.quote, alert["option"], alert["symbol"], spot)
+        if q is None:
+            return
+        key = (alert["symbol"], int(alert["ts"]))
+        self._option_entries[key] = q
+        if self.journal is not None:
+            row = {"alert_ts": key[1], "symbol": key[0], "grade": alert.get("grade"), "key": alert["option"]["key"],
+                   **q, "practice": alert["option"].get("practice", False)}
+            self.journal.write("option_entry", q["at"], row)
+
+    async def _option_exit(self, alert: dict[str, Any], outcome: dict[str, Any], spot: float) -> None:
+        assert self.option_watch is not None
+        key = (alert["symbol"], int(alert["ts"]))
+        entry = self._option_entries.pop(key, None)
+        q = await asyncio.to_thread(self.option_watch.quote, alert["option"], alert["symbol"], spot)
+        row = option_result(alert, entry or {}, q and q.get("bid"), q and q.get("spread"), outcome)
+        if self.journal is not None:
+            self.journal.write("option_outcome", int(outcome["exit_ts"]), row)
+        self.hub.broadcast({"type": "option_outcome", "outcome": row})
+
+    # ----- digest: alerts held back by a cooldown or a cap, pushed on the user's schedule ------------------
+    async def _digests(self) -> None:
+        while True:
+            await asyncio.sleep(DIGEST_CHECK_SEC)
+            self.push_digests()
+
+    def push_digests(self) -> list[dict[str, Any]]:
+        now = self.exchange_now()
+        sent = []
+        for channel, router in self.routers.items():
+            held = router.digest_due(now)
+            if not held:
+                continue
+            alert = {"kind": "digest", "tier": "digest", "symbol": "", "ts": now, "time": fmt_ist(now),
+                     "title": f"Digest: {len(held)} alert(s) held back", "text": digest(held),
+                     "why": f"every {router.prefs.digest_min} min", "count": len(held),
+                     "route": {channel: {"send": True, "reason": "scheduled digest"}}, "practice": self.practice}
+            self._deliver(alert)
+            sent.append(alert)
+        return sent
 
     async def _wall_clock(self) -> None:
         """Close bars on time for quiet symbols. The clock follows exchange timestamps, so a
@@ -273,16 +420,23 @@ class Runtime:
         now = self.exchange_now()
         cfg = self.scanner.cfg
         open_now = self._latest_tick_ts > 0 and in_session(int(now), cfg.session_open_min, cfg.session_close_min)
+        cal = today(now, self.events)
         for t in (*body["tiles"], *body["indices"]):
             last = watched[t["symbol"]].last_ts if t["symbol"] in watched else None
             t["age"] = int(now - last) if last else None
             t["stale"] = bool(open_now and (last is None or now - last > STALE_SEC))
+            t["events"] = for_symbol(cal["events"], t["symbol"], self.scanner.symbols)
+            t["expiry_today"] = expiring(t["symbol"], cal["expiries"], is_index(t["symbol"]))
         for t in body["tiles"]:
             t["in_index"] = places.get(t["symbol"], [])
             setup = self.setups.get(t["symbol"])
             if setup is not None and setup.entry is not None and setup.stop is not None:
                 first = setup.targets[0] if setup.targets else None
                 t["impact"] = plan_impact(t["symbol"], setup.entry, setup.stop, first)
+                side = setup.zone.direction.value if setup.zone is not None else None
+                opt = self.option_watch.cached(t["symbol"], side) if self.option_watch is not None else None
+                t["opt"] = opt
+                t["costs"] = after_costs(setup.grade, setup.entry, setup.stop, self.trade_value, opt)
         for t in body["indices"]:
             t["flip"] = flip_map(t["symbol"], self.prices, self.setups)
             d = drivers.get(t["symbol"])
@@ -294,7 +448,7 @@ class Runtime:
             t["moves_with"] = [{"index": i, "corr": c} for i, c in moves_with(t["symbol"])]
         stale = sum(1 for t in body["tiles"] if t["stale"])
         return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error,
-                "stale": stale, "practice": self.practice, **body}
+                "stale": stale, "practice": self.practice, "instrument": self.instrument, "calendar": cal, **body}
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes
@@ -323,10 +477,24 @@ class Runtime:
         """The live socket's latest problem (expired token, network down), if the feed has one."""
         return getattr(self.feed, "last_error", None)
 
+    def health(self) -> dict[str, Any]:
+        """Feed and clock facts for the status bar and ``/api/health``."""
+        now = self.exchange_now()
+        recent = [g for g in self.gaps if now - g["to"] < HOUR_SEC]
+        cache = getattr(self.feed, "history_cache", None)
+        return {"clock_skew_sec": round(self._clock_offset, 1) if self._latest_tick_ts else None,
+                "gaps_last_hour": len(recent), "gaps": list(self.gaps)[-5:],
+                "price_jumps": [jump_text(j) for j in self.jumps],
+                "history_cache": cache.stats() if cache is not None else None,
+                "option_watch": None if self.option_watch is None else {
+                    "priced": len(self.option_watch.cache), "errors": dict(list(self.option_watch.errors.items())[:5]),
+                    "practice": self.option_watch.practice}}
+
     def meta(self) -> dict[str, Any]:
         cfg = self.scanner.cfg
-        return {"feed": self.feed.name, "simulated": self.feed.name == "simulated", "practice": self.practice,
-                "status": self.status, "stale_sec": STALE_SEC,
+        return {"version": __version__, "feed": self.feed.name, "simulated": self.feed.name == "simulated",
+                "practice": self.practice,
+                "status": self.status, "stale_sec": STALE_SEC, "instrument": self.instrument,
                 "error": self.error, "feed_error": self.feed_error, "symbols": self.scanner.symbols,
                 "timeframes": list(cfg.timeframes), "alert_score": self.alert_score,
                 "weights": cfg.weights.as_dict()}

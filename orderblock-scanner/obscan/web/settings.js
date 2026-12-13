@@ -1,4 +1,4 @@
-// Settings dialog: data feed, watchlist, broker logins, notification priority and Telegram.
+// Settings dialog: data feed, watchlist, broker logins, how you trade, notification priority, calendar and Telegram.
 import { api, errorText, isNative, onLoginRedirect, startLogin } from "./transport.js";
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +15,7 @@ function say(id, text, ok = true) {
 function brokerStatus(name, info) {
   if (info.logged_in) {
     const when = new Date(info.token_time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return `Logged in at ${when} today ✓`;
+    return `Logged in at ${when} today`;
   }
   if (!info.api_key) return "Add your API key and secret, then log in.";
   return "Not logged in today (tokens reset overnight).";
@@ -51,6 +51,13 @@ function fill(view) {
   $("ntCooldown").value = nt.cooldown_min;
   $("ntCap").value = nt.max_per_hour;
   $("ntRisk").value = nt.risk_per_trade;
+  $("ntCritCap").value = nt.critical_per_hour;
+  $("ntDigest").value = String(nt.digest_min);
+  $("ntWindows").value = nt.windows.join("\n");
+  $("ntInstrument").value = nt.instrument;
+  $("ntTradeValue").value = nt.trade_value;
+  $("ntSpread").value = nt.max_spread_pct;
+  $("setEvents").value = view.events.join("\n");
 }
 
 function collect() {
@@ -67,7 +74,10 @@ function collect() {
       enabled: $("tgEnabled").checked },
     notify: { level: $("ntLevel").value, telegram_level: $("ntTgLevel").value, core: $("ntCore").value,
       muted: $("ntMuted").value, cooldown_min: Number($("ntCooldown").value), max_per_hour: Number($("ntCap").value),
-      risk_per_trade: Number($("ntRisk").value) || 0 },
+      risk_per_trade: Number($("ntRisk").value) || 0, critical_per_hour: Number($("ntCritCap").value),
+      digest_min: Number($("ntDigest").value), windows: $("ntWindows").value, instrument: $("ntInstrument").value,
+      trade_value: Number($("ntTradeValue").value), max_spread_pct: Number($("ntSpread").value) },
+    events: $("setEvents").value,
   };
   return update;
 }
@@ -150,7 +160,7 @@ function wireDesktopNotify() {
   $("desktopNotify").hidden = false;
   const show = () => {
     const p = Notification.permission;
-    say("ntDesktopMsg", p === "granted" ? "Allowed ✓" : p === "denied" ? "Blocked in the browser's site settings" : "",
+    say("ntDesktopMsg", p === "granted" ? "Allowed" : p === "denied" ? "Blocked in the browser's site settings" : "",
       p !== "denied");
   };
   $("ntDesktop").addEventListener("click", async () => { await Notification.requestPermission(); show(); });

@@ -28,6 +28,7 @@ from ..net import Http, UrllibHttp
 from ..timeutil import IST
 from . import protowire as pw
 from .base import FeedEvent
+from .cache import HistoryCache
 from .socket import SocketRunner, WsFactory, default_ws_factory
 from .upstox_rest import fetch_history, fetch_intraday, resolve_instruments
 
@@ -116,6 +117,7 @@ class UpstoxFeed:
         ws_factory: WsFactory = default_ws_factory,
         clock: Callable[[], float] = time.time,
         extras: list[str] | None = None,
+        cache: HistoryCache | None = None,
     ) -> None:
         if not access_token:
             raise ValueError("no Upstox access token: log in first (obscan login upstox, or the app's Login)")
@@ -130,6 +132,7 @@ class UpstoxFeed:
         self._http = http or UrllibHttp()
         self._clock = clock
         self._keys: dict[str, str] = {}
+        self.history_cache = cache
         self._runner = SocketRunner("upstox", self._connect, self._on_open, self._parse, ws_factory)
 
     @property
@@ -155,10 +158,16 @@ class UpstoxFeed:
         now = self._clock()
         today = datetime.fromtimestamp(now, IST).date()
         start = today - timedelta(days=self.warmup_days + HISTORY_PAD_DAYS)
+        yesterday = today - timedelta(days=1)
         bars: list[Bar] = []
+        if self.history_cache is not None:
+            self.history_cache.prune()
         for symbol, key in keys.items():
-            past = await asyncio.to_thread(fetch_history, self._http, symbol, key, start,
-                                           today - timedelta(days=1), self._token)
+            past = self.history_cache.load(symbol, start, yesterday) if self.history_cache is not None else None
+            if past is None:
+                past = await asyncio.to_thread(fetch_history, self._http, symbol, key, start, yesterday, self._token)
+                if self.history_cache is not None:
+                    self.history_cache.save(symbol, start, yesterday, past)
             intraday = await asyncio.to_thread(fetch_intraday, self._http, symbol, key, self._token)
             bars.extend(past)
             bars.extend(b for b in intraday if b.start + 60 <= now)  # drop the still-forming minute

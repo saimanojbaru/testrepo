@@ -5,7 +5,8 @@ service. The WebView talks to it through ``request`` (the same routes as the des
 and receives live pushes through ``listener.onMessage``; alerts also go to
 ``listener.onAlert`` so the app can raise system notifications.
 
-``listener`` is any object with ``onMessage(str)``, ``onAlert(str)`` and ``onStatus(str)``.
+``listener`` is any object with ``onMessage(str)``, ``onAlert(str)`` and ``onStatus(str)``; when
+it also has ``seal(str)`` and ``open(str)`` (the app's Keystore vault), secrets are sealed at rest.
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ START_TIMEOUT_SEC = 30
 class MobileHost:
     def __init__(self, files_dir: str, listener: Any) -> None:
         self.listener = listener
-        self.controller = Controller(store=SettingsStore(Path(files_dir) / "settings.json"))
+        sealer = listener if hasattr(listener, "seal") and hasattr(listener, "open") else None
+        self.controller = Controller(store=SettingsStore(Path(files_dir) / "settings.json", sealer=sealer))
         self.controller.sinks.append(self._on_alert)
         self.loop = asyncio.new_event_loop()
         self._ready = threading.Event()

@@ -2,11 +2,16 @@
 
 Each day is one JSON-lines file, ``journal/YYYY-MM-DD.jsonl``, readable only by this user:
 
-* ``session`` - the scanner started (feed, symbols, version);
-* ``alert``   - every alert, with its tier, the reason, and the plan's numbers when it had one;
-* ``route``   - for each notification channel, whether it was sent and why not;
-* ``outcome`` - what a plan alert went on to do: target, stop, or the price when it timed out;
-* ``settings``- which settings changed (names only, never values of secrets).
+* ``session``        - the scanner started: feed, symbols, configuration hash, index-weights version;
+* ``alert``          - every alert: tier and reason, each channel's send/hold decision, and for a plan
+  the levels, the grade's checks, the cost estimate per instrument and the priced option;
+* ``option_entry``   - the option's quote moments after a plan alert (what an order would have paid);
+* ``outcome``        - what a plan went on to do on the stock: target, stop, or the price at time-out;
+* ``option_outcome`` - what the option did over the same trade: bid at the exit, spread, charges, R;
+* ``digest``         - a pushed summary of alerts held back by a cooldown or a cap;
+* ``settings``       - which settings changed (names only, never values of secrets).
+
+Every row carries ``v`` (this layout's version) and ``app`` (the app version that wrote it).
 
 ``PlanTracker`` resolves plan alerts live from the 1-minute bars, with the backtest's rules
 (entry at the alert bar's close, the next bars decide, a bar that hits both stop and target is
@@ -32,6 +37,7 @@ from .timeutil import IST_OFFSET_SEC, ist_day, session_close_ts
 log = logging.getLogger(__name__)
 FILE_MODE = 0o600
 KEEP_DAYS = 365
+SCHEMA_VERSION = 2
 
 
 def day_name(ts: float) -> str:
@@ -45,7 +51,9 @@ class Journal:
         self._pruned = False
 
     def write(self, kind: str, ts: float, data: dict[str, Any] | None = None, **extra: Any) -> None:
-        row = {**(data or {}), **extra, "kind": kind, "ts": int(ts)}
+        from . import __version__
+
+        row = {**(data or {}), **extra, "kind": kind, "ts": int(ts), "v": SCHEMA_VERSION, "app": __version__}
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             path = self.folder / f"{day_name(ts)}.jsonl"
@@ -161,46 +169,98 @@ class PlanTracker:
         stop_hit = bar.low <= p.stop if p.bull else bar.high >= p.stop
         target_hit = bar.high >= p.target if p.bull else bar.low <= p.target
         if stop_hit:
-            return self._close(p, bar.end, -1.0, "loss")
+            return self._close(p, bar.end, -1.0, "loss", p.stop)
         if target_hit:
-            return self._close(p, bar.end, abs(p.target - p.entry) / p.risk, "win")
+            return self._close(p, bar.end, abs(p.target - p.entry) / p.risk, "win", p.target)
         if bar.end >= p.deadline:
             move = bar.close - p.entry if p.bull else p.entry - bar.close
-            return self._close(p, bar.end, move / p.risk, "timeout")
+            return self._close(p, bar.end, move / p.risk, "timeout", bar.close)
         return None
 
-    def _close(self, p: _Open, ts: int, r: float | None, outcome: str) -> dict[str, Any]:
+    def _close(self, p: _Open, ts: int, r: float | None, outcome: str,
+               exit_price: float | None = None) -> dict[str, Any]:
         a = p.alert
         return {"alert_ts": int(a["ts"]), "exit_ts": ts, "symbol": a["symbol"], "direction": a["direction"],
-                "grade": a.get("grade"), "tier": a.get("tier"), "entry": p.entry, "stop": p.stop,
-                "target": p.target, "r": None if r is None else round(r, 3), "outcome": outcome}
+                "grade": a.get("grade"), "tier": a.get("tier"), "zone_id": a.get("zone_id"),
+                "checks": a.get("checks"), "entry": p.entry, "stop": p.stop, "target": p.target,
+                "exit_price": exit_price, "r": None if r is None else round(r, 3), "outcome": outcome,
+                "practice": bool(a.get("practice"))}
 
     def pending(self) -> int:
         return sum(len(v) for v in self.open.values())
 
 
-def record(outcomes: list[dict[str, Any]], cost_bps: float = 0.0) -> dict[str, Any]:
-    """Live results by grade: count, win rate, mean R and its day-clustered standard error."""
+def option_result(alert: dict[str, Any], entry: dict[str, Any], exit_bid: float | None,
+                  exit_spread: float | None, outcome: dict[str, Any]) -> dict[str, Any]:
+    """The option trade that mirrors a finished plan: bought at the ask moments after the alert,
+    sold at the bid when the stock hit its stop or target or timed out. R is the net result over
+    the option risk the card showed at the alert (premium lost at the stop, plus spread and charges)."""
+    from .costs import charges
+
+    opt = alert.get("option") or {}
+    row: dict[str, Any] = {"alert_ts": int(alert["ts"]), "exit_ts": outcome["exit_ts"], "symbol": alert["symbol"],
+                           "grade": alert.get("grade"), "tier": alert.get("tier"), "key": opt.get("key"),
+                           "label": opt.get("label"), "lot": opt.get("lot"),
+                           "practice": bool(opt.get("practice") or alert.get("practice")),
+                           "stock_r": outcome.get("r"), "stock_outcome": outcome.get("outcome")}
+    ask, lot, risk_lot = entry.get("ask"), opt.get("lot"), opt.get("risk_lot")
+    if not ask or exit_bid is None or not lot or not risk_lot:
+        row.update({"r": None, "error": "no quote at the entry or the exit"})
+        return row
+    qty = int(lot)
+    fees = charges("options", ask * qty, exit_bid * qty)
+    pnl = (exit_bid - ask) * qty - fees
+    row.update({"entry_ask": ask, "entry_spread": entry.get("spread"), "exit_bid": exit_bid,
+                "exit_spread": exit_spread, "charges": round(fees, 2), "pnl_lot": round(pnl, 2),
+                "risk_lot": risk_lot, "r": round(pnl / float(risk_lot), 3)})
+    return row
+
+
+def _group_stats(rows: list[dict[str, Any]], value: Any, day_of: Any, win: Any) -> dict[str, Any]:
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in outcomes:
+    for row in rows:
         if row.get("r") is None:
             continue
         groups[str(row.get("grade") or "?")].append(row)
         groups["all"].append(row)
     out = {}
-    for grade, rows in sorted(groups.items()):
-        rs = [r["r"] - cost_bps / 1e4 * r["entry"] / abs(r["entry"] - r["stop"]) for r in rows]
-        days = [ist_day(r["alert_ts"]) for r in rows]
+    for grade, members in sorted(groups.items()):
+        rs = [value(r) for r in members]
+        days = [day_of(r) for r in members]
         n = len(rs)
-        out[grade] = {"n": n, "days": len(set(days)), "win": sum(1 for r in rows if r["outcome"] == "win") / n,
+        out[grade] = {"n": n, "days": len(set(days)), "win": sum(1 for r in members if win(r)) / n,
                       "avg_r": round(sum(rs) / n, 3), "se": round(clustered_se(rs, days), 3)}
     return out
 
 
-def record_text(rec: dict[str, Any]) -> str:
+def option_record(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Live option results by grade (``option_outcome`` rows): the trade you would actually have had."""
+    return _group_stats(rows, lambda r: r["r"], lambda r: ist_day(r["alert_ts"]), lambda r: r["r"] > 0)
+
+
+def record(outcomes: list[dict[str, Any]], cost_bps: float = 0.0) -> dict[str, Any]:
+    """Live results by grade: count, win rate, mean R and its day-clustered standard error."""
+    return _group_stats(outcomes, lambda r: r["r"] - cost_bps / 1e4 * r["entry"] / abs(r["entry"] - r["stop"]),
+                        lambda r: ist_day(r["alert_ts"]), lambda r: r["outcome"] == "win")
+
+
+def option_record_text(rec: dict[str, Any], practice: int = 0) -> str:
+    note = f" ({practice} practice result(s) left out)" if practice else ""
+    if not rec:
+        return f"Option results: none yet{note}. Each plan alert's option is quoted at the alert and at the exit."
+    a = rec.get("A")
+    head = "Option results (bought at the ask, sold at the bid, after charges)"
+    if a is None:
+        return f"{head}: no grade-A trade yet{note}."
+    return (f"{head}: grade A n={a['n']} over {a['days']} day(s), win {a['win'] * 100:.0f}%, "
+            f"avg {a['avg_r']:+.2f}R ±{a['se']:.2f}{note}")
+
+
+def record_text(rec: dict[str, Any], practice: bool = False) -> str:
     if not rec:
         return "No plan alert has finished yet. The record fills in as the app runs during market hours."
-    lines = ["Live record of plan alerts (entry at the alert bar's close, before costs):"]
+    kind = "Practice record (simulated prices, not evidence)" if practice else "Live record"
+    lines = [f"{kind} of plan alerts (entry at the alert bar's close, before costs):"]
     for grade in ("A", "B", "C", "?", "all"):
         g = rec.get(grade)
         if g:

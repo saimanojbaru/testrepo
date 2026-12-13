@@ -1,15 +1,27 @@
 import pytest
 
-from obscan.priority import Classifier, NotifyPrefs, Router, digest, heavyweight
+from obscan.priority import Classifier, NotifyPrefs, Router, digest, heavyweight, parse_windows, window_text
 
 
 def alert(kind="zone_touched", symbol="SBIN", ts=1000, **extra):
     return {"kind": kind, "symbol": symbol, "ts": ts, "time": "10:00", "text": "t", **extra}
 
 
+def costs(net):
+    return {"rows": {"options": {"cost_r": 0.1, "net_r": net}, "futures": {"cost_r": 0.1, "net_r": net}}}
+
+
+AFTER_3PM = 1_765_791_000  # 2025-12-15 15:00 IST
+
+
 @pytest.mark.parametrize("a, tier", [
-    (alert(plan="p", grade="A", zone_id="z"), "critical"),
-    (alert(plan="p", grade="B", zone_id="z"), "medium"),
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.05)), "critical"),   # covers its costs
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)), "high"),       # costs eat the edge
+    (alert(plan="p", grade="A", zone_id="z"), "high"),                          # costs not priced
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.05), ts=AFTER_3PM), "high"),  # too late to work
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.05),
+           option={"liquidity": "thin", "liquidity_why": "no two-sided quote"}), "high"),
+    (alert(plan="p", grade="B", zone_id="z"), "low"),
     (alert(plan="p", grade="C", zone_id="z"), "low"),
     (alert(), "low"),                                              # a touch the card is not trading
     (alert(symbol="NIFTY", plan="p", grade="A"), "low"),           # zones lost money on indices
@@ -101,3 +113,46 @@ def test_digest_text():
     text = digest(items, limit=3)
     assert text.startswith("Held back: 6 high, 3 medium, 3 low") and text.endswith("... and 9 more")
     assert text.splitlines()[1].endswith("t") and "[high]" in text.splitlines()[1]
+
+
+def test_time_windows_parse_and_set_the_level():
+    windows = parse_windows("12:00-13:00 critical, 15:15-15:30 off")
+    assert windows == ((720, 780, "critical"), (915, 930, "off"))
+    assert window_text(windows) == ["12:00-13:00 critical", "15:15-15:30 off"]
+    assert parse_windows([(600, 660, "high")]) == ((600, 660, "high"),) and parse_windows("") == ()
+    for bad in ("noon critical", "13:00-12:00 high", "10:00-11:00 loud"):
+        with pytest.raises(ValueError):
+            parse_windows(bad)
+    prefs = NotifyPrefs("low", windows=windows)
+    lunch = AFTER_3PM - 3 * 3600 + 1800  # 12:30 IST
+    assert prefs.level_at(lunch) == ("critical", "12:00-13:00 critical")
+    assert prefs.level_at(AFTER_3PM) == ("low", None)
+    r = Router(prefs)
+    assert "below your level (critical and up during 12:00-13:00 critical)" in r.decide(
+        {**alert(ts=lunch), "tier": "high"}).reason
+    assert "quiet hours" in r.decide({**alert(ts=AFTER_3PM + 20 * 60), "tier": "critical"}).reason
+
+
+def test_critical_has_its_own_cap_and_overflow_goes_to_the_digest():
+    r = Router(NotifyPrefs("low", critical_per_hour=2))
+    sent = [r.decide({**alert(symbol=s, ts=1000 + i), "tier": "critical"}).send for i, s in enumerate("ABC")]
+    assert sent == [True, True, False]
+    assert "critical cap of 2" in r.decide({**alert(symbol="D", ts=1010), "tier": "critical"}).reason
+    assert [a["symbol"] for a in r.held] == ["C", "D"]
+    assert r.decide({**alert(symbol="E", ts=1000 + 3600), "tier": "critical"}).send  # the hour rolled over
+
+
+def test_digest_is_pushed_on_the_users_cadence():
+    r = Router(NotifyPrefs("low", cooldown_min=10, digest_min=15))
+    assert r.decide({**alert(ts=1000), "tier": "high"}).send
+    assert not r.decide({**alert("sweep", ts=1060), "tier": "high"}).send  # cooldown: held
+    assert r.digest_due(1100) is None           # first call starts the clock
+    assert r.digest_due(1100 + 14 * 60) is None
+    held = r.digest_due(1100 + 15 * 60)
+    assert [a["kind"] for a in held] == ["sweep"] and not r.held
+    assert r.digest_due(1100 + 30 * 60) is None  # nothing held: nothing pushed
+    assert Router(NotifyPrefs()).digest_due(10**9) is None  # 0 = only on request
+    with pytest.raises(ValueError, match="digest"):
+        NotifyPrefs(digest_min=7)
+    with pytest.raises(ValueError, match="caps"):
+        NotifyPrefs(critical_per_hour=0)

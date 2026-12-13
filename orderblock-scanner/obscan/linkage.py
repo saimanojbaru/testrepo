@@ -2,10 +2,12 @@
 
 * ``plan_impact`` - what a stock reaching its plan's target or stop would add to each index it
   belongs to, all else unchanged: points = k x (price change), with k the index points per rupee
-  from the fitted basket (see ``drivers``). Exact arithmetic on estimated weights, not a forecast.
+  from the fitted basket (see ``drivers``). A first-order estimate: the weights are fitted, they
+  drift between rebalances, and the other members never stand still. Not a forecast.
 * ``flip_map`` - the reverse: for an index, how far each heavy member would have to move on its
-  own to shift the index by a given number of points, and which of them are at a zone right now
-  (a heavyweight at a demand zone can hold the index up; at a supply zone it can cap it).
+  own (one member, everything else unchanged) to shift the index by a given number of points, and
+  which of them are at a zone right now (a heavyweight at a demand zone can hold the index up; at
+  a supply zone it can cap it).
 
 Breadth and concentration are shown as descriptions only: the pre-registered test found that
 they do not predict the index's next move.
@@ -79,7 +81,8 @@ def flip_map(index: str, book: PriceBook, setups: Mapping[str, Setup],
 
 
 def flip_text(fm: dict[str, Any]) -> str:
-    lines = [f"To move {fm['index']} by {fm['points']:g} pts, one member alone would need:"]
+    lines = [f"To move {fm['index']} by {fm['points']:g} pts, one member alone would need "
+             "(estimated weights, everything else unchanged):"]
     for m in fm["members"]:
         zone = ""
         if "zone" in m:

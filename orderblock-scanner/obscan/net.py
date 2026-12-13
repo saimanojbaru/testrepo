@@ -6,13 +6,18 @@ from __future__ import annotations
 import gzip
 import http.client
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any, Protocol
 
-USER_AGENT = "obscan/0.2"
+USER_AGENT = "obscan/0.7"
 TIMEOUT_SEC = 30
+RETRY_STATUS = (429, 500, 502, 503, 504)  # rate limits and server hiccups are worth a second try
+RETRY_WAITS = (0.5, 1.5)                  # seconds before the 2nd and 3rd attempt of a GET
+MAX_RETRY_AFTER = 5.0                     # never sleep longer than this on the server's say-so
 
 
 class BrokerError(RuntimeError):
@@ -26,11 +31,25 @@ class Http(Protocol):
 
 
 class UrllibHttp:
-    def __init__(self, timeout: float = TIMEOUT_SEC) -> None:
+    """GETs are retried twice on a rate limit, a 5xx or a dropped connection (honouring a short
+    ``Retry-After``); POSTs never are, because a login code can only be exchanged once."""
+
+    def __init__(self, timeout: float = TIMEOUT_SEC, sleep: Callable[[float], None] = time.sleep) -> None:
         self.timeout = timeout
+        self.sleep = sleep
 
     def get(self, url: str, headers: dict[str, str] | None = None) -> bytes:
-        return self._send(urllib.request.Request(url, headers=self._headers(headers)))
+        for wait in (*RETRY_WAITS, None):
+            try:
+                return self._send(urllib.request.Request(url, headers=self._headers(headers)))
+            except BrokerError as exc:
+                cause = exc.__cause__
+                status = cause.code if isinstance(cause, urllib.error.HTTPError) else None
+                retryable = status in RETRY_STATUS or (status is None and cause is not None)
+                if wait is None or not retryable:
+                    raise
+                self.sleep(_retry_after(cause) or wait)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def post(self, url: str, data: dict[str, str] | bytes, headers: dict[str, str] | None = None) -> bytes:
         hdrs = self._headers(headers)
@@ -58,6 +77,15 @@ class UrllibHttp:
         except (TimeoutError, OSError, http.client.HTTPException) as exc:  # read timeouts, resets
             host = urllib.parse.urlsplit(req.full_url).netloc
             raise BrokerError(f"{host} did not answer properly: {type(exc).__name__} {exc}") from exc
+
+
+def _retry_after(exc: BaseException | None) -> float | None:
+    if not isinstance(exc, urllib.error.HTTPError) or exc.headers is None:
+        return None
+    try:
+        return min(float(exc.headers.get("Retry-After", "")), MAX_RETRY_AFTER)
+    except ValueError:
+        return None
 
 
 def _error_text(exc: urllib.error.HTTPError) -> str:

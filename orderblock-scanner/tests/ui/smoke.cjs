@@ -1,0 +1,110 @@
+// UI smoke test: start the desktop server on the simulator, load the page at desktop and phone
+// sizes, and check the parts a trader relies on render without a console error: the fitness
+// statement, indices, tiles, a decision card with its after-cost table, and the evidence, health
+// and settings dialogs. Run from the project folder:  node tests/ui/smoke.cjs
+// Needs Playwright with Chromium (in CI: npm ci --prefix tests/ui && npx --prefix tests/ui playwright install chromium).
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium, devices } = require("playwright");
+
+const PORT = Number(process.env.SMOKE_PORT || 8799);
+const BASE = `http://127.0.0.1:${PORT}`;
+const PYTHON = process.env.PYTHON || "python";
+const START_TIMEOUT_MS = 60_000;
+const WARM_TIMEOUT_MS = 45_000;
+
+function startServer() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "obscan-smoke-"));
+  const server = spawn(PYTHON, ["-m", "obscan", "serve", "--feed", "sim", "--port", String(PORT), "--speed", "60"], {
+    cwd: path.resolve(__dirname, "..", ".."),
+    env: { ...process.env, OBSCAN_HOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  server.stdout.on("data", (d) => { log += d; });
+  server.stderr.on("data", (d) => { log += d; });
+  return { server, home, log: () => log };
+}
+
+async function waitForServer() {
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${BASE}/api/meta`);
+      if (res.ok) return;
+    } catch {
+      // not listening yet
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`server did not answer on ${BASE} within ${START_TIMEOUT_MS / 1000}s`);
+}
+
+function check(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+async function openDialog(page, button, dialog, ready) {
+  await page.click(button);
+  await page.waitForSelector(`${dialog}[open] ${ready}`, { timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(`${dialog}:not([open])`, { state: "attached", timeout: 5_000 });
+}
+
+async function run(browser, name, options) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(BASE, { waitUntil: "domcontentloaded" });
+
+  await page.waitForSelector(".tile", { timeout: WARM_TIMEOUT_MS });
+  const fitness = await page.textContent("#fitnessText");
+  check(/negative option expectancy/i.test(fitness), `${name}: the fitness statement is missing (${fitness})`);
+  check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden`);
+  check((await page.$$("#indices .idx")).length >= 1, `${name}: no index tiles`);
+  check(/PRACTICE/.test(await page.textContent("#feedBadge")), `${name}: simulated data is not labelled practice`);
+
+  await page.click(".tile");
+  const card = name === "phone" ? "#cardSheet" : "#cardDesk";
+  await page.waitForSelector(`${card} .card .xp-table`, { timeout: 10_000 });
+  const xp = await page.textContent(`${card} .xp`);
+  check(/after costs/i.test(xp) && /Futures/.test(xp) && /Cash/.test(xp), `${name}: the after-cost table is incomplete`);
+  if (name === "phone") {
+    await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
+    await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
+  }
+
+  await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table");
+  await openDialog(page, "#healthBtn", "#health", "dl.hl");
+  await openDialog(page, "#settingsBtn", "#settings", "#ntInstrument");
+
+  check(errors.length === 0, `${name}: console errors:\n  ${errors.join("\n  ")}`);
+  await context.close();
+  console.log(`ok - ${name}`);
+}
+
+(async () => {
+  const { server, log } = startServer();
+  let failed = false;
+  try {
+    await waitForServer();
+    const browser = await chromium.launch();
+    try {
+      await run(browser, "desktop", { viewport: { width: 1366, height: 860 } });
+      await run(browser, "phone", { ...devices["Pixel 7"] });
+    } finally {
+      await browser.close();
+    }
+  } catch (err) {
+    failed = true;
+    console.error(`not ok - ${err.message}`);
+    console.error(log().split("\n").slice(-30).join("\n"));
+  } finally {
+    server.kill("SIGTERM");
+  }
+  process.exit(failed ? 1 : 0);
+})();

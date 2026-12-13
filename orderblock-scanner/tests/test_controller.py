@@ -8,9 +8,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from obscan import mobile
+from obscan import __version__, mobile
 from obscan.config import ScannerConfig
 from obscan.controller import ApiError, Controller
+from obscan.evidence import FITNESS_BADGE
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.server import create_app
 from obscan.settings import Settings, SettingsStore, TelegramSettings
@@ -42,6 +43,13 @@ def test_dispatch_read_routes():
         await settle(controller)
         meta = await controller.dispatch("GET", "/api/meta")
         assert meta["symbols"] == ["AAA", "BBB"] and meta["feed_error"] is None
+        assert meta["version"] == __version__
+        evidence = await controller.dispatch("GET", "/api/evidence")
+        assert evidence["fitness"].startswith("Stock-zone context with a measured negative option expectancy")
+        assert evidence["badge"] == FITNESS_BADGE and evidence["instrument"] == "options"
+        assert [g["grade"] for g in evidence["grades"]] == ["A", "B", "C"]
+        assert all(r["mean_r"] < 0 for r in evidence["net"] + evidence["options"])  # negative after costs
+        assert evidence["protocol"]["registered"] == "2026-12-13" and evidence["protocol"]["n"] == 0
         assert (await controller.dispatch("GET", "/api/hello"))["type"] == "hello"
         rows = (await controller.dispatch("GET", "/api/overview?min_score=10"))["rows"]
         assert [r["symbol"] for r in rows] == ["AAA", "BBB"]
@@ -229,15 +237,27 @@ def test_priority_journal_and_record_routes(tmp_path):
         assert all(set(a["route"]) == {"phone"} and a["practice"] for a in alerts)
         planned = [a for a in alerts if a.get("plan")]
         assert all(a["entry"] is not None and a["stop"] is not None for a in planned)
+        for a in planned:  # what an auditor needs to re-score an alert: checks, stop width, costs
+            assert set(a["checks"]) == {"time", "tf_low", "vwap", "room", "fresh"} and a["risk_bps"] > 0
+            assert set(a["costs"]["rows"]) >= {"futures", "cash"} and a["direction"] in ("bull", "bear")
+            assert a["events"] == []  # no events entered
         rec = await controller.dispatch("GET", "/api/record")
-        assert set(rec) == {"record", "open"}
+        assert set(rec) == {"record", "practice", "other_kind", "options", "practice_options", "open", "protocol",
+                            "instrument"}
+        assert rec["instrument"] == "options" and rec["protocol"]["decision"] == "continue" and rec["practice"]
+        assert rec["protocol"]["n"] == 0  # simulated trades never count toward the forward test
         health = await controller.dispatch("GET", "/api/health")
         assert health["practice"] and health["journal"] and health["channels"] == ["phone"]
+        assert len(health["config_hash"]) == 12 and health["weights_version"] and health["schema"] == 2
+        assert "gaps_last_hour" in health and "clock_skew_sec" in health
+        assert health["price_jumps"] == [] and health["history_cache"] is None  # the simulator has no cache
         days = (await controller.dispatch("GET", "/api/journal"))["days"]
         assert days
         rows = [r for d in days for r in (await controller.dispatch("GET", f"/api/journal?day={d}"))["rows"]]
         kinds = {r["kind"] for r in rows}  # simulated alerts carry simulated dates, the session today's
         assert {"session", "alert"} <= kinds
+        session = next(r for r in rows if r["kind"] == "session")
+        assert session["config_hash"] == health["config_hash"] and session["v"] == 2 and session["app"]
         if planned:  # every plan alert either finished or is still open
             assert len([r for r in rows if r["kind"] == "outcome"]) + rt.tracker.pending() >= 1
         snooze = await controller.dispatch("POST", "/api/notify/snooze", {"symbol": "aaa", "minutes": 15})
