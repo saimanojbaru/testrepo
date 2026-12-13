@@ -17,8 +17,13 @@ from typing import Any
 
 from .config import ScannerConfig
 from .feeds.base import Feed
+from .indices import canonical_index
+from .journal import Journal, changed_keys
+from .linkage import flip_map
 from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
+from .options import NoPlan, OptionDesk, option_inputs, price_inputs
+from .priority import NotifyPrefs, Router
 from .runtime import AlertSink, Hub, IdleFeed, Runtime
 from .serialize import chart_payload
 from .settings import (
@@ -76,6 +81,8 @@ class Controller:
         self.bot: TelegramBot | None = None
         self._tasks: list[asyncio.Task[Any]] = []
         self._lock: asyncio.Lock | None = None
+        # The journal sits next to the settings file (the app's private folder on Android).
+        self.journal = Journal(store.path.parent / "journal") if store is not None else None
 
     # ----- lifecycle -------------------------------------------------------------------------
     def settings(self) -> Settings:
@@ -91,7 +98,12 @@ class Controller:
             feed, error = IdleFeed([display_symbol(s) for s in settings.symbols]), str(exc)
         self.bot = self._make_bot(settings)
         sinks = [*self.sinks, *([self.bot.on_alert] if self.bot else [])]
-        runtime = Runtime(feed, cfg, score, hub=self.hub, sinks=sinks)
+        routers = {"phone": Router(_prefs(settings, settings.notify.level))}
+        if self.bot is not None:
+            routers["telegram"] = Router(_prefs(settings, settings.notify.telegram_level))
+        runtime = Runtime(feed, cfg, score, hub=self.hub, sinks=sinks, routers=routers, journal=self.journal)
+        runtime.options = _desk(settings, feed.name, self.http)
+        runtime.risk_per_trade = settings.notify.risk_per_trade
         if error:
             runtime.status, runtime.error = "needs setup", error
         return runtime
@@ -105,7 +117,7 @@ class Controller:
         except ValueError as exc:
             log.warning("telegram disabled: %s", exc)
             return None
-        return TelegramBot(client, tg.chat_id, tg.min_score, lambda: self.runtime)
+        return TelegramBot(client, tg.chat_id, lambda: self.runtime)
 
     async def start(self) -> None:
         runtime = self._build(self.settings())
@@ -155,6 +167,8 @@ class Controller:
         route = parts.path.rstrip("/") or "/"
         query = dict(urllib.parse.parse_qsl(parts.query))
         try:
+            if method == "GET" and route.startswith("/api/option/"):
+                return await self._option(urllib.parse.unquote(route[len("/api/option/"):]), query)
             if method == "GET":
                 return self._get(route, query)
             if method == "POST":
@@ -177,11 +191,59 @@ class Controller:
             return rt.pulse_message(with_paths=query.get("paths") == "1")
         if route == "/api/alerts":
             return {"alerts": list(rt.alerts)[-_int(query, "limit", 100, 1, ALERTS_LIMIT):]}
+        if route == "/api/record":
+            return rt.record()
+        if route == "/api/health":
+            return self._health(rt)
+        if route.startswith("/api/flip/"):
+            return self._flip(rt, urllib.parse.unquote(route[len("/api/flip/"):]), query)
+        if route == "/api/journal":
+            return self._journal(query)
         if route.startswith("/api/chart/"):
             return self._chart(rt, urllib.parse.unquote(route[len("/api/chart/"):]), query)
         if route == "/api/settings":
             return public_view(self._store().load(), time.time())
         raise ApiError(404, f"no route {route}")
+
+    async def _option(self, symbol: str, query: dict[str, str]) -> dict[str, Any]:
+        rt = self._rt()
+        engine = rt.scanner.engines.get(symbol)
+        if engine is None or rt.options is None:
+            raise ApiError(404, f"unknown symbol {symbol!r}")
+        try:
+            inputs = option_inputs(engine, query.get("side") or None)  # on the engine's thread
+        except NoPlan as exc:
+            raise ApiError(409, str(exc)) from exc
+        return await asyncio.to_thread(price_inputs, rt.options, inputs, set(rt.scanner.symbols),
+                                       rt.risk_per_trade)
+
+    def _health(self, rt: Runtime) -> dict[str, Any]:
+        """One look at whether the numbers on screen can be trusted right now."""
+        pulse = rt.pulse_message()
+        stale = [t["symbol"] for t in (*pulse["tiles"], *pulse["indices"]) if t.get("stale")]
+        return {"status": rt.status, "feed": rt.feed.name, "practice": rt.practice, "error": rt.error,
+                "feed_error": rt.feed_error, "stale": stale, "open_plans": rt.tracker.pending(),
+                "journal": self.journal is not None, "channels": sorted(rt.routers)}
+
+    def _flip(self, rt: Runtime, name: str, query: dict[str, str]) -> dict[str, Any]:
+        index = canonical_index(name)
+        raw = query.get("points")
+        try:
+            points = float(raw) if raw else None
+        except ValueError as exc:
+            raise ApiError(400, "points must be a number") from exc
+        fm = flip_map(index, rt.prices, rt.refresh_setups(), points) if index else None
+        if fm is None:
+            raise ApiError(404, f"no live basket for {name!r}")
+        return fm
+
+    def _journal(self, query: dict[str, str]) -> dict[str, Any]:
+        if self.journal is None:
+            raise ApiError(404, "the journal is not available in this mode")
+        day = query.get("day")
+        if not day:
+            return {"days": self.journal.days()}
+        return {"day": day, "rows": self.journal.read(day)}
 
     def _chart(self, rt: Runtime, symbol: str, query: dict[str, str]) -> dict[str, Any]:
         engine = rt.scanner.engines.get(symbol)
@@ -201,6 +263,8 @@ class Controller:
         if route == "/api/settings":
             updated = apply_update(store.load(), body)
             store.save(updated)
+            if self.journal is not None:
+                self.journal.write("settings", time.time(), changed=changed_keys(body))
             await self.restart()
             return public_view(updated, time.time())
         if route == "/api/login/url":
@@ -212,6 +276,8 @@ class Controller:
             store.save(_switch_feed(updated, broker))
             await self.restart()
             return public_view(store.load(), time.time())
+        if route == "/api/notify/snooze":
+            return self._snooze(body)
         if route == "/api/telegram/test":
             client = self._telegram_client(store.load())
             chat = store.load().telegram.chat_id
@@ -224,10 +290,39 @@ class Controller:
             return {"chats": await asyncio.to_thread(detect_chats, client)}
         raise ApiError(404, f"no route {route}")
 
+    def _snooze(self, body: dict[str, Any]) -> dict[str, Any]:
+        rt = self._rt()
+        symbol = str(body.get("symbol", "")).strip().upper()
+        if not symbol:
+            raise ApiError(400, "symbol is required")
+        try:
+            minutes = int(body.get("minutes", 60))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "minutes must be a whole number") from exc
+        if not 1 <= minutes <= 1440:
+            raise ApiError(400, "minutes must be between 1 and 1440")
+        until = int(rt.exchange_now()) + minutes * 60
+        for router in rt.routers.values():
+            router.snooze(symbol, until)
+        return {"symbol": symbol, "until": until}
+
     def _telegram_client(self, settings: Settings) -> TelegramClient:
         if not settings.telegram.bot_token:
             raise ApiError(400, "set the Telegram bot token first (from @BotFather)")
         return TelegramClient(settings.telegram.bot_token, self.http)
+
+
+def _desk(settings: Settings, feed_name: str, http: Http) -> OptionDesk:
+    """Real quotes need the broker the feed uses; the practice feeds get a practice chain."""
+    if feed_name not in ("upstox", "kite"):
+        return OptionDesk("sim")
+    auth = settings.auth(feed_name)
+    return OptionDesk(feed_name, http, api_key=auth.api_key, token=auth.access_token)
+
+
+def _prefs(settings: Settings, level: str) -> NotifyPrefs:
+    n = settings.notify
+    return NotifyPrefs(level, frozenset(n.core), frozenset(n.muted), n.cooldown_min, n.max_per_hour)
 
 
 def _broker(body: dict[str, Any]) -> str:

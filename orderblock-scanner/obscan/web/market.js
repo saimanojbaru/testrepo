@@ -280,5 +280,7 @@ function paintTile(node, t) {
   state.textContent = STATE_TEXT[s.state] || "";
   state.className = `t-state s-${s.state}`;
   q(".t-rr").textContent = s.rr ? `1:${s.rr.toFixed(1)}` : t.brk ? `${t.brk.kind}${t.brk.direction === "bull" ? "↑" : "↓"}` : "";
-  node.classList.toggle("hot", s.state === "in_zone" && (s.grade === "A" || s.grade === "B"));
+  node.classList.toggle("hot", s.state === "in_zone" && s.grade === "A");
+  node.classList.toggle("stale", Boolean(t.stale));
+  node.title = t.stale ? `No price for ${t.age == null ? "a while" : `${Math.round(t.age / 60)} min`}: numbers may be old` : "";
 }

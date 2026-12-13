@@ -85,3 +85,49 @@ def test_tick_and_bar_paths_agree():
 
     assert zones(tick_scanner) == zones(bar_scanner)
     assert zones(tick_scanner), "fixture should produce zones"
+
+
+# ----- the trade plan, not just the events ------------------------------------------------------
+def plan_print(setup):
+    """Everything the card and the alert show a trader: direction, zone, levels and grade."""
+    zone = setup.zone
+    return (setup.state, setup.bias, setup.bias_score, zone and zone.id, setup.entry, setup.stop,
+            setup.targets, setup.grade, tuple((c.key, c.ok) for c in setup.checks))
+
+
+def test_plan_at_a_cut_matches_the_plan_seen_live(sim_bars):
+    """The card at time t, built during a full run, equals the card built from only the bars before t."""
+    from obscan.insights import build_setup
+
+    cuts = [sim_bars[int(len(sim_bars) * f)].start for f in (0.35, 0.6, 0.85)]
+    scanner = Scanner(["AAA", "BBB"], ScannerConfig())
+    seen = {}
+    for b in sim_bars:
+        for cut in cuts:
+            if cut not in seen and b.start >= cut:
+                seen[cut] = {s: plan_print(build_setup(e)) for s, e in scanner.engines.items()}
+        scanner.handle(b)
+    assert any(p[3] is not None for snap in seen.values() for p in snap.values()), "fixture should plan"
+    for cut in cuts:
+        prefix, _ = run([b for b in sim_bars if b.start < cut])
+        assert {s: plan_print(build_setup(e)) for s, e in prefix.engines.items()} == seen[cut]
+
+
+def test_live_calibration_has_no_look_ahead():
+    """Graded plan touches and their outcomes on earlier days do not change when later days are added.
+
+    ``edge`` is left out on purpose: its random-entry baseline pools the same minute from every day
+    in the sample, so it is a property of the whole sample, not of the signal at the time.
+    """
+    from obscan.calibrate import collect
+    from obscan.timeutil import ist_day
+
+    symbols = ["AAA", "BBB", "CCC"]
+    bars = SimulatedFeed(symbols=symbols, seed=4, warmup_days=0).bars(6)
+    days = sorted({ist_day(b.start) for b in bars})
+    key = lambda t: (t.day, tuple(sorted(t.checks.items())), t.grade, round(t.r, 9), round(t.risk_bps, 9))  # noqa: E731
+    full = [key(t) for t in collect(bars, symbols, live=True)]
+    assert full, "fixture should produce graded plan touches"
+    for cut_day in days[2:5]:
+        prefix = [key(t) for t in collect([b for b in bars if ist_day(b.start) < cut_day], symbols, live=True)]
+        assert prefix == [k for k in full if k[0] < cut_day]

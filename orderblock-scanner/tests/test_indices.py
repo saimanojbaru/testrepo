@@ -14,10 +14,10 @@ from obscan.feeds import kite
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.indices import BY_SYMBOL, INDEX_SYMBOLS, canonical_index
 from obscan.models import Trend
+from obscan.priority import Classifier
 from obscan.pulse import snapshot
 from obscan.runtime import IdleFeed, Runtime
 from obscan.settings import _OLD_DEFAULTS, DEFAULT_LIVE_SYMBOLS, clean_symbols, from_dict
-from obscan.telegram import wanted
 from tests.fakes import FakeHttp
 from tests.helpers import bar, ts
 from tests.test_insights import zone
@@ -131,10 +131,11 @@ def test_snapshot_keeps_indices_out_of_breadth_ranks_and_picks():
 
 
 def test_index_zone_alerts_never_buzz_and_carry_no_plan():
-    zone_alert = {"kind": "zone_touched", "symbol": "NIFTY", "score": 99}
-    assert not wanted(zone_alert, 50)
-    assert wanted({**zone_alert, "symbol": "SBIN"}, 50)
-    assert wanted({"kind": "breakout", "symbol": "NIFTY"}, 50)  # a PDH/PDL break is still news
+    tag = Classifier().tag
+    zone_alert = {"kind": "zone_touched", "symbol": "NIFTY", "score": 99, "plan": "x", "grade": "A"}
+    assert tag(zone_alert)["tier"] == "low"
+    assert tag({**zone_alert, "symbol": "SBIN"})["tier"] == "critical"
+    assert tag({"kind": "breakout", "symbol": "NIFTY"})["tier"] == "high"  # a PDH/PDL break is still news
     feed = SimulatedFeed(symbols=["NIFTY", "SBIN"], seed=3, warmup_days=0)
     rt = Runtime(IdleFeed(["NIFTY", "SBIN"]), CFG, 0)
     for b in feed.bars(4):

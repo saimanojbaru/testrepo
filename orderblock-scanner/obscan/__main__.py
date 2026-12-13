@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from .config import ScannerConfig
@@ -84,7 +85,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     from .evaluate import EvalConfig, evaluate
 
     bars, symbols, source = _load_bars(args)
-    cfg = EvalConfig(rr=args.rr, min_score=args.min_score, max_hold_min=args.max_hold)
+    cfg = EvalConfig(rr=args.rr, min_score=args.min_score, max_hold_min=args.max_hold,
+                     entry=args.entry, cost_bps=args.cost_bps)
     report = evaluate(bars, symbols, ScannerConfig(timeframes=_timeframes(args.tf)), cfg)
     print(f"Source: {source}; {len(bars)} one-minute bars; target {args.rr}R\n")
     print(report.text())
@@ -98,9 +100,16 @@ def cmd_calibrate(args: argparse.Namespace) -> None:
     from .evaluate import EvalConfig
 
     bars, symbols, source = _load_bars(args)
-    touches = collect(bars, symbols, ScannerConfig(timeframes=_timeframes(args.tf)), EvalConfig(rr=args.rr))
-    print(f"Source: {source}; {len(bars)} one-minute bars; target {args.rr}R\n")
+    cfg = EvalConfig(rr=args.rr, entry=args.entry, cost_bps=args.cost_bps)
+    touches = collect(bars, symbols, ScannerConfig(timeframes=_timeframes(args.tf)), cfg,
+                      live=args.live, target=args.target)
+    mode = "live timing (entry at the touching bar's close, plan from the card)" if args.live else "study timing"
+    target = "the card's first target" if args.target == "card" else f"{args.rr}R"
+    print(f"Source: {source}; {len(bars)} one-minute bars; {mode}; target {target}; costs {args.cost_bps} bps\n")
     print(report(touches))
+    if args.json:
+        Path(args.json).write_text(json.dumps([asdict(t) for t in touches]))
+        print(f"\nTouches written to {args.json}")
 
 
 def cmd_fetch(args: argparse.Namespace) -> None:
@@ -218,6 +227,19 @@ def cmd_config(args: argparse.Namespace) -> None:
     print(f"(stored in {store.path})")
 
 
+def cmd_record(args: argparse.Namespace) -> None:
+    from .journal import Journal, record, record_text
+    from .settings import default_path
+
+    folder = Path(args.journal) if args.journal else default_path().parent / "journal"
+    journal = Journal(folder)
+    outcomes = journal.rows("outcome")
+    print(f"Journal: {folder} ({len(journal.days())} day(s), {len(outcomes)} finished plan alert(s))")
+    if args.cost_bps:
+        print(f"Costs: {args.cost_bps} bps round trip taken off every trade")
+    print(record_text(record(outcomes, args.cost_bps)))
+
+
 def cmd_bot(_args: argparse.Namespace) -> None:
     import asyncio
 
@@ -261,6 +283,14 @@ def cmd_telegram_detect(_args: argparse.Namespace) -> None:
         print(f"{chat['chat_id']}  {chat['name']}   -> obscan config set telegram.chat_id={chat['chat_id']}")
 
 
+def _trade_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--entry", choices=("edge", "close"), default="edge",
+                   help="edge: fill at the zone edge on the touching bar; close: fill at that bar's close "
+                        "(what an alert lets you do)")
+    p.add_argument("--cost-bps", type=float, default=0.0,
+                   help="round-trip costs in basis points of the entry price, taken off every trade")
+
+
 def _data_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--csv", action="append", help="SYMBOL=path.csv of 1-minute bars (repeatable)")
     p.add_argument("--dir", help="folder of SYMBOL.csv files, e.g. from `obscan fetch`")
@@ -295,11 +325,18 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--max-hold", type=int, default=120, help="minutes")
     ev.add_argument("--tf", default="5,15")
     ev.add_argument("--json", help="write every simulated trade to this file")
+    _trade_args(ev)
     ev.set_defaults(func=cmd_evaluate)
 
     cal = sub.add_parser("calibrate", help="which setup-card checks separate winning zone touches")
     _data_args(cal)
     cal.add_argument("--tf", default="5,15")
+    _trade_args(cal)
+    cal.add_argument("--live", action="store_true",
+                     help="score only touches the card would have shown, entering at the bar close")
+    cal.add_argument("--target", choices=("fixed", "card"), default="fixed",
+                     help="fixed: --rr times risk; card: the card's first target")
+    cal.add_argument("--json", help="write every scored touch (grade, checks, R, stop distance) to this file")
     cal.set_defaults(func=cmd_calibrate)
 
     fetch = sub.add_parser("fetch", help="download real 1-minute NSE history from Upstox (no login needed)")
@@ -326,6 +363,11 @@ def build_parser() -> argparse.ArgumentParser:
     config.add_argument("items", nargs="*", help="key=value, e.g. feed=upstox symbols=RELIANCE,SBIN "
                         "telegram.chat_id=123 telegram.enabled=true; a secret key alone prompts for it")
     config.set_defaults(func=cmd_config)
+
+    rec = sub.add_parser("record", help="how the app's plan alerts have done live, from its journal")
+    rec.add_argument("--journal", help="journal folder (default: the journal next to settings.json)")
+    rec.add_argument("--cost-bps", type=float, default=0.0, help="round-trip costs to take off, in bps")
+    rec.set_defaults(func=cmd_record)
 
     bot = sub.add_parser("bot", help="run headless with Telegram alerts (no web UI)")
     bot.set_defaults(func=cmd_bot)

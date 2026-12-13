@@ -211,8 +211,27 @@ def test_calibration_collects_touches_and_reports(capsys):
     assert touches and all(t.grade in "ABC" for t in touches)
     assert set(touches[0].checks) == {"time", "tf_low", "vwap", "room", "fresh"}
     text = report(touches)
-    assert "By grade:" in text and "13:00-15:30 window" in text
+    assert "By grade (edge over random entries)" in text and "13:00-15:30 window" in text
     assert report([]) == "No zone touches in this data."
     assert "n=1" in report([Touch(1, {"time": True}, "A", 0.5), Touch(2, {"time": False}, "C", -0.5)])
     main(["calibrate", "--symbols", "AAA,BBB", "--days", "3"])
     assert "first touches" in capsys.readouterr().out
+
+
+def test_live_calibration_scores_only_plan_carrying_touches(capsys):
+    symbols = ["AAA", "BBB", "CCC"]
+    bars = SimulatedFeed(symbols=symbols, seed=4, warmup_days=0).bars(6)
+    study = collect(bars, symbols)
+    live = collect(bars, symbols, live=True)
+    card = collect(bars, symbols, live=True, target="card")
+    # Live mode keeps only touches whose zone the card names, so it can only be a subset,
+    # and the card-target run further drops plans that show no target.
+    assert 0 < len(live) <= len(study)
+    assert len(card) <= len(live)
+    assert all(t.grade in "ABC" for t in live)
+    with pytest.raises(ValueError):
+        collect(bars, symbols, target="nearest")
+    assert "trade R itself" in report(live)
+    main(["calibrate", "--symbols", "AAA,BBB", "--days", "3", "--live", "--target", "card", "--cost-bps", "2"])
+    out = capsys.readouterr().out
+    assert "live timing" in out and "costs 2.0 bps" in out

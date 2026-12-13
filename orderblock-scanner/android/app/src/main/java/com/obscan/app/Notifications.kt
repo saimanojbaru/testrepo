@@ -62,15 +62,24 @@ object Notifications {
 
     fun showAlert(context: Context, json: String) {
         val alert = runCatching { JSONObject(json) }.getOrNull() ?: return
-        val title = "${alert.optString("symbol")} · ${alert.optInt("tf")}m"
+        val tier = alert.optString("tier")
+        val mark = when (tier) {
+            "critical" -> "‼️ "
+            "high" -> "❗ "
+            else -> ""
+        }
+        val title = "$mark${alert.optString("symbol")} · ${alert.optInt("tf")}m"
         val text = alert.optString("text")
+        // Only the tiers the user should act on now may interrupt; the rest arrive quietly.
+        val loud = tier == "critical" || tier == "high"
         val notification = NotificationCompat.Builder(context, ALERT_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(if (loud) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(if (loud) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
+            .setSilent(!loud)
             .setAutoCancel(true)
             .setContentIntent(openApp(context))
             .build()

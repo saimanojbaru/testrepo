@@ -55,8 +55,31 @@ class BrokerAuth:
 class TelegramSettings:
     bot_token: str = ""
     chat_id: str = ""
-    min_score: int = 60
     enabled: bool = False
+
+
+NOTIFY_LEVELS = ("low", "medium", "high", "critical")
+
+
+@dataclass(frozen=True)
+class NotifySettings:
+    """Which alerts buzz. Levels are the priority tiers (see ``obscan.priority``)."""
+
+    level: str = "high"            # phone and desktop notifications
+    telegram_level: str = "high"
+    core: tuple[str, ...] = ()     # symbols one step louder
+    muted: tuple[str, ...] = ()    # symbols that never buzz (still listed in the app)
+    cooldown_min: int = 5          # per symbol, except critical alerts
+    max_per_hour: int = 10         # per channel, except critical alerts
+    risk_per_trade: float = 0.0    # rupees you accept losing per trade; sizes the option lots (0 = off)
+
+    def __post_init__(self) -> None:
+        if self.level not in NOTIFY_LEVELS or self.telegram_level not in NOTIFY_LEVELS:
+            raise ValueError(f"notification levels must be one of {NOTIFY_LEVELS}")
+        if not 0 <= self.cooldown_min <= 240 or not 1 <= self.max_per_hour <= 120:
+            raise ValueError("cooldown must be 0-240 minutes and the hourly cap 1-120")
+        if self.risk_per_trade < 0:
+            raise ValueError("risk per trade cannot be negative")
 
 
 @dataclass(frozen=True)
@@ -70,13 +93,14 @@ class Settings:
     upstox: BrokerAuth = field(default_factory=BrokerAuth)
     kite: BrokerAuth = field(default_factory=BrokerAuth)
     telegram: TelegramSettings = field(default_factory=TelegramSettings)
+    notify: NotifySettings = field(default_factory=NotifySettings)
 
     def __post_init__(self) -> None:
         if self.feed not in FEEDS:
             raise ValueError(f"feed must be one of {FEEDS}")
         if not self.symbols:
             raise ValueError("at least one symbol is required")
-        if not 0 <= self.alert_score <= 100 or not 0 <= self.telegram.min_score <= 100:
+        if not 0 <= self.alert_score <= 100:
             raise ValueError("scores must be between 0 and 100")
         if not self.timeframes or any(tf <= 1 for tf in self.timeframes):
             raise ValueError("timeframes must be minutes above 1, e.g. 5,15")
@@ -100,6 +124,14 @@ def from_dict(data: dict[str, Any]) -> Settings:
     for key in ("upstox", "kite"):
         base[key] = BrokerAuth(**_known(BrokerAuth, data.get(key)))
     base["telegram"] = TelegramSettings(**_known(TelegramSettings, data.get("telegram")))
+    notify = _known(NotifySettings, data.get("notify"))
+    for key in ("core", "muted"):
+        if key in notify:
+            notify[key] = tuple(s for s in clean_symbols(notify[key]) if s)
+    for key, kind in (("cooldown_min", int), ("max_per_hour", int), ("risk_per_trade", float)):
+        if key in notify:
+            notify[key] = kind(notify[key])
+    base["notify"] = NotifySettings(**notify)
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])
         if base["symbols"] in _OLD_DEFAULTS:
@@ -155,11 +187,14 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
                 "logged_in": token_fresh(auth, name, now), "token_time": auth.token_time}
 
     tg = settings.telegram
+    nt = settings.notify
     return {"feed": settings.feed, "symbols": list(settings.symbols), "timeframes": list(settings.timeframes),
             "alert_score": settings.alert_score, "warmup_days": settings.warmup_days,
             "index_members": settings.index_members, "upstox": broker("upstox"), "kite": broker("kite"),
-            "telegram": {"enabled": tg.enabled, "chat_id": tg.chat_id, "min_score": tg.min_score,
-                         "has_token": bool(tg.bot_token)}}
+            "telegram": {"enabled": tg.enabled, "chat_id": tg.chat_id, "has_token": bool(tg.bot_token)},
+            "notify": {"level": nt.level, "telegram_level": nt.telegram_level, "core": list(nt.core),
+                       "muted": list(nt.muted), "cooldown_min": nt.cooldown_min, "max_per_hour": nt.max_per_hour,
+                       "risk_per_trade": nt.risk_per_trade}}
 
 
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
@@ -168,7 +203,7 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days", "index_members"):
         if key in update:
             data[key] = update[key]
-    for section in ("upstox", "kite", "telegram"):
+    for section in ("upstox", "kite", "telegram", "notify"):
         changes = update.get(section)
         if not isinstance(changes, dict):
             continue

@@ -1,0 +1,120 @@
+import os
+import stat
+
+import pytest
+
+from obscan.journal import Journal, PlanTracker, changed_keys, day_name, record, record_text
+from tests.helpers import bar, ts
+
+
+def plan(direction="bull", entry=100.0, stop=99.0, target=102.0, at=None, grade="A", symbol="TEST"):
+    return {"ts": at or ts(0, 10, 1), "symbol": symbol, "direction": direction, "entry": entry, "stop": stop,
+            "target": target, "grade": grade, "tier": "critical"}
+
+
+def minute(h, m, o, hi, lo, c, symbol="TEST", day=0):
+    return bar(ts(day, h, m), o, hi, lo, c, symbol=symbol)
+
+
+def test_journal_writes_private_daily_files_and_reads_back(tmp_path):
+    j = Journal(tmp_path / "journal")
+    j.write("alert", ts(0, 10, 0), symbol="SBIN", plan="x")
+    j.write("outcome", ts(0, 11, 0), r=1.5)
+    j.write("alert", ts(1, 10, 0), symbol="INFY")
+    days = j.days()
+    assert days == [day_name(ts(0, 10, 0)), day_name(ts(1, 10, 0))]
+    path = tmp_path / "journal" / f"{days[0]}.jsonl"
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    rows = j.read(days[0])
+    assert [r["kind"] for r in rows] == ["alert", "outcome"] and rows[0]["symbol"] == "SBIN"
+    with path.open("a") as fh:
+        fh.write('{"kind": "alert", "cut sh')  # a line cut short by a crash is skipped
+    assert len(j.read(days[0])) == 2
+    assert [r["symbol"] for r in j.rows("alert")] == ["SBIN", "INFY"]
+    assert j.read("../../etc/passwd") == [] and j.read("2099-01-01") == []
+    assert Journal(tmp_path / "none").days() == []
+
+
+def test_journal_prunes_old_days(tmp_path):
+    j = Journal(tmp_path, keep_days=30)
+    old = tmp_path / "2000-01-01.jsonl"
+    old.write_text("{}\n")
+    j.write("session", ts(0, 9, 15))
+    assert not old.exists() and len(j.days()) == 1
+
+
+def test_journal_survives_an_unwritable_folder(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    Journal(blocker / "journal").write("alert", ts(0, 10, 0))  # logs, does not raise
+
+
+def test_changed_keys_names_only():
+    assert changed_keys({"feed": "kite", "telegram": {"bot_token": "SECRET", "enabled": True}}) == [
+        "feed", "telegram.bot_token", "telegram.enabled"]
+
+
+def test_tracker_win_loss_and_skips_the_alert_bar(tmp_path):
+    j = Journal(tmp_path)
+    t = PlanTracker(j)
+    t.watch(plan())
+    t.watch(plan(direction="bear", entry=100, stop=101, target=98, symbol="OTHER"))
+    # A bar that started before the alert (the touching bar itself) does not count.
+    assert t.on_bar(minute(10, 0, 100, 103, 98, 100)) == []
+    assert t.on_bar(minute(10, 1, 100, 101, 99.5, 100.5)) == []
+    done = t.on_bar(minute(10, 2, 100.5, 102.1, 100.2, 102))
+    assert done[0]["outcome"] == "win" and done[0]["r"] == pytest.approx(2.0)
+    lost = t.on_bar(minute(10, 1, 100, 101.2, 98.5, 99, symbol="OTHER"))  # stop and target both: loss
+    assert lost[0]["outcome"] == "loss" and lost[0]["r"] == -1.0
+    assert t.pending() == 0 and len(t.results) == 2
+    assert [r["outcome"] for r in j.rows("outcome")] == ["win", "loss"]
+
+
+def test_tracker_timeout_target_default_and_bad_plans():
+    t = PlanTracker()
+    t.watch(plan(target=None))
+    t.watch({"ts": ts(0, 10, 1), "symbol": "TEST", "direction": "bull"})  # no plan numbers
+    t.watch(plan(stop=101))  # stop on the wrong side
+    assert t.pending() == 1 and t.open["TEST"][0].target == pytest.approx(102.0)
+    for i in range(119):
+        assert t.on_bar(minute(10 + (1 + i) // 60, (1 + i) % 60, 100, 100.5, 99.5, 100.5)) == []
+    done = t.on_bar(minute(12, 0, 100, 100.5, 99.5, 100.5))
+    assert done[0]["outcome"] == "timeout" and done[0]["r"] == pytest.approx(0.5)
+    assert t.on_bar(minute(12, 1, 100, 101, 99, 100, symbol="NONE")) == []
+    assert t.on_bar(bar(ts(0, 12, 0), 1, 1, 1, 1, tf=5)) == []
+
+
+def test_tracker_closes_before_the_session_end_and_on_a_new_day():
+    t = PlanTracker()
+    t.watch(plan(at=ts(0, 15, 20)))
+    assert t.on_bar(minute(15, 20, 100, 100.4, 99.8, 100.2)) == []
+    done = t.on_bar(minute(15, 24, 100, 100.4, 99.8, 100.3))
+    assert done[0]["outcome"] == "timeout" and done[0]["r"] == pytest.approx(0.3)
+    t.watch(plan(at=ts(0, 15, 0)))
+    done = t.on_bar(minute(9, 15, 100, 100.4, 99.8, 100.3, day=1))
+    assert done[0]["outcome"] == "timeout" and done[0]["r"] is None
+
+
+def test_record_by_grade_with_costs():
+    rows = [{"alert_ts": ts(d, 10, 0), "grade": g, "r": r, "outcome": "win" if (r or 0) > 0 else "loss",
+             "entry": 100.0, "stop": 99.0} for d, g, r in [(0, "A", 2.0), (0, "A", -1.0), (1, "A", 2.0),
+                                                           (1, "C", -1.0), (2, "B", None)]]
+    rec = record(rows)
+    assert rec["A"] == {"n": 3, "days": 2, "win": pytest.approx(2 / 3), "avg_r": 1.0, "se": rec["A"]["se"]}
+    assert rec["all"]["n"] == 4 and "B" not in rec
+    assert record(rows, cost_bps=10)["A"]["avg_r"] == pytest.approx(0.9)
+    text = record_text(rec)
+    assert "Grade A: n=3 over 2 day(s), win 67%, avg +1.00R" in text and "Too few trades" in text
+    assert record_text({}).startswith("No plan alert has finished yet")
+
+
+def test_record_command(tmp_path, capsys):
+    from obscan.__main__ import main
+
+    j = Journal(tmp_path)
+    for d, r in enumerate([2.0, -1.0]):
+        j.write("outcome", ts(d, 11, 0), {"alert_ts": ts(d, 10, 0), "grade": "A", "r": r,
+                                          "outcome": "win" if r > 0 else "loss", "entry": 100.0, "stop": 99.0})
+    main(["record", "--journal", str(tmp_path), "--cost-bps", "5"])
+    out = capsys.readouterr().out
+    assert "2 finished plan alert(s)" in out and "Costs: 5.0 bps" in out and "avg +0.45R" in out

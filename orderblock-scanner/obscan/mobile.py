@@ -19,12 +19,11 @@ from typing import Any
 
 from .controller import ApiError, Controller
 from .settings import SettingsStore
-from .telegram import wanted
+from .telegram import routed_to
 
 log = logging.getLogger(__name__)
 REQUEST_TIMEOUT_SEC = 90  # a broker login exchange can take a while on a slow network
 START_TIMEOUT_SEC = 30
-DEFAULT_ALERT_SCORE = 60
 
 
 class MobileHost:
@@ -116,9 +115,10 @@ class MobileHost:
                 log.exception("push to screen failed")
 
     def _on_alert(self, alert: dict[str, Any]) -> None:
-        rt = self.controller.runtime
-        if not wanted(alert, rt.alert_score if rt else DEFAULT_ALERT_SCORE):
-            return  # same bar as Telegram: no notification for every BOS or minor sweep
+        if not routed_to(alert, "phone"):
+            return  # the priority router held it back; the app's list still shows it, with the reason
+        if alert.get("practice"):
+            alert = {**alert, "text": f"[Practice] {alert['text']}"}
         try:
             self.listener.onAlert(json.dumps(alert))
         except Exception:

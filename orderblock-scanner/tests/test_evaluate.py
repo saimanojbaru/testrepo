@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from obscan.evaluate import EvalConfig, evaluate, simulate_trade, summarize
+from obscan.evaluate import EvalConfig, clustered_se, evaluate, planned_trade, simulate_trade, summarize
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.models import Direction
 from tests.helpers import bar, ts
@@ -99,3 +99,61 @@ def test_min_score_filters_trades(random_walk_report):
 def test_small_sample_verdict():
     bars = SimulatedFeed(symbols=["A"], seed=2, warmup_days=0).bars(1)
     assert "not enough trades" in evaluate(bars, ["A"]).text()
+
+
+def test_close_entry_skips_the_touching_bar():
+    # The touching bar dips to the stop: an edge fill counts that as a loss, but someone
+    # acting on the alert enters at the close, after that dip, so it cannot stop them out.
+    bars = minutes([(100.5, 100.6, 98.9, 100.2), (100.2, 102.8, 100.1, 102.7)])
+    edge = planned_trade(bars, 0, "X", Direction.BULL, 100, 99, None, EvalConfig(entry="edge"), CLOSE_MIN)
+    close = planned_trade(bars, 0, "X", Direction.BULL, 100.2, 99, None, EvalConfig(entry="close"), CLOSE_MIN)
+    assert edge.outcome == "loss"
+    assert close.outcome == "win" and close.r == pytest.approx((close.target - 100.2) / 1.2)
+
+
+def test_costs_come_off_in_r():
+    # 5 bps of a 100 entry is 0.05; with 1.0 of risk that is 0.05R off a 2R win.
+    bars = minutes([(100, 100.5, 99.5, 100), (100, 102.5, 99.8, 102.2)])
+    trade = planned_trade(bars, 0, "X", Direction.BULL, 100, 99, None, EvalConfig(cost_bps=5), CLOSE_MIN)
+    assert trade.r == pytest.approx(2.0 - 0.05)
+
+
+def test_card_target_win_pays_the_distance_not_the_rr():
+    bars = minutes([(100, 100.5, 99.5, 100), (100, 101.6, 99.8, 101.5)])
+    trade = planned_trade(bars, 0, "X", Direction.BULL, 100, 99, 101.5, CFG, CLOSE_MIN)
+    assert (trade.outcome, trade.r) == ("win", pytest.approx(1.5))
+
+
+def test_gap_through_stop_gives_no_trade():
+    bars = minutes([(98, 98.5, 97.5, 98)])
+    assert planned_trade(bars, 0, "X", Direction.BULL, 98.0, 99, None, EvalConfig(entry="close"), CLOSE_MIN) is None
+
+
+def test_unknown_entry_rule_is_rejected():
+    with pytest.raises(ValueError):
+        EvalConfig(entry="open")
+
+
+def test_clustered_se_by_hand():
+    values = [1.0, 1.0, -1.0, -1.0]
+    # Per trade: sd = sqrt(4/3), se = sd / 2.
+    assert clustered_se(values, None) == pytest.approx(math.sqrt(4 / 3) / 2)
+    # Two days, each internally identical: cluster sums are 2 and -2 around a mean of 0,
+    # so se = sqrt((4 + 4) * 2 / 1) / 4 = 1.0, double the naive figure.
+    assert clustered_se(values, [1, 1, 2, 2]) == pytest.approx(1.0)
+    # Offsetting trades inside each day cancel, so the clustered error is zero.
+    assert clustered_se(values, [1, 2, 1, 2]) == pytest.approx(0.0)
+    assert clustered_se([1.0, 2.0], [7, 7]) == 0.0  # one cluster: no estimate
+
+
+def test_close_entry_random_walk_control():
+    """The no-edge control must also hold when entering at the bar close."""
+    symbols = [f"R{i}" for i in range(6)]
+    bars = SimulatedFeed(symbols=symbols, seed=21, warmup_days=0, profile="random_walk").bars(12)
+    rep = evaluate(bars, symbols, None, EvalConfig(entry="close", cost_bps=3))
+    assert rep.entry == "close" and rep.cost_bps == 3
+    assert rep.edge.n == rep.zones.n > 150
+    assert abs(rep.edge.avg_r) < 3 * rep.edge.se_r
+    data = rep.as_dict()
+    assert data["entry"] == "close" and data["edge"]["n"] == rep.edge.n
+    assert "clustered by day" in rep.text()

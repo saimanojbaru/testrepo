@@ -202,13 +202,74 @@ def test_mobile_host_forwards_alerts_and_survives_listener_errors(tmp_path):
         def onAlert(self, text):  # noqa: N802
             raise RuntimeError("no notification permission")
 
-    touch = {"kind": "zone_touched", "score": 80, "severity": "high", "text": "y"}
+    touch = {"kind": "zone_touched", "text": "y", "route": {"phone": {"send": True, "reason": "high"}}}
     host = mobile.MobileHost(str(tmp_path), Broken())
     host._on_alert(touch)  # must not raise
     good = Listener()
     host = mobile.MobileHost(str(tmp_path), good)
     host._on_alert(touch)
-    host._on_alert({"kind": "BOS", "severity": "info", "text": "minor"})  # filtered out
-    assert good.alerts == [touch]
+    host._on_alert({"kind": "BOS", "text": "minor", "route": {"phone": {"send": False, "reason": "low"}}})
+    host._on_alert({**touch, "practice": True})
+    assert good.alerts[0] == touch and len(good.alerts) == 2
+    assert good.alerts[1]["text"] == "[Practice] y"
     assert host.status_line() == "starting"
     host.stop()  # never started: no error
+
+
+def test_priority_journal_and_record_routes(tmp_path):
+    async def body():
+        store = SettingsStore(tmp_path / "settings.json")
+        store.save(Settings(feed="sim", symbols=("AAA", "BBB")))
+        controller = Controller(store=store, feed_factory=sim_factory, cfg=ScannerConfig(), alert_score=50)
+        await controller.start()
+        await settle(controller)
+        rt = controller.runtime
+        alerts = list(rt.alerts)
+        assert alerts and all(a["tier"] in ("low", "medium", "high", "critical") and a["why"] for a in alerts)
+        assert all(set(a["route"]) == {"phone"} and a["practice"] for a in alerts)
+        planned = [a for a in alerts if a.get("plan")]
+        assert all(a["entry"] is not None and a["stop"] is not None for a in planned)
+        rec = await controller.dispatch("GET", "/api/record")
+        assert set(rec) == {"record", "open"}
+        health = await controller.dispatch("GET", "/api/health")
+        assert health["practice"] and health["journal"] and health["channels"] == ["phone"]
+        days = (await controller.dispatch("GET", "/api/journal"))["days"]
+        assert days
+        rows = [r for d in days for r in (await controller.dispatch("GET", f"/api/journal?day={d}"))["rows"]]
+        kinds = {r["kind"] for r in rows}  # simulated alerts carry simulated dates, the session today's
+        assert {"session", "alert"} <= kinds
+        if planned:  # every plan alert either finished or is still open
+            assert len([r for r in rows if r["kind"] == "outcome"]) + rt.tracker.pending() >= 1
+        snooze = await controller.dispatch("POST", "/api/notify/snooze", {"symbol": "aaa", "minutes": 15})
+        assert snooze["symbol"] == "AAA" and rt.routers["phone"].snoozed["AAA"] == snooze["until"]
+        errors = []
+        for path, payload in [("/api/notify/snooze", {}), ("/api/notify/snooze", {"symbol": "A", "minutes": "x"}),
+                              ("/api/notify/snooze", {"symbol": "A", "minutes": 0})]:
+            with pytest.raises(ApiError) as info:
+                await controller.dispatch("POST", path, payload)
+            errors.append(info.value.status)
+        for path in ("/api/flip/NIFTY", "/api/flip/NIFTY?points=x"):
+            with pytest.raises(ApiError) as info:
+                await controller.dispatch("GET", path)
+            errors.append(info.value.status)
+        await controller.dispatch("POST", "/api/settings", {"notify": {"level": "critical", "muted": "bbb"}})
+        assert controller.runtime.routers["phone"].prefs.level == "critical"
+        assert controller.runtime.routers["phone"].prefs.muted == frozenset({"BBB"})
+        settings_rows = [r for r in controller.journal.rows("settings")]
+        assert settings_rows[-1]["changed"] == ["notify.level", "notify.muted"]
+        await controller.stop()
+        return errors
+
+    assert run(body()) == [400, 400, 400, 404, 400]
+
+
+def test_journal_route_without_a_store():
+    async def body():
+        controller = Controller(feed_factory=sim_factory, cfg=ScannerConfig(), alert_score=50)
+        await controller.start()
+        with pytest.raises(ApiError) as info:
+            await controller.dispatch("GET", "/api/journal")
+        await controller.stop()
+        return info.value.status
+
+    assert run(body()) == 404

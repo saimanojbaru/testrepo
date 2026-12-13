@@ -57,7 +57,12 @@
 
     <aside class="panel side" aria-label="decision and alerts">
       <div id="cardDesk" class="card-host"></div>
-      <div class="feed-head"><span>Insights</span><small>tap to open</small></div>
+      <div class="feed-head"><span>Priority</span>
+        <div class="seg" id="alertSeg">
+          <button type="button" data-filter="priority" class="on" title="critical and high alerts">Priority</button>
+          <button type="button" data-filter="all" title="every alert, with why it did or did not buzz">All</button>
+        </div></div>
+      <div id="record" class="record"></div>
       <div id="alerts" class="alerts"></div>
     </aside>
   </main>
@@ -73,7 +78,7 @@
   <nav id="tabs" aria-label="views">
     <button type="button" data-view="market" class="on"><span>◉</span>Market</button>
     <button type="button" data-view="chart"><span>▤</span>Chart</button>
-    <button type="button" data-view="side"><span>✦</span>Insights<i id="alertBadge" hidden></i></button>
+    <button type="button" data-view="side"><span>✦</span>Priority<i id="alertBadge" hidden></i></button>
   </nav>
 
   <dialog id="settings">
@@ -88,7 +93,7 @@
           <textarea id="setSymbols" rows="3" spellcheck="false"></textarea></label>
         <div class="row2">
           <label class="col">Timeframes (min)<input id="setTimeframes" inputmode="numeric"></label>
-          <label class="col">Alert score<input id="setAlertScore" type="number" min="0" max="100"></label>
+          <label class="col">"Strong zone" label at score<input id="setAlertScore" type="number" min="0" max="100"></label>
         </div>
         <label><input id="setIndexMembers" type="checkbox"> Index drivers: also price each index's other members
           (light data, shows what is moving the index)</label>
@@ -122,13 +127,31 @@
       </fieldset>
 
       <fieldset>
+        <legend>Notifications</legend>
+        <p class="hint">Alerts have a priority. Critical: a grade-A plan's zone was touched (the only setup with an
+          edge on stocks it was not designed on, before costs). High: a grade-A plan stopped out, or a major sweep or
+          PDH/PDL break on an index. Medium: grade-B plans, heavyweight sweeps. Low: everything else. The app lists
+          every alert either way, with why it did or did not buzz.</p>
+        <div class="row2">
+          <label class="col">Phone / desktop<select id="ntLevel"></select></label>
+          <label class="col">Telegram<select id="ntTgLevel"></select></label>
+        </div>
+        <label class="col">Core symbols (one step louder)<input id="ntCore" spellcheck="false" placeholder="HDFCBANK, RELIANCE"></label>
+        <label class="col">Muted symbols (never buzz)<input id="ntMuted" spellcheck="false"></label>
+        <div class="row2">
+          <label class="col">Cooldown per symbol (min)<input id="ntCooldown" type="number" min="0" max="240"></label>
+          <label class="col">Most per hour<input id="ntCap" type="number" min="1" max="120"></label>
+        </div>
+        <label class="col">Risk per trade (₹, sizes option lots; 0 = off)<input id="ntRisk" type="number" min="0" step="100"></label>
+        <div class="row2" id="desktopNotify" hidden><button id="ntDesktop" type="button">Allow desktop notifications</button>
+          <span id="ntDesktopMsg" class="msg"></span></div>
+      </fieldset>
+
+      <fieldset>
         <legend>Telegram alerts</legend>
         <p class="hint">Create a bot with @BotFather, paste its token, send /start to it, then tap Detect.</p>
         <label class="col">Bot token<input id="tgToken" type="password" autocomplete="off"></label>
-        <div class="row2">
-          <label class="col">Chat id<input id="tgChat" inputmode="numeric"></label>
-          <label class="col">Min zone score<input id="tgScore" type="number" min="0" max="100"></label>
-        </div>
+        <label class="col">Chat id<input id="tgChat" inputmode="numeric"></label>
         <label><input id="tgEnabled" type="checkbox"> Send alerts to Telegram</label>
         <div class="row2"><button id="tgDetect" type="button">Detect chat</button>
           <button id="tgTest" type="button">Send test</button></div>
@@ -139,8 +162,9 @@
   </dialog>
 
   <footer>
-    Personal decision-support tool, not investment advice. Grades come from a backtest on the underlying before costs;
-    an option's premium also depends on time decay and IV.
+    Personal decision-support tool, not investment advice. Grades come from a backtest on the underlying, entering at
+    the alert's close, before costs: the best grade's edge (about +0.12R) is smaller than typical option costs. Check the
+    card's option costs before acting.
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>

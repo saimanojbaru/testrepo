@@ -130,7 +130,8 @@ def alert_for(event: object, high_score: int) -> dict[str, Any] | None:
         bias = "bullish" if event.direction is Direction.BULL else "bearish"
         major = lv.source in ("PDH", "PDL", "EQH", "EQL", "ORH", "ORL")
         text = f"{lv.tf}m {lv.source} {lv.price:.2f} swept (extreme {event.extreme:.2f}) - {bias} reversal watch"
-        return _alert(event.time, lv.symbol, lv.tf, "sweep", event.direction, "high" if major else "info", text)
+        return _alert(event.time, lv.symbol, lv.tf, "sweep", event.direction, "high" if major else "info", text,
+                      level=round(lv.price, 2), source=lv.source)
     if isinstance(event, StructureBreak):
         word = "bullish" if event.direction is Direction.BULL else "bearish"
         text = f"{event.tf}m {event.kind.value} {word} through {event.level:.2f}"
@@ -140,7 +141,8 @@ def alert_for(event: object, high_score: int) -> dict[str, Any] | None:
         lv = event.level
         text = f"{lv.source} {lv.price:.2f} taken out and held (breakout, not a sweep)"
         direction = Direction.BULL if lv.side == "BSL" else Direction.BEAR
-        return _alert(event.time, lv.symbol, lv.tf, "breakout", direction, "medium", text)
+        return _alert(event.time, lv.symbol, lv.tf, "breakout", direction, "medium", text,
+                      level=round(lv.price, 2), source=lv.source)
     return None
 
 
@@ -148,12 +150,14 @@ def _zone_alert(event: ZoneEvent, high_score: int) -> dict[str, Any] | None:
     z = event.zone
     span = f"{z.bottom:.2f}-{z.top:.2f}"
     side = _side_word(z.direction)
+    # The 0-100 score does not rank trades (it was measured), so the text only names a strong zone.
+    strong = " (strong zone)" if z.score >= high_score else ""
     if event.kind == "created":
-        text = f"New {z.tf}m {side} {span} after {z.break_kind.value} - score {z.score}"
+        text = f"New {z.tf}m {side} {span} after {z.break_kind.value}{strong}"
         severity = "medium" if z.score >= high_score else "info"
     elif event.kind == "touched":
         nth = "fresh" if z.touches == 1 else f"retest #{z.touches} of"
-        text = f"Price in {nth} {z.tf}m {side} {span} - score {z.score}"
+        text = f"Price in {nth} {z.tf}m {side} {span}{strong}"
         severity = "high" if z.touches == 1 and z.score >= high_score else "medium"
     elif event.kind == "broken":
         verb = "below" if z.direction is Direction.BULL else "above"

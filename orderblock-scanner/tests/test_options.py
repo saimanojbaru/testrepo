@@ -1,0 +1,274 @@
+import gzip
+import json
+import math
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from obscan.net import BrokerError
+from obscan.options import (
+    YEAR_SEC,
+    Contract,
+    OptionDesk,
+    Quote,
+    bs_price,
+    charges,
+    delta_theta,
+    expiry_ts,
+    implied_vol,
+    kite_contracts,
+    overlay,
+    pick,
+    sim_contracts,
+    sim_quote,
+    upstox_contracts,
+)
+from tests.fakes import FakeHttp
+
+NOW = expiry_ts("2026-12-14") - 6 * 3600  # 09:30 IST on a Monday
+EXP = expiry_ts("2026-12-29")
+
+
+def test_black_scholes_parity_iv_round_trip_and_greeks():
+    t = 20 / 365
+    call, put = bs_price(1000, 1000, t, 0.2, True), bs_price(1000, 1000, t, 0.2, False)
+    assert call - put == pytest.approx(1000 - 1000 * math.exp(-0.065 * t))  # put-call parity
+    assert implied_vol(call, 1000, 1000, t, True) == pytest.approx(0.2, abs=1e-6)
+    assert implied_vol(0.01, 1000, 900, t, True) is None  # below intrinsic value
+    assert implied_vol(0, 1000, 1000, t, True) is None
+    d_call, theta = delta_theta(1000, 1000, t, 0.2, True)
+    d_put, _ = delta_theta(1000, 1000, t, 0.2, False)
+    assert 0.5 < d_call < 0.6 and d_call - d_put == pytest.approx(1.0) and theta < 0
+    assert bs_price(1100, 1000, 0, 0.2, True) == 100 and bs_price(1100, 1000, 0, 0.2, False) == 0
+
+
+def test_charges_by_hand():
+    # 1 lot of 100 bought at 10, sold at 12: turnover 2,200.
+    exchange = 0.000355 * 2200
+    expected = 40 + 0.001 * 1200 + exchange + 0.18 * (40 + exchange) + 0.00003 * 1000
+    assert charges(10, 12, 1, 100) == pytest.approx(expected)
+
+
+def contract(kind="CE", strike=1460.0, expiry=EXP, key=None):
+    return Contract(key or f"K{kind}{strike}", "RELIANCE", kind, strike, expiry, 500, f"RELIANCE {strike:g} {kind}")
+
+
+def test_pick_nearest_expiry_atm_and_otm():
+    chain = [contract(k, s, e) for k in ("CE", "PE") for s in (1440.0, 1460.0, 1480.0)
+             for e in (EXP, EXP + 28 * 86400, NOW - 60)]
+    calls = pick(chain, "CE", 1462, NOW)
+    assert [(c.strike, c.expiry) for c in calls] == [(1460.0, EXP), (1480.0, EXP)]
+    puts = pick(chain, "PE", 1462, NOW)
+    assert [c.strike for c in puts] == [1460.0, 1440.0]
+    assert [c.strike for c in pick(chain, "CE", 1490, NOW)] == [1480.0]  # nothing further out
+    assert pick(chain, "CE", 0, NOW) == [] and pick([], "CE", 1460, NOW) == []
+
+
+def quote_for(c, spread=0.5, vol=0.22, spot=1460.0):
+    mid = bs_price(spot, c.strike, (c.expiry - NOW) / YEAR_SEC, vol, c.kind == "CE")
+    return Quote(round(mid, 2), round(mid - spread / 2, 2), round(mid + spread / 2, 2), 1e6, 1e5)
+
+
+def test_overlay_costs_in_r_and_lots():
+    c = contract()
+    tight = overlay(c, quote_for(c, 0.2), 1460, 1460, 1456, 1468, NOW, risk_per_trade=5000)
+    wide = overlay(c, quote_for(c, 1.5), 1460, 1460, 1456, 1468, NOW, risk_per_trade=5000)
+    assert tight["iv"] == pytest.approx(22.0, abs=0.2) and 0.5 < tight["delta"] < 0.6
+    assert tight["at_stop"] < tight["at_entry"] < tight["at_target"]
+    assert 0 < tight["cost_r"] < wide["cost_r"] and wide["rr_after_costs"] < tight["rr_after_costs"] < 2
+    assert tight["lots"] == 5000 // tight["risk_lot"] and tight["costs_lot"] < tight["risk_lot"]
+    assert tight["expiry"] == "29 Dec" and not tight["expiry_today"]
+    put = contract("PE")
+    bear = overlay(put, quote_for(put), 1460, 1460, 1464, 1452, NOW)
+    assert bear["delta"] < 0 and bear["at_stop"] < bear["at_entry"] < bear["at_target"] and "lots" not in bear
+    no_target = overlay(c, quote_for(c), 1460, 1460, 1456, None, NOW)
+    assert no_target["at_target"] is None and "rr_after_costs" not in no_target
+    stale = overlay(c, Quote(0.05, None, None), 1460, 1460, 1456, 1468, NOW)
+    assert stale["iv"] is None and "No implied volatility" in stale["note"] and stale["spread"] is None
+    today = contract(expiry=expiry_ts("2026-12-14"))
+    assert overlay(today, quote_for(today), 1460, 1460, 1456, 1468, NOW)["expiry_today"]
+
+
+def test_quote_mid_and_spread_fallbacks():
+    assert Quote(10, 9.9, 10.1).mid == pytest.approx(10.0) and Quote(10, 9.9, 10.1).spread == pytest.approx(0.2)
+    assert Quote(10, None, 10.1).mid == 10 and Quote(10, 10.2, 10.1).spread is None
+
+
+UPSTOX_ROWS = [
+    {"segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "RELIANCE", "instrument_key": "NSE_FO|1",
+     "strike_price": 1460.0, "expiry": 1798568999000, "lot_size": 500, "trading_symbol": "RELIANCE 1460 CE 29 DEC 26"},
+    {"segment": "NSE_FO", "instrument_type": "FUT", "underlying_symbol": "RELIANCE", "instrument_key": "NSE_FO|2"},
+    {"segment": "NSE_FO", "instrument_type": "PE", "underlying_symbol": "SBIN", "instrument_key": "NSE_FO|3",
+     "strike_price": 800.0, "expiry": 1798568999000, "lot_size": 750},
+    {"segment": "NSE_FO", "instrument_type": "PE", "underlying_symbol": "RELIANCE", "instrument_key": "NSE_FO|4"},
+]
+KITE_CSV = ("instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,"
+            "instrument_type,segment,exchange\n"
+            "1,1,NIFTY26D2225900CE,NIFTY,0,2026-12-22,25900,0.05,65,CE,NFO-OPT,NFO\n"
+            "2,2,NIFTY26DECFUT,NIFTY,0,2026-12-29,0,0.05,65,FUT,NFO-FUT,NFO\n"
+            "3,3,BAD,NIFTY,0,not-a-date,1,0.05,65,PE,NFO-OPT,NFO\n")
+
+
+def test_contract_parsers():
+    up = upstox_contracts(UPSTOX_ROWS, {"RELIANCE"})
+    assert up == [Contract("NSE_FO|1", "RELIANCE", "CE", 1460.0, EXP, 500, "RELIANCE 1460 CE 29 DEC 26")]
+    kite = kite_contracts(KITE_CSV, "NFO", {"NIFTY"})
+    assert [(c.key, c.strike, c.expiry, c.lot) for c in kite] == [
+        ("NFO:NIFTY26D2225900CE", 25900.0, expiry_ts("2026-12-22"), 65)]
+
+
+def test_practice_chain():
+    chain = sim_contracts("NIFTY", 25930, NOW)
+    strikes = sorted({c.strike for c in chain})
+    assert len(chain) == 26 and strikes[1] - strikes[0] == 100 and 25900 in strikes
+    assert all(c.expiry == expiry_ts("2026-12-17") and c.lot == 75 for c in chain)  # Thursday
+    on_thursday = sim_contracts("NIFTY", 25930, expiry_ts("2026-12-17") + 60)
+    assert on_thursday[0].expiry == expiry_ts("2026-12-24")
+    stock = sim_contracts("RELIANCE", 1460, NOW)
+    assert stock[0].lot == 350 and sorted({c.strike for c in stock})[1] - sorted({c.strike for c in stock})[0] == 5
+    q = sim_quote(chain[0], 25930, NOW)
+    assert q.bid < q.ltp < q.ask
+
+
+def test_desk_upstox_loads_once_a_day_and_caches_quotes():
+    clock = {"now": NOW}
+    calls = []
+
+    def quotes(url, _data=None):
+        keys = parse_qs(urlsplit(url).query)["instrument_key"][0].split(",")
+        calls.append(keys)
+        return {"status": "success", "data": {f"NSE_FO:{k}": {
+            "instrument_token": k, "last_price": 30.0, "oi": 5, "volume": 7,
+            "depth": {"buy": [{"price": 29.8, "quantity": 500}], "sell": [{"price": 30.2, "quantity": 500}]}}
+            for k in keys}}
+
+    rows = UPSTOX_ROWS + [{**UPSTOX_ROWS[0], "instrument_key": "NSE_FO|5", "strike_price": 1480.0}]
+    http = FakeHttp({"NSE.json.gz": gzip.compress(json.dumps(rows).encode()), "/v2/market-quote/quotes": quotes})
+    desk = OptionDesk("upstox", http, token="T", clock=lambda: clock["now"])
+    plan = desk.plan("RELIANCE", "bull", 1462, 1462, 1458, 1470, {"RELIANCE"}, risk_per_trade=3000, grade="A")
+    assert [c["key"] for c in plan["contracts"]] == ["NSE_FO|1", "NSE_FO|5"] and not plan["practice"]
+    first = plan["contracts"][0]
+    assert plan["edge_r"] == 0.12 and first["ev_r"] == pytest.approx(0.12 - first["cost_r"])
+    assert plan["contracts"][0]["spread"] == pytest.approx(0.4) and plan["contracts"][0]["oi"] == 5
+    desk.plan("RELIANCE", "bull", 1462, 1462, 1458, 1470, {"RELIANCE"})
+    assert len(calls) == 1  # quotes cached for a few seconds
+    clock["now"] += 10
+    desk.plan("RELIANCE", "bull", 1462, 1462, 1458, 1470, {"RELIANCE"})
+    assert len(calls) == 2
+    assert sum(1 for c in http.calls if "NSE.json.gz" in c[1]) == 1  # master loaded once
+    assert not any("BSE.json.gz" in c[1] for c in http.calls)  # no BSE index watched
+    with pytest.raises(BrokerError, match="no PE options"):
+        desk.plan("SBIX", "bear", 800, 800, 805, 790, {"RELIANCE"})
+
+
+def test_desk_kite_and_missing_quotes():
+    def quote(url, _data=None):
+        keys = parse_qs(urlsplit(url).query)["i"]
+        return {"status": "success", "data": {k: {"last_price": 100.0, "depth": {"buy": [], "sell": []}}
+                                              for k in keys if "25900" in k}}
+
+    csv_text = KITE_CSV + "4,4,NIFTY26D2226000CE,NIFTY,0,2026-12-22,26000,0.05,65,CE,NFO-OPT,NFO\n"
+    http = FakeHttp({"/instruments/NFO": csv_text.encode(), "/quote": quote})
+    desk = OptionDesk("kite", http, api_key="K", token="T", clock=lambda: NOW)
+    plan = desk.plan("NIFTY", "bull", 25910, 25910, 25880, 25970, {"NIFTY"})
+    assert [c["key"] for c in plan["contracts"]] == ["NFO:NIFTY26D2225900CE"] and plan["edge_r"] is None
+    assert plan["contracts"][0]["bid"] is None and plan["contracts"][0]["spread"] is None
+    auth = [c for c in http.calls if "/quote" in c[1]][0][3]
+    assert auth["Authorization"] == "token K:T"
+    empty = OptionDesk("kite", FakeHttp({"/instruments/NFO": csv_text.encode(),
+                                         "/quote": {"status": "success", "data": {}}}),
+                       api_key="K", token="T", clock=lambda: NOW)
+    with pytest.raises(BrokerError, match="no quotes"):
+        empty.plan("NIFTY", "bull", 25910, 25910, 25880, 25970, {"NIFTY"})
+
+
+def sim_runtime():
+    from obscan.config import ScannerConfig
+    from obscan.feeds.simulator import SimulatedFeed
+    from obscan.runtime import IdleFeed, Runtime
+
+    feed = SimulatedFeed(symbols=["NIFTY", "SBIN", "INFY"], seed=3, warmup_days=0)
+    rt = Runtime(IdleFeed(["NIFTY", "SBIN", "INFY"]), ScannerConfig(), 60)
+    for b in feed.bars(3):
+        rt.process(b)
+    rt.options = OptionDesk("sim", clock=lambda: rt.scanner.engines["NIFTY"].last_ts)
+    return rt
+
+
+def test_option_inputs_for_an_index_and_a_stock():
+    from obscan.options import NoPlan, option_inputs, option_text, price_inputs
+
+    rt = sim_runtime()
+    nifty = rt.scanner.engines["NIFTY"]
+    for side in ("CE", "PE"):
+        inputs = option_inputs(nifty, side)
+        bull = side == "CE"
+        assert inputs["grade"] is None and "not a tested signal" in inputs["source"]
+        assert (inputs["stop"] < inputs["spot"]) == bull
+        if inputs["target"] is not None:
+            assert (inputs["target"] > inputs["spot"]) == bull
+        plan = price_inputs(rt.options, inputs, {"NIFTY"}, risk_per_trade=10_000)
+        assert plan["kind"] == side and plan["practice"] and plan["edge_r"] is None
+        text = option_text(plan)
+        assert text.startswith(f"[Practice] NIFTY {side}") and "risk ₹" in text and "practice" in text
+    with pytest.raises(ValueError):
+        option_inputs(nifty, "XX")
+    for symbol in ("SBIN", "INFY"):
+        engine = rt.scanner.engines[symbol]
+        try:
+            inputs = option_inputs(engine)
+        except NoPlan as exc:
+            assert "no plan right now" in str(exc)
+            continue
+        assert inputs["grade"] in "ABC" and inputs["source"] == "the card's plan"
+        plan = price_inputs(rt.options, inputs, {symbol})
+        assert plan["edge_r"] is not None and all("ev_r" in c for c in plan["contracts"] if "cost_r" in c)
+        assert "measured edge" in option_text(plan)
+
+
+def test_option_text_without_quotes_or_target():
+    from obscan.options import option_text
+
+    plan = {"practice": False, "symbol": "X", "kind": "CE", "edge_r": None,
+            "levels": {"entry": 10.0, "stop": 9.0, "target": None, "source": "the card's plan"},
+            "contracts": [{"label": "X 10 CE", "expiry": "29 Dec", "expiry_today": True, "mid": 1.0, "spread": None,
+                           "lot": 100, "note": "No implied volatility from this price."}]}
+    text = option_text(plan)
+    assert "target none" in text and "EXPIRY TODAY" in text and "no bid/ask" in text and "No implied" in text
+
+
+def test_option_route_and_telegram_command():
+    import asyncio
+
+    from obscan.controller import ApiError, Controller
+    from obscan.telegram import OptionRequest, TelegramBot, TelegramClient
+    from tests.test_telegram import TOKEN, message
+
+    rt = sim_runtime()
+    controller = Controller()
+    controller.runtime = rt
+
+    async def body():
+        plan = await controller.dispatch("GET", "/api/option/NIFTY?side=PE")
+        assert plan["kind"] == "PE" and plan["contracts"]
+        codes = []
+        for path in ("/api/option/NOPE", "/api/option/NIFTY?side=XX"):
+            with pytest.raises(ApiError) as info:
+                await controller.dispatch("GET", path)
+            codes.append(info.value.status)
+        bot = TelegramBot(TelegramClient(TOKEN, FakeHttp()), "4242", lambda: rt)
+        request = bot.handle_update(message("/option nifty ce"))
+        assert isinstance(request, OptionRequest)
+        reply = await request.answer()
+        assert reply.startswith("[Practice] NIFTY CE")
+        assert bot.handle_update(message("/option")) == "Usage: /option SYMBOL [CE|PE]"
+        assert "not on the watchlist" in bot.handle_update(message("/option ZZZ"))
+        assert bot.handle_update(message("/option NIFTY XX")) == "side must be CE or PE"
+        rt.options = OptionDesk("upstox", FakeHttp({}), token="T", clock=lambda: NOW)
+        broken = await bot.handle_update(message("/option NIFTY")).answer()
+        assert broken.startswith("Option quotes unavailable")
+        idle = TelegramBot(TelegramClient(TOKEN, FakeHttp()), "4242", lambda: None)
+        assert idle.handle_update(message("/option NIFTY")) == "Starting..."
+        return codes
+
+    assert asyncio.run(body()) == [404, 400]

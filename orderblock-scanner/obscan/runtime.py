@@ -21,6 +21,8 @@ from .drivers import snapshot as drivers_snapshot
 from .engine import Scanner
 from .feeds.base import Feed, FeedEvent
 from .insights import Setup, build_setup
+from .journal import Journal, PlanTracker, record
+from .linkage import flip_map, impact_text, plan_impact
 from .models import (
     Bar,
     BarClosed,
@@ -31,6 +33,8 @@ from .models import (
     Tick,
     ZoneEvent,
 )
+from .options import OptionDesk
+from .priority import Classifier, Router
 from .pulse import snapshot
 from .serialize import (
     alert_for,
@@ -38,6 +42,7 @@ from .serialize import (
     overview_row,
     structure_payload,
 )
+from .timeutil import in_session
 
 log = logging.getLogger(__name__)
 TICK_PUSH_SEC = 0.25
@@ -45,6 +50,8 @@ PULSE_PUSH_SEC = 1.0
 PATHS_PUSH_SEC = 15.0
 CLIENT_QUEUE = 2000
 WARMUP_YIELD_EVERY = 2000
+STALE_SEC = 120  # no price for this long during market hours: the tile says so
+PRACTICE_FEEDS = ("simulated", "replay")
 
 AlertSink = Callable[[dict[str, Any]], None]
 
@@ -101,7 +108,8 @@ class IdleFeed:
 
 class Runtime:
     def __init__(self, feed: Feed, cfg: ScannerConfig, alert_score: int, hub: Hub | None = None,
-                 sinks: list[AlertSink] | None = None) -> None:
+                 sinks: list[AlertSink] | None = None, routers: dict[str, Router] | None = None,
+                 journal: Journal | None = None) -> None:
         self.feed = feed
         self.scanner = Scanner(feed.symbols, cfg)
         self.alert_score = alert_score
@@ -116,6 +124,13 @@ class Runtime:
         self._latest_tick_ts = 0
         self.setups: dict[str, Setup] = {}
         self.prices = PriceBook()  # every instrument the feed sends, for the index drivers
+        self.routers = routers if routers is not None else {}  # channel -> gate ("phone", "telegram")
+        self.journal = journal
+        self.classifier = Classifier()
+        self.tracker = PlanTracker(journal, close_min=cfg.session_close_min)
+        self.practice = feed.name in PRACTICE_FEEDS
+        self.options: OptionDesk | None = None  # set by the controller (it knows the broker login)
+        self.risk_per_trade = 0.0
 
     async def run(self) -> None:
         try:
@@ -127,6 +142,9 @@ class Runtime:
                 if n % WARMUP_YIELD_EVERY == 0:
                     await asyncio.sleep(0)
             self.status = "live"
+            if self.journal is not None:
+                self.journal.write("session", self.exchange_now(), feed=self.feed.name,
+                                   symbols=len(self.scanner.symbols), practice=self.practice)
             clock = asyncio.create_task(self._wall_clock()) if self.feed.needs_wall_clock else None
             try:
                 async for event in self.feed.stream():
@@ -160,6 +178,9 @@ class Runtime:
     def _route(self, ev: object) -> None:
         if isinstance(ev, BarClosed):
             b = ev.bar
+            if b.tf == 1:
+                for outcome in self.tracker.on_bar(b):
+                    self.hub.broadcast({"type": "outcome", "outcome": outcome})
             self._tick_dirty.add(b.symbol)
             if b.tf in self.scanner.cfg.timeframes:
                 self.hub.broadcast({"type": "bar", "symbol": b.symbol, "tf": b.tf, "bar": bar_dict(b)})
@@ -169,7 +190,10 @@ class Runtime:
             self._structure_dirty.add(symbol)
         alert = alert_for(ev, self.alert_score)
         if alert:
-            alert = self._with_plan(alert)
+            alert = self._routed(self.classifier.tag(self._with_plan(alert)))
+            self.tracker.watch(alert)
+            if self.journal is not None:
+                self.journal.write("alert", alert["ts"], alert)
             self.alerts.append(alert)
             self.hub.broadcast({"type": "alert", "alert": alert})
             for sink in self.sinks:
@@ -191,7 +215,23 @@ class Runtime:
             return alert
         target = f", target {setup.targets[0]:.2f} (1:{setup.rr:.1f})" if setup.targets and setup.rr else ""
         plan = f"Grade {setup.grade} · stop {setup.stop:.2f}{target}"
-        return {**alert, "grade": setup.grade, "plan": plan}
+        entry = setup.entry if setup.entry is not None else engine.last_price
+        first = setup.targets[0] if setup.targets else None
+        impact = plan_impact(engine.symbol, entry, setup.stop, first) if entry is not None else []
+        if impact:
+            plan = f"{plan}\nIndex: {impact_text(impact)}"
+        return {**alert, "grade": setup.grade, "plan": plan, "entry": entry, "stop": setup.stop,
+                "target": first, "impact": impact}
+
+    def _routed(self, alert: dict[str, Any]) -> dict[str, Any]:
+        """Each channel's decision rides on the alert, so every screen can say why it did or did not buzz."""
+        route = {name: router.decide(alert).as_dict() for name, router in self.routers.items()}
+        return {**alert, "route": route, "practice": self.practice}
+
+    def record(self) -> dict[str, Any]:
+        """The live record: every finished plan alert in the journal (or this session without one)."""
+        outcomes = self.journal.rows("outcome") if self.journal is not None else self.tracker.results
+        return {"record": record(outcomes), "open": self.tracker.pending()}
 
     async def _wall_clock(self) -> None:
         """Close bars on time for quiet symbols. The clock follows exchange timestamps, so a
@@ -230,9 +270,21 @@ class Runtime:
         drivers, places = drivers_snapshot(self.prices)
         body = snapshot(self.scanner, self.refresh_setups(), with_paths)
         watched = self.scanner.engines
+        now = self.exchange_now()
+        cfg = self.scanner.cfg
+        open_now = self._latest_tick_ts > 0 and in_session(int(now), cfg.session_open_min, cfg.session_close_min)
+        for t in (*body["tiles"], *body["indices"]):
+            last = watched[t["symbol"]].last_ts if t["symbol"] in watched else None
+            t["age"] = int(now - last) if last else None
+            t["stale"] = bool(open_now and (last is None or now - last > STALE_SEC))
         for t in body["tiles"]:
             t["in_index"] = places.get(t["symbol"], [])
+            setup = self.setups.get(t["symbol"])
+            if setup is not None and setup.entry is not None and setup.stop is not None:
+                first = setup.targets[0] if setup.targets else None
+                t["impact"] = plan_impact(t["symbol"], setup.entry, setup.stop, first)
         for t in body["indices"]:
+            t["flip"] = flip_map(t["symbol"], self.prices, self.setups)
             d = drivers.get(t["symbol"])
             if d is not None:
                 for window in ("day", "15m"):
@@ -240,7 +292,9 @@ class Runtime:
                         row["watched"] = row["symbol"] in watched
             t["drivers"] = d
             t["moves_with"] = [{"index": i, "corr": c} for i, c in moves_with(t["symbol"])]
-        return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error, **body}
+        stale = sum(1 for t in body["tiles"] if t["stale"])
+        return {"type": "pulse", "status": self.status, "error": self.error, "feed_error": self.feed_error,
+                "stale": stale, "practice": self.practice, **body}
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes
@@ -271,7 +325,8 @@ class Runtime:
 
     def meta(self) -> dict[str, Any]:
         cfg = self.scanner.cfg
-        return {"feed": self.feed.name, "simulated": self.feed.name == "simulated", "status": self.status,
+        return {"feed": self.feed.name, "simulated": self.feed.name == "simulated", "practice": self.practice,
+                "status": self.status, "stale_sec": STALE_SEC,
                 "error": self.error, "feed_error": self.feed_error, "symbols": self.scanner.symbols,
                 "timeframes": list(cfg.timeframes), "alert_score": self.alert_score,
                 "weights": cfg.weights.as_dict()}

@@ -11,6 +11,14 @@ on a year of real NSE data.
 
 > The screenshots show **practice (simulated)** data. Nothing here is investment advice.
 
+> **Read this first.** On 102 stocks the grade was never tuned on, a grade-A plan taken the way the app
+> alerts you (entry at the close of the minute that touched the zone) made **+0.12R ± 0.04 per trade on the
+> underlying, before costs**. That edge is gone at about **2 basis points** of round-trip cost. On these
+> stops, a liquid stock option's spread and charges cost **0.14-0.43R** per trade. So on paper **no grade pays
+> for itself in options**. The app now prints that sum next to every option it suggests, records every
+> alert and its outcome, and marks practice data. It has not been run live yet. `obscan record` (or the
+> record strip in the Priority tab) is how you find out what it does on your own screen.
+
 ## What you see
 
 **The market screen** answers "where is the action?" in one glance, live:
@@ -28,9 +36,12 @@ on a year of real NSE data.
   today's spread. The 13:00-15:30 band is marked because it is where
   zone trades did best in the backtest (see *Setup grade*). Tap a line to open that stock.
 - **Setups now**: the stocks with an A or B setup that are in or near their zone, with entry, stop and target.
+  Only A held up on stocks the grade was not built on; B is listed for context.
 - **Tiles** for every stock, sortable by strongest, best setup or weakest: price, % change, sparkline,
   grade, and state (*in zone*, *near zone*, *extended*, *caution*...). Tiles glide to their new place when the
   ranking changes, but stay put while you are touching or scrolling, so a tap always lands on the stock you meant.
+  Only a grade-A tile glows. A tile that has had no price for two minutes during market hours fades and says
+  how old its price is; the header counts them.
 
 **The decision card** (tap any stock; on a phone it slides up from the bottom):
 
@@ -42,9 +53,18 @@ on a year of real NSE data.
 - *Open chart with plan* draws entry, stop and targets on the candlestick chart.
 - If the stock is in an index, its weight there and how many points it added or took away today, e.g.
   *"Weight in BANKNIFTY 19.4% · NIFTY 11.1% · −38.2 pts to BANKNIFTY today"*.
+- **Index impact of the plan**: what the stock reaching its target or stop would do to each index it is in, in
+  points, e.g. *"NIFTY +6.1 pts at target, −2.3 at stop"* (see *Stock to index*).
+- **In options**: the nearest-to-the-money and one-out contracts, priced at the plan's entry, stop and target,
+  with spread, risk per lot, costs in R and the grade's measured edge minus those costs (see *Option overlay*).
 
-**Insights** is the alert feed. A zone-touch alert carries its grade and plan
-("Grade A · stop 787.64, target 794.20 (1:2.7)"), on screen, as a phone notification and on Telegram.
+**The index card** adds **What it takes**: for each heavyweight, how far it alone would have to move to shift the
+index by a set number of points, and whether it is sitting at a zone that could support or cap it.
+
+**Priority** (the side panel; a tab on the phone) is the alert feed, sorted by what matters:
+critical and high first, each with why it got that tier and whether it was sent to the phone, desktop or
+Telegram (or held back, and why). *All* shows everything. Each row has *Seen*, *Snooze 1h* and *Mute today*.
+A strip at the top shows the app's own record: how its plan alerts actually ended, by grade.
 
 ## Ways to run it
 
@@ -52,10 +72,11 @@ on a year of real NSE data.
 |-------|-----------------|--------|
 | **Android app** (`android/`) | Everything on the phone: the scanner runs in a background service, the screen is the same UI as the desktop. No PC or server. | Phone notifications, plus Telegram if enabled |
 | **Telegram bot** | Inside the Android app, or headless with `obscan bot` (on a PC, a server, or the phone itself under Termux) | Telegram messages; commands like `/picks`, `/near` and `/zones SBIN` |
-| **Desktop browser** | `obscan serve` on your PC, UI at `http://127.0.0.1:8000` | Browser notifications |
+| **Desktop browser** | `obscan serve` on your PC, UI at `http://127.0.0.1:8000` | Browser notifications (turn on in Settings) |
 
 All three use the same Python engine and the same settings, and they support **Upstox** and
-**Zerodha Kite** for live data. The simulator works with no account at all.
+**Zerodha Kite** for live data. The simulator works with no account at all. Every alert goes through the same
+priority rules (see *Priority updates*), so by default only critical and high alerts make a sound anywhere.
 
 ## Android app
 
@@ -92,9 +113,10 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings and broker tokens are stored in app-private storage with backups
 switched off.
 
-**Status.** Version 0.5.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.6.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
-market screen, then leaves the app (the scanner keeps running). Two parts are tested: the login-redirect detection (JVM unit tests), and the
+market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
+the rest arrive silently. Two parts are tested: the login-redirect detection (JVM unit tests), and the
 bundled Python engine, which runs without any web framework exactly as packaged. The app has **not** been
 run on a phone or emulator yet, so expect small fixes on first launch. It is signed with a debug key: fine
 for installing yourself, not for publishing. An update installs over the old app only if it was built with
@@ -134,10 +156,11 @@ been run against a live account yet.
    On the command line: `obscan config set telegram.bot_token` (prompts, hidden), then `obscan telegram-detect`,
    then `obscan config set telegram.chat_id=<id> telegram.enabled=true`.
 
-Alerts are batched every few seconds. You get zone events at or above your score (with the grade and
-plan when the zone is the stock's entry zone), sweeps of major levels, and PDH/PDL breakouts; minor
-BOS/CHoCH events are left out. Zone touches on an **index** never send a notification (they lost money in the
-backtest); index sweeps and PDH/PDL breakouts still do. The bot answers only your chat id.
+Alerts are batched every few seconds and pass the priority rules first (see *Priority updates*). Telegram has
+its own level (default *high and up*), so the chat gets grade-A plan touches, stops on grade-A plans and major
+index sweeps and breakouts, not every zone event. Zone touches on an **index** are always *low* (they lost
+money in the backtest). Alerts from the simulator or a replay start with **[Practice]**. The bot answers only
+your chat id.
 
 | Command | |
 |---|---|
@@ -146,8 +169,13 @@ backtest); index sweeps and PDH/PDL breakouts still do. The bot answers only you
 | `/status` | feed state and any problem (e.g. expired login) |
 | `/near` | symbols trading in or near a zone |
 | `/zones SBIN` | the nearest active zones for one symbol |
-| `/score 70` | only alert on zones scoring 70+ |
-| `/mute 30`, `/unmute` | pause alerts |
+| `/flip BANKNIFTY 100` | how far each heavyweight alone would have to move to shift the index 100 points, and which sit at a zone |
+| `/option SBIN`, `/option NIFTY PE` | the plan in option terms: contract, spread, risk per lot, costs in R, edge minus costs |
+| `/priority` | today's critical and high alerts |
+| `/digest` | alerts held back by the cooldown or the hourly cap |
+| `/level high` | which tiers reach this chat (critical, high, medium, low) |
+| `/record` | how the app's plan alerts have actually done, by grade |
+| `/mute 30`, `/mute SBIN 60`, `/unmute` | pause everything, or one symbol |
 
 **Telegram without the app.** `obscan bot` runs the scanner headless with Telegram as the only
 interface. To keep everything on the phone without the APK, run it in Termux:
@@ -161,7 +189,7 @@ cd orderblock-scanner
 pip install -e .[dev]          # Python 3.11+
 obscan serve                   # simulator until you log in to a broker → http://127.0.0.1:8000
 obscan login upstox            # daily; or use Settings in the UI
-pytest --cov                   # 122 tests, ~98% coverage
+pytest --cov                   # 229 tests, ~98% coverage
 ```
 
 Other feeds: `obscan serve --feed replay --csv RELIANCE=reliance_1m.csv` (1-minute
@@ -203,6 +231,41 @@ What that means:
 Check it on your own symbols: `obscan evaluate --dir data --rr 2`. The control `obscan evaluate --profile random_walk`
 must show no edge, and does (+0.001R ± 0.042).
 
+### Re-measured for 0.6.0: live timing, costs, stocks it never saw
+
+An outside review found three ways the numbers above flatter the app, and they were all fair:
+
+1. **The fill.** Entry at the exact zone edge assumes a limit order sitting there. The app alerts at the close of
+   the minute that touched the zone, so the honest entry is that close (`--entry close`).
+2. **The sample.** The grade was built on the same 16 stocks it was then scored on.
+3. **The error bars.** Touches on the same day move together, so standard errors are now clustered by day
+   (all ± in this section and in the tools' output).
+
+Rerun with `--entry close`, and on **102 other F&O stocks** (9.8 million one-minute bars, same 13 months, none of
+the original 16):
+
+| Test | Original 16 stocks | 102 held-out stocks |
+|---|---|---|
+| Every first touch, edge fill (the table above) | +0.075R ± 0.010 | |
+| Every first touch, **close fill** | +0.010R ± 0.010 (no edge) | +0.016R ± 0.005 |
+| **Plan touches** (the card names the touched zone; bias filter applies), close fill, 2R target: grade **A** | +0.247R ± 0.090 (n = 176) | **+0.121R ± 0.036** (n = 1,433) |
+| same, grade **B** | +0.109R | +0.009R (no edge) |
+| same, grade **C** | +0.024R | +0.032R |
+| Grade A with the card's own first target | +0.311R | +0.092R ± 0.044 |
+
+- **Grade A survives** on stocks it never saw, in both halves of the year (+0.111R and +0.134R), at about a third
+  less than in-sample. B does not, so B no longer interrupts you (see *Priority updates*).
+- **Everything else is roughly break-even at the live fill.** The plan's bias filter and entry-zone choice lift
+  plain touches from +0.013R to about +0.04R; the A rules do the rest.
+- **The zone score ranks nothing.** On held-out stocks the 70-100 score band is −0.010R, the worst of the four.
+- **Costs decide it.** Grade A's median stop is about 24 bps of price, so each basis point of round-trip cost
+  costs about 0.05R. Grade A breaks even at **2.0 bps** (1.5 with the card's target). At 5 bps every grade loses
+  (A −0.18 to −0.22R). Futures or cash can get near 2 bps; a stock option rarely does (see *Option overlay*).
+- Volume: about 0.055 grade-A plan touches per stock per day, roughly 2-3 a day on a 47-stock watch list.
+
+Reproduce: `obscan fetch` the stocks, then `obscan evaluate --dir data --entry close` and
+`obscan calibrate --dir data --live [--target card] [--cost-bps 2] [--json touches.json]`.
+
 ## Setup grade: what the A/B/C means
 
 The 0-100 zone score above didn't separate good trades from bad ones. So the grade was built from the
@@ -235,7 +298,8 @@ Mornings were the surprise: touches between 10:00 and 12:00 had about **zero** e
 | B | +0.061R ± 0.019 (n = 4,437) | +0.068R ± 0.019 (n = 4,398) | about 49% |
 | C | +0.023R ± 0.025 (n = 2,462) | +0.018R ± 0.024 (n = 2,821) | about 28% |
 
-So an A is worth roughly 0.16R per trade on the underlying, against 0.02R for a C. That is still small;
+That was the study at the edge fill. At the live fill on 102 held-out stocks (see *Re-measured* above) an A is
+worth about **+0.12R**, a B nothing and a C +0.03R, all before costs. That is still small;
 costs, slippage and option decay come out of it. Rerun it on your own data with
 `obscan calibrate --dir data` (per-check table plus the grade table, split by half; about 50 seconds for a
 year of 16 stocks on a laptop).
@@ -359,10 +423,78 @@ price and previous close only, with no history download and no zone detection. W
 is 50 extra instruments; all six baskets together are 89. Turn it off with *Index drivers* in Settings
 (`index_members`); the index cards then show only what your own watch list covers.
 
+## Priority updates
+
+Every alert gets a **tier** and a one-line reason, from fixed rules rather than a blended score:
+
+| Tier | What | Why it is there |
+|---|---|---|
+| **critical** | a grade-A plan touch: price reached the zone the card names | the only alert with a measured edge (+0.12R held out) |
+| **high** | the zone behind a grade-A plan broke (the stop went); a major sweep or PDH/PDL breakout on an index | something you would act on now |
+| **medium** | a grade-B plan touch; a major sweep or breakout on a stock with 5%+ weight in an index; an index CHoCH | worth a look, no tested edge |
+| **low** | everything else: grade C, zone events on indices, structure breaks, minor levels | context; kept in the list |
+
+Each channel (phone, desktop, Telegram) has a router that decides, in this order: below your **level**
+(default *high*; *core* symbols count one step louder, but never critical) → **muted** symbol → **snoozed** →
+**duplicate** within 5 minutes → **cooldown** per symbol (default 5 minutes) → **hourly cap** (default 10).
+Critical skips the cooldown and the cap. Anything held back stays in the Priority list with its reason and
+appears in `/digest`. Settings → Notifications holds the levels, core and muted symbols, cooldown, cap and the
+desktop-notification switch. The badge counts only critical and high.
+
+## Stock to index: what a move means for the index
+
+Because an index is Σ kᵢ·Pᵢ (see *Index drivers*), a stock's plan converts exactly into index points:
+`k × (target − entry)` and `k × (stop − entry)`. Alerts, cards and tiles show this for each index where the stock
+has at least 1% weight. The reverse, on the index card and `/flip`: for a target move of N points (default about
+0.25% of the index), how far each of the eight heaviest members alone would have to move, and which of them are
+in or near a zone that could support or cap that move.
+
+Two things the review asked for were left out on purpose. **Breadth as a gate**: the pre-registered test
+(see *Index drivers*) found breadth and concentration do not predict the next index move, so it is shown, not
+used to block alerts. **Lead-lag** ("stock X leads the index by N minutes"): the index is computed from its
+members in real time, so a member can only appear to lead through stale quotes; any lag found would be a data
+artefact.
+
+## Option overlay
+
+`/option SBIN`, `/api/option/SBIN` and the card's *In options* section turn the plan into option terms with live
+quotes (Upstox or Kite; simulated quotes in practice mode, clearly marked). For the nearest-to-the-money and one-out
+contract on the nearest expiry (flagged when it expires today): implied volatility from the mid price (Black-Scholes, 6.5% rate),
+premium at the plan's entry, stop and target, **spread**, exchange **charges** (brokerage ₹20 an order, STT
+0.1% on the sell side, exchange 0.0355%, GST 18%, stamp 0.003%), **risk per lot**, **costs in R**, reward/risk
+after costs, delta, time decay per day, lots for your *risk per trade*, and **the grade's measured edge minus the
+costs**. Indices have no plan, so for an index the overlay uses the nearest support or resistance zone as the
+stop (or 0.3%) and the next one as the target, and says these are levels, not a tested signal.
+
+Example: RELIANCE ATM call with a 0.28% stop. Costs are 0.14R at a ₹0.20 spread, 0.23R at ₹0.50 and 0.43R at
+₹1.50. Grade A's edge is 0.12R. The card prints that subtraction every time.
+
+## Journal and your own record
+
+Every alert (with its tier, plan and where it was sent), every outcome and every settings change (the key
+names, never the values) is written to `~/.obscan/journal/YYYY-MM-DD.jsonl` (file mode 600, kept 365 days).
+Each plan alert is followed live: stop first, then target (2R unless the plan has one), else closed at the
+lesser of 120 minutes and 15:25 at the last price. `obscan record [--cost-bps 2]`, `/record`, `GET /api/record` and the
+record strip show win rate, average R and a day-clustered error by grade, with a warning until there are 30 trades.
+After a few weeks of live use this is the number to trust over any backtest here.
+
+## Health, data age and practice mode
+
+- **Practice mode**: on the simulator or a CSV replay, every alert says **[Practice]** and the header says so.
+- **Data age**: each tile knows when its last price arrived; older than two minutes in market hours, it is
+  marked stale. `GET /api/health` lists the feed, its last error, stale symbols, open plans, the journal folder
+  and each channel's level.
+- **Not done**: broker tokens on Android are in app-private storage with backups off, but not yet wrapped in the
+  Android Keystore. Missing bars after a reconnect are not backfilled (injecting late bars into a live aggregator
+  can reorder events); the stale marker shows the gap instead. There is no earnings/RBI calendar and no F&O ban
+  list (no reliable free source), and no market-regime switch (it would be an untested rule).
+
 ## How detection works
 
 All logic is **causal**: a detector only reads bars that have already closed. `tests/test_causality.py`
-checks this: a run on any prefix of the data reproduces the full run's events exactly.
+checks this: a run on any prefix of the data reproduces the full run's events exactly, the card built at time t
+from all the data equals the card built from only the bars before t, and the live calibration's graded touches
+on earlier days don't change when later days are added.
 
 1. **Bars.** Ticks become 1-minute bars, and those become 5m/15m bars anchored to 09:15. Higher-timeframe
    bars are only used once closed. Buy/sell volume per tick comes from the quote rule (trade at ask = buy),
@@ -386,9 +518,12 @@ checks this: a run on any prefix of the data reproduces the full run's events ex
   bought option through theta and IV crush. Prefer zones that react fast, or structures that don't bleed.
 - The zone panel shows the distance from price to the invalidation level. Multiply by your option's delta
   to estimate the premium at risk before entering.
-- Option chain / OI confluence is **not** implemented yet. That includes the "long build-up / short covering"
-  tags order-block.com shows: they need futures open-interest subscriptions on both brokers.
-- Grades come from trades on the underlying, before costs. A grade-A setup can still lose on the option.
+- Option **prices and costs** are now shown (see *Option overlay*). OI confluence is **not**: that includes the
+  "long build-up / short covering" tags order-block.com shows, which need futures open-interest subscriptions on
+  both brokers.
+- Grades come from trades on the underlying, before costs. Grade A breaks even at about 2 bps; typical option
+  costs on these stops are 0.14-0.43R, more than grade A's +0.12R. A grade-A setup is expected to lose on the
+  option unless the spread is very tight and the move fast.
 - Index options: the app gives indices no trade plan (see *Indices*), and the index drivers explain a move
   rather than forecast the next one (see *Index drivers*). Their weekly expiries also make time decay
   much faster near expiry, which no grade here accounts for.
@@ -406,8 +541,8 @@ on the same data mostly finds luck. It could come back as a separate tab with wa
 ```
 obscan/
   bars.py structure.py orderblocks.py liquidity.py zones.py scoring.py engine.py   detection (causal)
-  evaluate.py        edge test vs random entries
-  calibrate.py       which checks separate winning touches, by half; grade table
+  evaluate.py        edge test vs random entries; edge or close fill, costs, day-clustered errors
+  calibrate.py       which checks separate winning touches, by half; grade table; --live plan touches
   session.py         day open/high/low, VWAP, path from the open
   insights.py        per-stock setup: bias, entry zone, stop, targets, checks, grade, plain-English action
   pulse.py sectors.py  market snapshot: ranked tiles, indices, breadth, sectors, picks, since-open paths
@@ -415,7 +550,11 @@ obscan/
   drivers.py         index drivers: points by stock and sector, weighted breadth, concentration, correlations
   index_weights.py   `obscan weights`: fits each index's share counts (NNLS, pure Python)
   index_members.py   the fitted baskets (generated)
-  runtime.py         feed -> engine loop, alert fan-out (no web framework)
+  priority.py        alert tiers and per-channel routing: level, mute, snooze, dedupe, cooldown, hourly cap
+  linkage.py         plan -> index points, and the reverse "what it takes" map
+  options.py         option overlay: contracts, quotes, Black-Scholes IV, charges, costs in R
+  journal.py         daily JSONL journal, live plan tracking, `obscan record`
+  runtime.py         feed -> engine loop, alert fan-out, staleness (no web framework)
   controller.py      owns the runtime, restarts on settings change, API routes shared by desktop and phone
   settings.py live.py  saved settings, token expiry, broker login
   telegram.py        bot: batched alerts + commands (long polling, no webhook)

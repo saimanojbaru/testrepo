@@ -203,6 +203,7 @@ body.warming .tiles:empty::before, body.warming .picks:empty::before { content: 
 .l-mark.now::before { width: 12px; height: 12px; left: calc(50% - 6px); border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 0 4px rgba(240,180,41,.2); }
 .l-mark.now b { color: var(--accent); }
+.l-mark.l-text::before { content: none; }
 .c-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .cell { background: #10151c; border-radius: 8px; padding: 6px 8px; }
 .cell small { display: block; font-size: 10px; letter-spacing: .4px; text-transform: uppercase; }
@@ -227,8 +228,44 @@ body.warming .tiles:empty::before, body.warming .picks:empty::before { content: 
 .alerts { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 12px; }
 .alert { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 7px 9px; border-radius: 9px;
   background: var(--panel2); border-left: 3px solid transparent; animation: rise .35s var(--ease); }
-.alert.high { border-left-color: var(--accent); } .alert.medium { border-left-color: var(--info); }
-.alert.info { color: var(--muted); }
+.alert.tier-critical { border-left-color: var(--bear); } .alert.tier-high { border-left-color: var(--accent); }
+.alert.tier-medium { border-left-color: var(--info); } .alert.tier-low { color: var(--muted); }
+.alert.seen { opacity: .55; }
+.a-main { display: flex; flex-direction: column; gap: 2px; text-align: left; background: none; border: none;
+  padding: 0; color: inherit; font: inherit; }
+.a-why { font-size: 11px; color: var(--muted); }
+.a-act { display: flex; gap: 6px; margin-top: 4px; }
+.a-act button { font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); }
+.tier { font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; }
+.tier.t-critical { background: rgba(239,83,80,.2); color: var(--bear); }
+.tier.t-high { background: rgba(240,180,41,.18); color: var(--accent); }
+.tier.t-medium { background: rgba(91,156,245,.15); color: var(--info); }
+.tier.t-low { color: var(--muted); border: 1px solid var(--line); }
+.feed-head .seg { margin-left: auto; }
+.record { margin: 4px 8px; padding: 7px 9px; border-radius: 9px; background: var(--panel2); font-size: 12px;
+  display: flex; flex-direction: column; gap: 3px; }
+.record:empty { display: none; }
+.r-head { font-weight: 600; } .r-head small { font-weight: 400; color: var(--muted); }
+.r-rows { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.record small.ok { color: var(--bull); }
+.tile.stale { opacity: .5; }
+.tile.stale .t-price::after { content: " · stale"; font-size: 10px; color: var(--bear); }
+/* option overlay and index reverse map on the card */
+.opt { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column;
+  gap: 6px; }
+.opt-head { display: flex; align-items: center; gap: 8px; }
+.opt-head .seg, .opt-head button.small { margin-left: auto; }
+button.small { font-size: 12px; padding: 3px 10px; border-radius: 7px; }
+.opt-row { background: #0f131a; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; font-size: 12px; }
+.opt-row .wide { grid-column: 1 / -1; }
+.opt-row small { color: var(--muted); display: block; font-size: 10px; }
+.opt-ev { font-weight: 700; } .opt-ev.neg { color: var(--bear); } .opt-ev.pos { color: var(--bull); }
+.flip ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.flip li { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
+.flip li b { min-width: 86px; } .flip li .zone-tag { margin-left: auto; font-size: 11px; }
+.flip li .zone-tag.support { color: var(--bull); } .flip li .zone-tag.cap { color: var(--bear); }
 .a-top { display: flex; gap: 6px; align-items: center; }
 .a-top .t { margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .a-text { font-size: 12px; }

@@ -1,5 +1,5 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
-import { renderCard } from "./card.js";
+import { renderCard, setWatched } from "./card.js";
 import { tweenNumber } from "./fx.js";
 import { MarketView, esc, fmtPx } from "./market.js";
 import { wireSettings } from "./settings.js";
@@ -8,12 +8,24 @@ import { api, isNative, subscribe } from "./transport.js";
 
 const PHONE = window.matchMedia("(max-width: 900px)");
 const SESSION_OPEN_MIN = 9 * 60 + 15;
+const SESSION_CLOSE_MIN = 15 * 60 + 30;
 const SWIPE_CLOSE_PX = 80;
+const LOUD = new Set(["critical", "high"]);
+const TIER_LABEL = { critical: "CRITICAL", high: "HIGH", medium: "MEDIUM", low: "LOW" };
+const SEEN_KEY = "obscan.seen";
 
 const state = {
   meta: null, tf: 5, selected: null, frames: null, price: null, alerts: [], unseen: 0,
-  tiles: {}, count: 0, sheetOpen: false,
+  tiles: {}, count: 0, sheetOpen: false, filter: "priority", seen: loadSeen(), lastTs: 0,
 };
+
+function loadSeen() {
+  try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]")); } catch { return new Set(); }
+}
+function saveSeen() {
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify([...state.seen].slice(-500))); } catch { /* private mode */ }
+}
+const alertKey = (a) => `${a.ts}|${a.symbol}|${a.kind}|${a.zone_id || ""}`;
 
 const $ = (id) => document.getElementById(id);
 const istClock = (t) => new Date((t + IST_OFFSET) * 1000).toISOString().slice(11, 19);
@@ -135,14 +147,43 @@ function buildTfSeg(timeframes) {
   $("tfSeg").innerHTML = timeframes.map((tf) => `<button type="button" data-tf="${tf}" class="${tf === state.tf ? "on" : ""}">${tf}m</button>`).join("");
 }
 
-// ----- alerts --------------------------------------------------------------------------------
+// ----- alerts: priority tiers, why it did or did not buzz, seen / snooze ---------------------
+function routeText(a) {
+  const parts = [];
+  for (const [channel, d] of Object.entries(a.route || {})) {
+    const name = channel === "phone" ? (isNative ? "phone" : "desktop") : channel;
+    parts.push(d.send ? `${name}: sent` : `${name}: held (${d.reason})`);
+  }
+  return parts.join(" · ");
+}
+
+function alertRow(a) {
+  const tier = a.tier || "low";
+  const key = alertKey(a);
+  const seen = state.seen.has(key);
+  const loud = LOUD.has(tier);
+  return `
+    <div class="alert tier-${esc(tier)}${seen ? " seen" : ""}">
+      <button class="a-main" type="button" data-symbol="${esc(a.symbol)}">
+        <span class="a-top"><span class="tier t-${esc(tier)}">${TIER_LABEL[tier] || esc(tier)}</span>
+          <b class="${a.direction === "bull" ? "up" : "down"}">${esc(a.symbol)}</b>
+          ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}<span class="t">${esc(a.time)}</span></span>
+        <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
+        <span class="a-why">${esc(a.why || "")}${a.route ? ` · ${esc(routeText(a))}` : ""}</span>
+      </button>
+      ${loud ? `<div class="a-act">
+        ${seen ? "" : `<button type="button" data-seen="${esc(key)}">Seen</button>`}
+        <button type="button" data-snooze="${esc(a.symbol)}" data-min="60">Snooze 1h</button>
+        <button type="button" data-snooze="${esc(a.symbol)}" data-min="today">Mute today</button></div>` : ""}
+    </div>`;
+}
+
 function renderAlerts() {
-  $("alerts").innerHTML = state.alerts.slice(0, 120).map((a) => `
-    <button class="alert ${esc(a.severity)}" data-symbol="${esc(a.symbol)}">
-      <span class="a-top"><b class="${a.direction === "bull" ? "up" : "down"}">${esc(a.symbol)}</b>
-        ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}<span class="t">${esc(a.time)}</span></span>
-      <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
-    </button>`).join("") || '<div class="empty">No alerts yet. Zone touches, sweeps and breakouts land here with their plan.</div>';
+  const list = state.filter === "priority" ? state.alerts.filter((a) => LOUD.has(a.tier)) : state.alerts;
+  const empty = state.filter === "priority"
+    ? "Nothing critical or high yet. Critical means a grade-A plan's zone was touched; All shows every alert."
+    : "No alerts yet. Zone touches, sweeps and breakouts land here with their plan and priority.";
+  $("alerts").innerHTML = list.slice(0, 120).map(alertRow).join("") || `<div class="empty">${empty}</div>`;
 }
 
 function paintAlertBadge() {
@@ -151,22 +192,69 @@ function paintAlertBadge() {
   badge.textContent = state.unseen > 9 ? "9+" : String(state.unseen);
 }
 
+function notifyDesktop(a) {
+  if (isNative || !("Notification" in window) || Notification.permission !== "granted") return;
+  if (!a.route?.phone?.send) return;
+  const title = `${a.practice ? "[Practice] " : ""}${TIER_LABEL[a.tier] || ""} ${a.symbol}`;
+  const note = new Notification(title, { body: a.plan ? `${a.text}\n${a.plan}` : a.text, tag: alertKey(a) });
+  note.onclick = () => { window.focus(); select(a.symbol, true); };
+}
+
 function onAlert(alert) {
   state.alerts.unshift(alert);
   state.alerts.length = Math.min(state.alerts.length, 300);
-  if (document.body.dataset.view !== "side" && alert.severity === "high") state.unseen += 1;
+  if (document.body.dataset.view !== "side" && LOUD.has(alert.tier)) state.unseen += 1;
   paintAlertBadge();
   renderAlerts();
+  notifyDesktop(alert);
+}
+
+function minutesToClose() {
+  const istMin = Math.floor(((state.lastTs || Date.now() / 1000) + IST_OFFSET) % 86400 / 60);
+  return Math.max(60, SESSION_CLOSE_MIN - istMin);
+}
+
+async function snooze(symbol, minutes) {
+  const res = await api("POST", "/api/notify/snooze", { symbol, minutes });
+  $("record").dataset.msg = res.ok ? `${symbol} will not buzz for ${minutes} min.` : "Could not snooze.";
+  paintRecord();
+  setTimeout(() => { $("record").dataset.msg = ""; paintRecord(); }, 6000);
+}
+
+// ----- live record: how plan alerts actually did -------------------------------------------------
+let lastRecord = null;
+async function loadRecord() {
+  const res = await api("GET", "/api/record");
+  if (res.ok) { lastRecord = res.body; paintRecord(); }
+}
+
+function paintRecord() {
+  const host = $("record");
+  const msg = host.dataset.msg ? `<small class="ok">${esc(host.dataset.msg)}</small>` : "";
+  const rec = lastRecord?.record || {};
+  const open = lastRecord?.open || 0;
+  const cell = (g) => {
+    const r = rec[g];
+    return r ? `<span><b>${g === "all" ? "All" : `Grade ${g}`}</b> n=${r.n} · ${Math.round(r.win * 100)}% win · `
+      + `<b class="${r.avg_r >= 0 ? "up" : "down"}">${r.avg_r >= 0 ? "+" : ""}${r.avg_r.toFixed(2)}R</b> ±${r.se.toFixed(2)}</span>` : "";
+  };
+  const rows = ["A", "B", "C", "all"].map(cell).filter(Boolean).join("");
+  const n = rec.all?.n || 0;
+  const verdict = n === 0 ? "No plan alert has finished yet; this fills in as the app runs in market hours."
+    : n < 30 ? `Too few to judge (${n}); 30+ before trusting the average.` : "";
+  host.innerHTML = `<div class="r-head">Live record <small>plan alerts, entry at the alert, before costs`
+    + `${open ? ` · ${open} open` : ""}</small></div>${rows ? `<div class="r-rows">${rows}</div>` : ""}`
+    + `${verdict ? `<small class="note">${verdict}</small>` : ""}${msg}`;
 }
 
 // ----- live messages ---------------------------------------------------------------------------
-function setBadge(meta, status, error, feedError) {
+function setBadge(meta, status, error, feedError, stale = 0) {
   const badge = $("feedBadge");
-  const label = meta?.simulated ? "PRACTICE DATA" : (meta?.feed || "").toUpperCase();
-  const problem = error || feedError;
+  const label = meta?.practice ? "PRACTICE DATA" : (meta?.feed || "").toUpperCase();
+  const problem = error || feedError || (stale ? `${stale} stale price${stale > 1 ? "s" : ""}` : "");
   badge.textContent = problem ? `${label} · ${problem}` : status === "live" ? label : `${label} · ${status}`;
   badge.title = badge.textContent;
-  badge.className = `badge ${problem ? "error" : meta?.simulated ? "sim" : status === "live" ? "live" : ""}`;
+  badge.className = `badge ${problem ? "error" : meta?.practice ? "sim" : status === "live" ? "live" : ""}`;
 }
 
 function applyMeta(meta) {
@@ -186,10 +274,11 @@ function applyMeta(meta) {
 function onPulse(msg) {
   const indices = msg.indices || [];
   state.tiles = Object.fromEntries([...msg.tiles, ...indices].map((t) => [t.symbol, t]));
+  setWatched(Object.keys(state.tiles));
   state.count = msg.breadth.n;
   document.body.classList.toggle("warming", msg.status !== "live" && msg.status !== "ended");
-  setBadge(state.meta, msg.status, msg.error, msg.feed_error);
-  if (msg.ts) $("clock").textContent = istClock(msg.ts);
+  setBadge(state.meta, msg.status, msg.error, msg.feed_error, msg.stale || 0);
+  if (msg.ts) { $("clock").textContent = istClock(msg.ts); state.lastTs = msg.ts; }
   market.update(msg);
   if (msg.paths) since.paths = msg.paths;
   since.visible = market.visibleSet();
@@ -207,7 +296,11 @@ function handle(msg) {
       applyMeta(msg.meta);
       state.alerts = [...msg.alerts].reverse();
       renderAlerts();
+      loadRecord();
       if (state.selected) loadChart();
+      break;
+    case "outcome":
+      loadRecord();
       break;
     case "pulse":
       onPulse(msg);
@@ -262,7 +355,20 @@ function wireControls() {
     buildTfSeg(state.meta.timeframes);
     loadChart();
   });
-  $("alerts").addEventListener("click", (e) => select(e.target.closest("[data-symbol]")?.dataset.symbol, true));
+  $("alerts").addEventListener("click", (e) => {
+    const seen = e.target.closest("[data-seen]")?.dataset.seen;
+    if (seen) { state.seen.add(seen); saveSeen(); renderAlerts(); return; }
+    const sn = e.target.closest("[data-snooze]");
+    if (sn) { snooze(sn.dataset.snooze, sn.dataset.min === "today" ? minutesToClose() : Number(sn.dataset.min)); return; }
+    select(e.target.closest("[data-symbol]")?.dataset.symbol, true);
+  });
+  $("alertSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-filter]");
+    if (!b) return;
+    state.filter = b.dataset.filter;
+    $("alertSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    renderAlerts();
+  });
   wireSheet();
 }
 
@@ -280,6 +386,7 @@ async function init() {
   wireSettings();
   document.body.classList.toggle("native", isNative);
   renderAlerts();
+  paintRecord();
   subscribe(handle, (up) => $("connDot").classList.toggle("ok", up));
 }
 

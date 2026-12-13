@@ -19,8 +19,11 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .indices import canonical_index
+from .journal import record_text
+from .linkage import flip_map, flip_text
 from .net import BrokerError, Http, UrllibHttp
-from .sectors import is_index
+from .options import NoPlan, option_inputs, option_text, price_inputs
+from .priority import LEVELS, RANK, digest
 from .timeutil import fmt_ist
 
 if TYPE_CHECKING:
@@ -37,6 +40,8 @@ DEFAULT_MUTE_MIN = 60
 ZONES_SHOWN = 6
 COVERAGE_WARN = 0.9
 ARROW = {"bull": "▲", "bear": "▼"}
+TIER_MARK = {"critical": "‼️ ", "high": "❗ "}
+PRIORITY_SHOWN = 10
 
 
 def _index_line(indices: list[dict[str, Any]]) -> str:
@@ -76,8 +81,13 @@ HELP = (
     "/drivers [INDEX] [15m] - what is moving an index: points by stock and sector (default NIFTY, today)\n"
     "/near - symbols trading in or near a zone\n"
     "/zones SYMBOL - active zones for one symbol\n"
-    "/score N - only alert on zones scoring N or more\n"
-    "/mute [minutes] - pause alerts (default 60)\n"
+    "/flip [INDEX] [points] - how far each heavyweight would have to move to shift an index\n"
+    "/option SYMBOL [CE|PE] - the plan in option terms: contract, spread, risk per lot, costs in R\n"
+    "/priority - today's high and critical alerts\n"
+    "/digest - alerts held back by the cooldown or the hourly cap\n"
+    "/level [critical|high|medium|low] - which alerts reach this chat\n"
+    "/record - how the app's plan alerts have actually done, by grade\n"
+    "/mute [minutes] or /mute SYMBOL [minutes] - pause everything, or one symbol (default 60)\n"
     "/unmute - resume alerts"
 )
 
@@ -121,19 +131,32 @@ def detect_chats(client: TelegramClient) -> list[dict[str, str]]:
 
 
 def format_alert(alert: dict[str, Any]) -> str:
-    line = f"{ARROW.get(alert.get('direction', ''), '•')} {alert['time']} {alert['symbol']}: {alert['text']}"
+    practice = "[Practice] " if alert.get("practice") else ""
+    mark = TIER_MARK.get(str(alert.get("tier", "")), "")
+    line = (f"{practice}{mark}{ARROW.get(alert.get('direction', ''), '•')} {alert['time']} "
+            f"{alert['symbol']}: {alert['text']}")
     return f"{line}\n{alert['plan']}" if alert.get("plan") else line
 
 
-def wanted(alert: dict[str, Any], min_score: int) -> bool:
-    """Phone-worthy alerts only: zone events above the score bar, major sweeps, PDH/PDL breaks."""
-    kind = alert.get("kind", "")
-    if kind.startswith("zone_"):
-        # Zone trades lost money on indices in the backtest, so an index zone never buzzes the phone.
-        return not is_index(str(alert.get("symbol", ""))) and int(alert.get("score", 0)) >= min_score
-    if kind == "sweep":
-        return alert.get("severity") == "high"
-    return kind == "breakout"
+def routed_to(alert: dict[str, Any], channel: str) -> bool:
+    """True when that channel's priority router let the alert through."""
+    return bool((alert.get("route") or {}).get(channel, {}).get("send"))
+
+
+class OptionRequest:
+    """An /option reply that needs the network: priced in a worker thread, off the engine's loop."""
+
+    def __init__(self, rt: Runtime, inputs: dict[str, Any]) -> None:
+        self.rt, self.inputs = rt, inputs
+
+    async def answer(self) -> str:
+        assert self.rt.options is not None
+        try:
+            plan = await asyncio.to_thread(price_inputs, self.rt.options, self.inputs,
+                                           set(self.rt.scanner.symbols), self.rt.risk_per_trade)
+        except BrokerError as exc:
+            return f"Option quotes unavailable: {exc}"
+        return option_text(plan)
 
 
 class TelegramBot:
@@ -141,13 +164,11 @@ class TelegramBot:
         self,
         client: TelegramClient,
         chat_id: str,
-        min_score: int,
         runtime: Callable[[], Runtime | None],
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.client = client
         self.chat_id = str(chat_id).strip()
-        self.min_score = min_score
         self._runtime = runtime
         self._clock = clock
         self._pending: list[dict[str, Any]] = []
@@ -157,7 +178,7 @@ class TelegramBot:
 
     # ----- alerts ----------------------------------------------------------------------------
     def on_alert(self, alert: dict[str, Any]) -> None:
-        if self._clock() < self.muted_until or not wanted(alert, self.min_score):
+        if self._clock() < self.muted_until or not routed_to(alert, "telegram"):
             return
         self._pending.append(alert)
 
@@ -172,7 +193,7 @@ class TelegramBot:
         return text
 
     # ----- commands --------------------------------------------------------------------------
-    def handle_update(self, update: dict[str, Any]) -> str | None:
+    def handle_update(self, update: dict[str, Any]) -> str | OptionRequest | None:
         message = update.get("message") or {}
         chat = str((message.get("chat") or {}).get("id", ""))
         text = (message.get("text") or "").strip()
@@ -183,10 +204,13 @@ class TelegramBot:
             return None
         command, *args = text.split()
         command = command.split("@", 1)[0].lower()
+        if command == "/option":
+            return self._option(args)
         handlers: dict[str, Callable[[list[str]], str]] = {
             "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/picks": self._picks,
             "/near": self._near, "/drivers": self._drivers,
-            "/zones": self._zones, "/score": self._score, "/mute": self._mute, "/unmute": self._unmute,
+            "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
+            "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -199,7 +223,9 @@ class TelegramBot:
         for problem in (rt.error, rt.feed_error):
             if problem:
                 lines.append(f"Problem: {problem}")
-        lines.append(f"Alert score: {self.min_score}+")
+        router = rt.routers.get("telegram")
+        if router is not None:
+            lines.append(f"Alerts: {router.prefs.level} and up")
         if self._clock() < self.muted_until:
             lines.append(f"Muted until {fmt_ist(int(self.muted_until))}")
         return "\n".join(lines)
@@ -270,21 +296,95 @@ class TelegramBot:
                          f"score {z.score} {z.state.value.lower()}")
         return "\n".join(lines) if len(lines) > 1 else f"{symbol}: no active zones."
 
-    def _score(self, args: list[str]) -> str:
-        if not args or not args[0].isdigit() or not 0 <= int(args[0]) <= 100:
-            return f"Usage: /score N (0-100). Now {self.min_score}."
-        self.min_score = int(args[0])
-        return f"Alerting on zones scoring {self.min_score}+ (until the app restarts; set it in Settings to keep it)."
-
     def _mute(self, args: list[str]) -> str:
+        if args and not args[0].isdigit():
+            return self._mute_symbol(args[0].upper(), args[1:])
         minutes = int(args[0]) if args and args[0].isdigit() else DEFAULT_MUTE_MIN
         self.muted_until = self._clock() + minutes * 60
         self._pending.clear()
         return f"Muted for {minutes} min."
 
+    def _mute_symbol(self, symbol: str, args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        minutes = int(args[0]) if args and args[0].isdigit() else DEFAULT_MUTE_MIN
+        until = int(rt.exchange_now()) + minutes * 60
+        for router in rt.routers.values():
+            router.snooze(symbol, until)
+        return f"{symbol} snoozed for {minutes} min on every channel (Settings can mute it for good)."
+
     def _unmute(self, _args: list[str]) -> str:
         self.muted_until = 0.0
+        rt = self._runtime()
+        for router in (rt.routers.values() if rt else []):
+            router.snoozed.clear()
         return "Alerts resumed."
+
+    def _level(self, args: list[str]) -> str:
+        rt = self._runtime()
+        router = rt.routers.get("telegram") if rt else None
+        if router is None:
+            return "Starting..."
+        if not args or args[0].lower() not in RANK:
+            return f"Usage: /level {'|'.join(reversed(LEVELS))}. Now {router.prefs.level}."
+        router.set_level(args[0].lower())
+        return (f"This chat now gets {router.prefs.level} alerts and up "
+                "(until the app restarts; set it in Settings to keep it).")
+
+    def _priority(self, _args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        top = [a for a in rt.alerts if RANK.get(str(a.get("tier", "low")), 0) >= RANK["high"]]
+        if not top:
+            return "No high or critical alert yet today."
+        return "\n".join(format_alert(a) for a in top[-PRIORITY_SHOWN:])
+
+    def _digest(self, _args: list[str]) -> str:
+        rt = self._runtime()
+        router = rt.routers.get("telegram") if rt else None
+        if router is None:
+            return "Starting..."
+        return digest(router.take_held())
+
+    def _record(self, _args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        rec = rt.record()
+        text = record_text(rec["record"])
+        return f"{text}\nStill open: {rec['open']}" if rec["open"] else text
+
+    def _option(self, args: list[str]) -> str | OptionRequest:
+        rt = self._runtime()
+        if rt is None or rt.options is None:
+            return "Starting..."
+        if not args:
+            return "Usage: /option SYMBOL [CE|PE]"
+        name = args[0].upper()
+        symbol = canonical_index(name) or name
+        engine = rt.scanner.engines.get(symbol)
+        if engine is None:
+            return f"{symbol} is not on the watchlist."
+        side = args[1].upper() if len(args) > 1 else None
+        try:
+            inputs = option_inputs(engine, side)
+        except (NoPlan, ValueError) as exc:
+            return str(exc)
+        return OptionRequest(rt, inputs)
+
+    def _flip(self, args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        points = next((float(a) for a in args if a.replace(".", "", 1).isdigit()), None)
+        names = [a for a in args if not a.replace(".", "", 1).isdigit()]
+        index = canonical_index(" ".join(names)) if names else "NIFTY"
+        fm = flip_map(index, rt.prices, rt.refresh_setups(), points) if index else None
+        if fm is None:
+            return "Usage: /flip [NIFTY|BANKNIFTY|SENSEX|...] [points]. Needs live index prices."
+        return flip_text(fm)
 
     # ----- loops -----------------------------------------------------------------------------
     async def run(self) -> None:
@@ -320,5 +420,7 @@ class TelegramBot:
             for update in updates:
                 self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
                 reply = self.handle_update(update)
+                if isinstance(reply, OptionRequest):
+                    reply = await reply.answer()
                 if reply:
                     await self._send(reply)

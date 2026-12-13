@@ -1,0 +1,103 @@
+import pytest
+
+from obscan.priority import Classifier, NotifyPrefs, Router, digest, heavyweight
+
+
+def alert(kind="zone_touched", symbol="SBIN", ts=1000, **extra):
+    return {"kind": kind, "symbol": symbol, "ts": ts, "time": "10:00", "text": "t", **extra}
+
+
+@pytest.mark.parametrize("a, tier", [
+    (alert(plan="p", grade="A", zone_id="z"), "critical"),
+    (alert(plan="p", grade="B", zone_id="z"), "medium"),
+    (alert(plan="p", grade="C", zone_id="z"), "low"),
+    (alert(), "low"),                                              # a touch the card is not trading
+    (alert(symbol="NIFTY", plan="p", grade="A"), "low"),           # zones lost money on indices
+    (alert("sweep", symbol="NIFTY", severity="high"), "high"),
+    (alert("sweep", symbol="HDFCBANK", severity="high"), "medium"),  # heavyweight
+    (alert("sweep", symbol="IDEA", severity="high"), "low"),
+    (alert("sweep", symbol="NIFTY", severity="info"), "low"),
+    (alert("breakout", symbol="BANKNIFTY"), "high"),
+    (alert("CHoCH", symbol="NIFTY"), "medium"),
+    (alert("CHoCH", symbol="SBIN"), "low"),
+    (alert("BOS", symbol="SBIN"), "low"),
+    (alert("zone_created"), "low"),
+])
+def test_tier_rules(a, tier):
+    tagged = Classifier().tag(a)
+    assert tagged["tier"] == tier and tagged["why"]
+
+
+def test_a_broken_plan_zone_is_reported_as_stopped_out():
+    c = Classifier()
+    c.tag(alert(plan="p", grade="A", zone_id="z1"))
+    c.tag(alert(plan="p", grade="C", zone_id="z2"))
+    broken = c.tag(alert("zone_broken", zone_id="z1"))
+    assert broken["tier"] == "high" and "stopped out" in broken["why"]
+    assert c.tag(alert("zone_broken", zone_id="z2"))["tier"] == "low"
+    assert c.tag(alert("zone_broken", zone_id="z1"))["tier"] == "low"  # reported once
+
+
+def test_heavyweight_threshold():
+    assert heavyweight("HDFCBANK")[1] > 0.05
+    assert heavyweight("TATASTEEL") is None and heavyweight("IDEA") is None
+
+
+def test_router_level_core_and_mute():
+    r = Router(NotifyPrefs("high", core=frozenset({"SBIN"}), muted=frozenset({"ITC"})))
+    medium = {**alert(), "tier": "medium", "why": "w"}
+    assert r.decide(medium).send  # core: one step louder
+    assert not Router(NotifyPrefs("high")).decide(medium).send
+    low = {**alert(symbol="INFY"), "tier": "low"}
+    d = Router(NotifyPrefs("high")).decide(low)
+    assert not d.send and "below your level" in d.reason
+    crit = {**alert(symbol="ITC"), "tier": "critical"}
+    assert "muted" in r.decide(crit).reason
+    with pytest.raises(ValueError):
+        NotifyPrefs("loud")
+    with pytest.raises(ValueError):
+        NotifyPrefs(max_per_hour=0)
+
+
+def test_router_cooldown_dedupe_cap_and_critical_bypass():
+    r = Router(NotifyPrefs("low", cooldown_min=5, max_per_hour=3))
+    a = {**alert(zone_id="z"), "tier": "high"}
+    assert r.decide(a).send
+    assert "duplicate" in r.decide({**a, "ts": 1100}).reason
+    other = {**alert("sweep", ts=1200), "tier": "high"}
+    assert "cooldown" in r.decide(other).reason
+    assert r.decide({**other, "ts": 1000 + 301}).send
+    assert r.decide({**alert(symbol="INFY", ts=1400), "tier": "low"}).send
+    capped = r.decide({**alert(symbol="TCS", ts=1500), "tier": "medium"})
+    assert not capped.send and "hourly cap" in capped.reason
+    assert r.decide({**alert(symbol="LT", ts=1600), "tier": "critical"}).send  # critical skips the cap
+    assert r.decide({**alert(symbol="TCS", ts=1000 + 3600 + 302), "tier": "medium"}).send  # an hour later
+    held = r.take_held()
+    assert len(held) == 2 and not r.held
+
+
+def test_same_level_on_two_timeframes_is_one_alert():
+    """The opening-range high swept on the 5m and the 15m chart is one event, not two buzzes."""
+    r = Router(NotifyPrefs("low", cooldown_min=0))
+    five = {**alert("sweep", symbol="FINNIFTY", tf=5, level=29381.78, source="ORH"), "tier": "high"}
+    fifteen = {**five, "tf": 15}
+    assert r.decide(five).send
+    assert "duplicate" in r.decide(fifteen).reason
+    assert r.decide({**five, "level": 29500.0, "ts": 1010}).send  # a different level is a new event
+
+
+def test_router_snooze_and_level_change():
+    r = Router(NotifyPrefs("low"))
+    r.snooze("SBIN", 2000)
+    assert "snoozed" in r.decide({**alert(), "tier": "critical"}).reason
+    assert r.decide({**alert(ts=2001), "tier": "critical"}).send
+    r.set_level("critical")
+    assert r.prefs.level == "critical" and not r.decide({**alert(symbol="X", ts=3000), "tier": "high"}).send
+
+
+def test_digest_text():
+    assert digest([]) == "Nothing was held back."
+    items = [{**alert(ts=i), "tier": t} for i, t in enumerate(["low", "high", "high", "medium"] * 3)]
+    text = digest(items, limit=3)
+    assert text.startswith("Held back: 6 high, 3 medium, 3 low") and text.endswith("... and 9 more")
+    assert text.splitlines()[1].endswith("t") and "[high]" in text.splitlines()[1]

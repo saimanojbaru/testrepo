@@ -90,10 +90,10 @@ def test_public_view_hides_secrets_and_update_keeps_them():
     assert view["kite"]["has_secret"] and view["kite"]["logged_in"] and view["telegram"]["has_token"]
     updated = apply_update(settings, {"feed": "kite", "symbols": "infy,tcs", "alert_score": 70,
                                       "kite": {"api_secret": "", "api_key": "key2", "token_time": 1},
-                                      "telegram": {"bot_token": "", "min_score": 80}, "upstox": "junk"})
+                                      "telegram": {"bot_token": "", "enabled": True}, "upstox": "junk"})
     assert updated.kite.api_secret == "S3CRET-VAL" and updated.kite.api_key == "key2"
     assert updated.kite.token_time == settings.kite.token_time  # not settable from outside
-    assert updated.telegram.bot_token == "123:abc" and updated.telegram.min_score == 80
+    assert updated.telegram.bot_token == "123:abc" and updated.telegram.enabled
     assert updated.symbols == ("INFY", "TCS") and updated.feed == "kite" and updated.alert_score == 70
     with pytest.raises(ValueError):
         apply_update(settings, {"feed": "nope"})

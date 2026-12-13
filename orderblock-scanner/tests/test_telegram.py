@@ -6,8 +6,9 @@ import pytest
 from obscan.config import ScannerConfig
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.net import BrokerError
+from obscan.priority import NotifyPrefs, Router
 from obscan.runtime import IdleFeed, Runtime
-from obscan.telegram import MAX_MESSAGE, TelegramBot, TelegramClient, detect_chats, format_alert, wanted
+from obscan.telegram import MAX_MESSAGE, TelegramBot, TelegramClient, detect_chats, format_alert, routed_to
 from tests.fakes import FakeHttp
 
 TOKEN = "123456789:AAH" + "x" * 32
@@ -16,7 +17,8 @@ CHAT = "4242"
 
 def make_runtime():
     feed = SimulatedFeed(symbols=["AAA", "BBB"], seed=3, warmup_days=0)
-    runtime = Runtime(IdleFeed(["AAA", "BBB"]), ScannerConfig(), 60)
+    runtime = Runtime(IdleFeed(["AAA", "BBB"]), ScannerConfig(), 60,
+                      routers={"telegram": Router(NotifyPrefs("low", max_per_hour=120))})
     for bar in feed.bars(3):
         runtime.process(bar)
     return runtime
@@ -26,15 +28,16 @@ def message(text, chat=CHAT, update_id=1):
     return {"update_id": update_id, "message": {"chat": {"id": int(chat), "first_name": "Me"}, "text": text}}
 
 
-def alert(kind="zone_touched", score=70, severity="high", direction="bull"):
+def alert(kind="zone_touched", score=70, severity="high", direction="bull", send=True, tier="high"):
     return {"ts": 0, "time": "10:00", "symbol": "AAA", "tf": 5, "kind": kind, "direction": direction,
-            "severity": severity, "text": "Price in fresh 5m demand 1-2 - score 70", "score": score}
+            "severity": severity, "text": "Price in fresh 5m demand 1-2 (strong zone)", "score": score,
+            "tier": tier, "route": {"telegram": {"send": send, "reason": "test"}}}
 
 
 def make_bot(runtime=None, now=1000.0):
     clock = {"now": now}
     client = TelegramClient(TOKEN, FakeHttp())
-    bot = TelegramBot(client, CHAT, 60, lambda: runtime, clock=lambda: clock["now"])
+    bot = TelegramBot(client, CHAT, lambda: runtime, clock=lambda: clock["now"])
     return bot, clock
 
 
@@ -63,18 +66,19 @@ def test_client_send_and_detect():
     assert json.loads(http.calls[-1][2]["allowed_updates"]) == ["message"]
 
 
-def test_alert_filter_and_format():
-    assert wanted(alert(), 60) and not wanted(alert(score=50), 60)
-    assert wanted(alert("sweep", severity="high"), 60) and not wanted(alert("sweep", severity="info"), 60)
-    assert wanted(alert("breakout"), 60) and not wanted(alert("BOS"), 60)
-    assert format_alert(alert()).startswith("▲ 10:00 AAA: Price in fresh")
+def test_alert_routing_and_format():
+    assert routed_to(alert(), "telegram") and not routed_to(alert(send=False), "telegram")
+    assert not routed_to(alert(), "phone") and not routed_to({"kind": "BOS"}, "telegram")
+    assert format_alert(alert()).startswith("❗ ▲ 10:00 AAA: Price in fresh")
+    assert format_alert(alert(tier="low")).startswith("▲ 10:00 AAA")
+    assert format_alert({**alert(tier="critical"), "practice": True}).startswith("[Practice] ‼️ ▲")
 
 
 def test_batching_mute_and_truncation():
     bot, clock = make_bot()
     assert bot.take_batch() is None
     bot.on_alert(alert())
-    bot.on_alert(alert(score=10))  # below the bar
+    bot.on_alert(alert(send=False))  # the router held it back
     assert bot.take_batch().count("\n") == 0
     assert bot.handle_update(message("/mute 5")) == "Muted for 5 min."
     bot.on_alert(alert())
@@ -100,9 +104,17 @@ def test_commands():
     assert "not on the watchlist" in bot.handle_update(message("/zones ZZZ"))
     near = bot.handle_update(message("/near"))
     assert near.startswith(("AAA", "BBB", "No symbol"))
-    assert bot.handle_update(message("/score 75")).startswith("Alerting on zones scoring 75+")
-    assert bot.min_score == 75
-    assert "Usage" in bot.handle_update(message("/score lots"))
+    assert "Alerts: low and up" in status
+    assert bot.handle_update(message("/level critical")).startswith("This chat now gets critical alerts")
+    assert runtime.routers["telegram"].prefs.level == "critical"
+    assert "Usage: /level" in bot.handle_update(message("/level loud"))
+    assert bot.handle_update(message("/priority")).startswith(("No high", "❗", "‼️", "▲", "▼"))
+    assert bot.handle_update(message("/digest")).startswith(("Nothing was held back", "Held back"))
+    assert "plan alert" in bot.handle_update(message("/record"))
+    assert "snoozed for 30 min" in bot.handle_update(message("/mute AAA 30"))
+    assert runtime.routers["telegram"].snoozed["AAA"] > 0
+    assert bot.handle_update(message("/unmute")) == "Alerts resumed." and not runtime.routers["telegram"].snoozed
+    assert "Usage: /flip" in bot.handle_update(message("/flip"))  # no index prices in this feed
     assert bot.handle_update(message("/frobnicate")).startswith("Unknown command /frobnicate")
     assert bot.handle_update(message("hello")) is None
     assert bot.handle_update(message("/status", chat="999")) is None  # strangers are ignored
@@ -112,7 +124,8 @@ def test_commands():
 
 def test_commands_while_starting():
     bot, _ = make_bot(None)
-    for cmd in ("/status", "/near", "/zones AAA"):
+    for cmd in ("/status", "/near", "/zones AAA", "/level high", "/priority", "/digest", "/record",
+                "/flip", "/mute AAA"):
         assert bot.handle_update(message(cmd)) == "Starting..."
 
 
@@ -127,7 +140,7 @@ def test_bot_loops_send_batches_and_replies(monkeypatch):
         return {"ok": True, "result": updates.pop(0)}
 
     http = FakeHttp({"/getUpdates": get_updates, "/sendMessage": {"ok": True, "result": {}}})
-    bot = TelegramBot(TelegramClient(TOKEN, http), CHAT, 60, lambda: None)
+    bot = TelegramBot(TelegramClient(TOKEN, http), CHAT, lambda: None)
     bot.on_alert(alert())
 
     async def run():

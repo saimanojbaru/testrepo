@@ -1,8 +1,9 @@
-// Settings dialog: data feed, watchlist, broker logins and Telegram.
+// Settings dialog: data feed, watchlist, broker logins, notification priority and Telegram.
 import { api, errorText, isNative, onLoginRedirect, startLogin } from "./transport.js";
 
 const $ = (id) => document.getElementById(id);
 const BROKERS = ["upstox", "kite"];
+const LEVELS = [["critical", "Critical only"], ["high", "High and up"], ["medium", "Medium and up"], ["low", "Everything"]];
 let current = null;
 
 function say(id, text, ok = true) {
@@ -41,8 +42,15 @@ function fill(view) {
   $("tgToken").value = "";
   $("tgToken").placeholder = tg.has_token ? "saved - leave blank to keep" : "123456789:AA... from @BotFather";
   $("tgChat").value = tg.chat_id;
-  $("tgScore").value = tg.min_score;
   $("tgEnabled").checked = tg.enabled;
+  const nt = view.notify;
+  $("ntLevel").value = nt.level;
+  $("ntTgLevel").value = nt.telegram_level;
+  $("ntCore").value = nt.core.join(", ");
+  $("ntMuted").value = nt.muted.join(", ");
+  $("ntCooldown").value = nt.cooldown_min;
+  $("ntCap").value = nt.max_per_hour;
+  $("ntRisk").value = nt.risk_per_trade;
 }
 
 function collect() {
@@ -56,7 +64,10 @@ function collect() {
       redirect_uri: $("upstoxRedirect").value.trim() },
     kite: { api_key: $("kiteKey").value.trim(), api_secret: $("kiteSecret").value.trim() },
     telegram: { bot_token: $("tgToken").value.trim(), chat_id: $("tgChat").value.trim(),
-      min_score: Number($("tgScore").value), enabled: $("tgEnabled").checked },
+      enabled: $("tgEnabled").checked },
+    notify: { level: $("ntLevel").value, telegram_level: $("ntTgLevel").value, core: $("ntCore").value,
+      muted: $("ntMuted").value, cooldown_min: Number($("ntCooldown").value), max_per_hour: Number($("ntCap").value),
+      risk_per_trade: Number($("ntRisk").value) || 0 },
   };
   return update;
 }
@@ -133,7 +144,24 @@ export async function openSettings() {
   dialog.showModal();
 }
 
+/** Desktop browsers need a click to grant notification permission; the Android app has its own. */
+function wireDesktopNotify() {
+  if (isNative || !("Notification" in window)) return;
+  $("desktopNotify").hidden = false;
+  const show = () => {
+    const p = Notification.permission;
+    say("ntDesktopMsg", p === "granted" ? "Allowed ✓" : p === "denied" ? "Blocked in the browser's site settings" : "",
+      p !== "denied");
+  };
+  $("ntDesktop").addEventListener("click", async () => { await Notification.requestPermission(); show(); });
+  show();
+}
+
 export function wireSettings() {
+  for (const id of ["ntLevel", "ntTgLevel"]) {
+    $(id).innerHTML = LEVELS.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+  }
+  wireDesktopNotify();
   $("settingsBtn").addEventListener("click", openSettings);
   $("setClose").addEventListener("click", () => $("settings").close());
   $("setSave").addEventListener("click", () => save());
