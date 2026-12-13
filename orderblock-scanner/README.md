@@ -225,7 +225,7 @@ cd orderblock-scanner
 pip install -e .[dev]          # Python 3.11+
 obscan serve                   # simulator until you log in to a broker → http://127.0.0.1:8000
 obscan login upstox            # daily; or use Settings in the UI
-pytest --cov                   # 292 tests, ~98% coverage
+pytest --cov                   # 293 tests, ~98% coverage
 node tests/ui/smoke.cjs        # UI smoke test in a real browser, desktop and phone sizes (needs Playwright)
 ```
 

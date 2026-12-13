@@ -48,11 +48,20 @@ class MobileHost:
     def _run(self) -> None:
         asyncio.set_event_loop(self.loop)
         try:
-            self.loop.run_until_complete(self.controller.start())
+            self.loop.run_until_complete(self._start())
         finally:
             self._ready.set()
         self.loop.run_forever()
         self.loop.close()
+
+    async def _start(self) -> None:
+        try:
+            await self.controller.start()
+        finally:
+            # Started once the engine's tasks exist, before their first step: the warm-up can take
+            # longer than the app waits on a slow phone. Requests made meanwhile wait for the loop
+            # (up to REQUEST_TIMEOUT_SEC) and the status line says "warming up".
+            self._ready.set()
 
     def stop(self) -> None:
         if not self._thread.is_alive():

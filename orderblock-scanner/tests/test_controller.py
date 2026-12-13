@@ -202,6 +202,27 @@ def test_mobile_host_bridge(tmp_path, monkeypatch):
     assert mobile.status_line() == "stopped"
 
 
+def test_mobile_start_returns_once_the_engine_runs_not_after_the_warm_up(tmp_path, monkeypatch):
+    # A slow phone or a long watch list can make the first warm-up step take longer than the app
+    # waits for start(); the engine counts as started once its tasks exist.
+    monkeypatch.setattr("obscan.mobile.START_TIMEOUT_SEC", 5)
+    release = threading.Event()
+
+    async def start_with_a_long_warm_up(self):
+        async def warm_up():
+            release.wait(15)  # holds the loop, like a long synchronous warm-up step
+
+        self._tasks = [asyncio.create_task(warm_up())]
+
+    monkeypatch.setattr(Controller, "start", start_with_a_long_warm_up)
+    host = mobile.MobileHost(str(tmp_path), Listener())
+    try:
+        host.start()  # raised "engine did not start" while the warm-up still held the loop
+    finally:
+        release.set()
+        host.stop()
+
+
 def test_mobile_host_forwards_alerts_and_survives_listener_errors(tmp_path):
     class Broken(Listener):
         def onMessage(self, text):  # noqa: N802
