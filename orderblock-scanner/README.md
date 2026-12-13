@@ -677,8 +677,9 @@ tested (`scripts/flow_study.py`): 102 held-out stocks, checkpoints every 30 minu
 | 1 Dec 2025 - 11 Dec 2026 | 5,188 on 252 days | +0.37 bp ± 0.73 | +0.37 bp ± 0.69 |
 | 2 Dec 2024 - 28 Nov 2025 | 5,325 on 243 days | −0.02 bp ± 0.68 | −0.37 bp ± 0.63 |
 
-No direction in either year, and a round trip in cash costs about 5.5 bps. The flag says a stock is busy, not
-which way it goes next; the tab says so under the table and `/flow` under its list.
+No direction in either year, and a round trip in cash costs about 5.5 bps at the default ₹5 lakh position (9.2 bps
+at ₹1 lakh). The flag says a stock is busy, not which way it goes next; the tab says so under the table and `/flow`
+under its list.
 
 **Index impact** (six indices): the points today the members add up to against the index's own move, the top five
 against the other members (bars and points, *est., all else unchanged*), breadth weighted by traded value, the share
