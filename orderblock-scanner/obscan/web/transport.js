@@ -58,6 +58,29 @@ export async function api(method, path, body) {
 export const errorText = (res) => res.body?.detail || `error ${res.status}`;
 
 /**
+ * Hand a text file to the user: the Android share sheet in the app, a download on the desktop.
+ * @param {string} name  e.g. "obscan-research-trades-2026-12-14.csv"
+ * @param {string} text
+ * @param {string} [mime]
+ * @returns {"native"|"download"}
+ */
+export function saveFile(name, text, mime = "text/csv") {
+  if (bridge?.share) {
+    bridge.share(name, text);
+    return "native";
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return "download";
+}
+
+/**
  * Deliver every live message to onMessage; report connection state to onConnection.
  * @param {(msg: object) => void} onMessage
  * @param {(up: boolean) => void} onConnection

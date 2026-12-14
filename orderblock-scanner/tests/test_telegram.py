@@ -9,7 +9,16 @@ from obscan.feeds.simulator import SimulatedFeed
 from obscan.net import BrokerError
 from obscan.priority import NotifyPrefs, Router
 from obscan.runtime import IdleFeed, Runtime
-from obscan.telegram import MAX_MESSAGE, TelegramBot, TelegramClient, detect_chats, format_alert, routed_to
+from obscan.telegram import (
+    HELP,
+    MAX_MESSAGE,
+    ReviewRequest,
+    TelegramBot,
+    TelegramClient,
+    detect_chats,
+    format_alert,
+    routed_to,
+)
 from obscan.timeutil import day_start_utc
 from tests.fakes import FakeHttp
 
@@ -134,7 +143,7 @@ def test_commands():
 def test_commands_while_starting():
     bot, _ = make_bot(None)
     for cmd in ("/status", "/near", "/zones AAA", "/level high", "/priority", "/digest", "/record",
-                "/flip", "/mute AAA", "/events"):
+                "/flip", "/mute AAA", "/events", "/board", "/review"):
         assert bot.handle_update(message(cmd)) == "Starting..."
 
 
@@ -167,3 +176,41 @@ def test_bot_loops_send_batches_and_replies(monkeypatch):
     sent = asyncio.run(run())
     assert any("obscan commands:" in t for t in sent) and any("AAA" in t for t in sent)
     assert bot.last_error == "network down"
+
+
+def test_board_and_review_commands():
+    runtime = make_runtime()
+    bot, _clock = make_bot(runtime)
+    board = bot.handle_update(message("/board"))
+    assert board.startswith("Board ") and board.endswith("Not a tested signal. Paper only. See evidence screen.")
+    assert len(board) <= MAX_MESSAGE
+    reply = bot.handle_update(message("/review"))
+    assert isinstance(reply, ReviewRequest)
+    text = asyncio.run(reply.answer())
+    assert text.startswith("This tab is for research. The forward test is running.") and len(text) <= MAX_MESSAGE
+    assert "/board - " in HELP and "/review - " in HELP
+
+
+def test_review_answers_when_the_journal_cannot_be_read():
+    runtime = make_runtime()
+
+    class BrokenIndex:
+        def trades(self, _before_day):
+            raise OSError("disk gone")
+
+    runtime.trade_index = BrokenIndex()
+    bot, _clock = make_bot(runtime)
+    assert asyncio.run(bot.handle_update(message("/review")).answer()) == "Research unavailable: disk gone"
+
+
+def test_a_failing_command_is_answered_and_the_bot_goes_on(monkeypatch, caplog):
+    runtime = make_runtime()
+    bot, _clock = make_bot(runtime)
+
+    def broken():
+        raise KeyError("rows")
+
+    monkeypatch.setattr(runtime, "board_message", broken)
+    assert asyncio.run(bot._reply(message("/board"))) == "That command failed. The details are in the app's log."
+    assert "telegram command failed" in caplog.text
+    assert "obscan commands:" in asyncio.run(bot._reply(message("/help", update_id=2)))

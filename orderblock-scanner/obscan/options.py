@@ -507,13 +507,32 @@ def summary(plan: dict[str, Any]) -> dict[str, Any] | None:
     row = next((r for r in plan.get("contracts", []) if r["key"] == plan.get("chosen")), None)
     if row is None:
         return None
-    keys = ("key", "label", "kind", "strike", "expiry", "expiry_ts", "expiry_today", "lot", "bid", "ask",
+    keys = ("key", "label", "kind", "strike", "expiry", "expiry_ts", "expiry_today", "lot", "bid", "ask", "mid",
             "spread_pct", "liquidity", "liquidity_why", "iv", "cost_r", "vol_point_r", "ev_r", "risk_lot",
-            "gamma_1pct", "moneyness")
+            "delta", "gamma_1pct", "theta_day", "vega_lot", "moneyness", "at_entry", "at_stop", "at_target")
     out = {k: row.get(k) for k in keys}
     out.update({"practice": plan.get("practice", False), "pin": plan.get("pin"),
                 "priced_at": plan.get("priced_at"), "estimate": True})
     return out
+
+
+def quote_iv(option: dict[str, Any], quote: dict[str, Any], spot: float, now: float) -> float | None:
+    """Implied volatility, in %, of a quote for the contract in ``option`` (a ``summary``): from the bid-ask mid,
+    or the last price when the quote is one-sided. None when the price is below the option's intrinsic value."""
+    bid, ask, ltp = quote.get("bid"), quote.get("ask"), quote.get("ltp")
+    mid = (bid + ask) / 2 if bid and ask and ask >= bid else ltp
+    if not mid or spot <= 0 or option.get("strike") is None or option.get("expiry_ts") is None:
+        return None
+    t = max(int(option["expiry_ts"]) - now, MIN_T_SEC) / YEAR_SEC
+    vol = implied_vol(float(mid), spot, float(option["strike"]), t, option.get("kind") == "CE")
+    return None if vol is None else round(vol * 100, 1)
+
+
+def monthly_expiry_today(ts: int) -> bool:
+    """Whether ``ts`` falls on the stock options' monthly expiry by the calendar rule (the month's last Tuesday;
+    an exchange holiday moves the real one a day earlier, which only a contract's own expiry shows)."""
+    day = ist_day(ts)
+    return _expiry_day(day, TUESDAY, weekly=False) == day
 
 
 class NoPlan(ValueError):

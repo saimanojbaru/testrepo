@@ -26,7 +26,7 @@ import logging
 import os
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -115,6 +115,9 @@ class _Open:
     target: float
     risk: float
     deadline: int
+    best: float = 0.0          # the furthest the stock went the plan's way, in R (the entry is 0)
+    worst: float = 0.0         # and against it
+    best_ts: int | None = None
 
 
 class PlanTracker:
@@ -152,8 +155,8 @@ class PlanTracker:
             if bar.start < int(p.alert["ts"]):
                 still.append(p)
                 continue
-            result = self._step(p, bar)
-            (done if result else still).append(result or p)
+            seen, result = self._step(p, bar)
+            (done if result else still).append(result or seen)
         if still:
             self.open[bar.symbol] = still
         else:
@@ -186,19 +189,28 @@ class PlanTracker:
                 self.journal.write("outcome", row["exit_ts"], row)
         return done
 
-    def _step(self, p: _Open, bar: Bar) -> dict[str, Any] | None:
+    def _step(self, p: _Open, bar: Bar) -> tuple[_Open, dict[str, Any] | None]:
+        """The plan after one more bar, and its result if that bar ended it. The furthest move either way is
+        kept for the Research tab (``mfe_r``, ``mae_r``); it never changes the result."""
         if ist_day(bar.start) != ist_day(int(p.alert["ts"])):
-            return self._close(p, bar.start, None, "timeout")  # the data skipped to the next day
+            return p, self._close(p, bar.start, None, "timeout")  # the data skipped to the next day
         stop_hit = bar.low <= p.stop if p.bull else bar.high >= p.stop
         target_hit = bar.high >= p.target if p.bull else bar.low <= p.target
+        best = (bar.high - p.entry if p.bull else p.entry - bar.low) / p.risk
+        worst = (bar.low - p.entry if p.bull else p.entry - bar.high) / p.risk
         if stop_hit:
-            return self._close(p, bar.end, -1.0, "loss", p.stop)
+            # The bar's best is not counted: whether it came before the stop inside the minute is unknown.
+            seen = _seen(p, None, -1.0, bar.end)
+            return seen, self._close(seen, bar.end, -1.0, "loss", p.stop)
+        target_r = abs(p.target - p.entry) / p.risk
         if target_hit:
-            return self._close(p, bar.end, abs(p.target - p.entry) / p.risk, "win", p.target)
+            seen = _seen(p, target_r, worst, bar.end)
+            return seen, self._close(seen, bar.end, target_r, "win", p.target)
+        seen = _seen(p, best, worst, bar.end)
         if bar.end >= p.deadline:
             move = bar.close - p.entry if p.bull else p.entry - bar.close
-            return self._close(p, bar.end, move / p.risk, "timeout", bar.close)
-        return None
+            return seen, self._close(seen, bar.end, move / p.risk, "timeout", bar.close)
+        return seen, None
 
     def _close(self, p: _Open, ts: int, r: float | None, outcome: str,
                exit_price: float | None = None) -> dict[str, Any]:
@@ -207,17 +219,29 @@ class PlanTracker:
                 "grade": a.get("grade"), "tier": a.get("tier"), "zone_id": a.get("zone_id"),
                 "checks": a.get("checks"), "entry": p.entry, "stop": p.stop, "target": p.target,
                 "exit_price": exit_price, "r": None if r is None else round(r, 3), "outcome": outcome,
-                "practice": bool(a.get("practice"))}
+                "practice": bool(a.get("practice")), "mfe_r": round(p.best, 3), "mae_r": round(p.worst, 3),
+                "mfe_ts": p.best_ts, "held_min": round((ts - int(a["ts"])) / 60)}
 
     def pending(self) -> int:
         return sum(len(v) for v in self.open.values())
 
+    def open_keys(self) -> set[tuple[str, int]]:
+        """(stock, alert time) of every plan still being followed."""
+        return {(symbol, int(p.alert["ts"])) for symbol, plans in self.open.items() for p in plans}
+
+
+def _seen(p: _Open, best: float | None, worst: float, ts: int) -> _Open:
+    if best is not None and best > p.best:
+        return replace(p, best=best, best_ts=ts, worst=min(p.worst, worst))
+    return replace(p, worst=min(p.worst, worst))
+
 
 def option_result(alert: dict[str, Any], entry: dict[str, Any], exit_bid: float | None,
-                  exit_spread: float | None, outcome: dict[str, Any]) -> dict[str, Any]:
+                  exit_spread: float | None, outcome: dict[str, Any], exit_iv: float | None = None) -> dict[str, Any]:
     """The option trade that mirrors a finished plan: bought at the ask moments after the alert,
     sold at the bid when the stock hit its stop or target or timed out. R is the net result over
-    the option risk the card showed at the alert (premium lost at the stop, plus spread and charges)."""
+    the option risk the card showed at the alert (premium lost at the stop, plus spread and charges).
+    The implied volatility at both quotes is kept for the Research tab; it plays no part in R."""
     from .costs import charges
 
     opt = alert.get("option") or {}
@@ -225,7 +249,8 @@ def option_result(alert: dict[str, Any], entry: dict[str, Any], exit_bid: float 
                            "grade": alert.get("grade"), "tier": alert.get("tier"), "key": opt.get("key"),
                            "label": opt.get("label"), "lot": opt.get("lot"), "iv": opt.get("iv"),
                            "practice": bool(opt.get("practice") or alert.get("practice")),
-                           "stock_r": outcome.get("r"), "stock_outcome": outcome.get("outcome")}
+                           "stock_r": outcome.get("r"), "stock_outcome": outcome.get("outcome"),
+                           "entry_at": entry.get("at"), "entry_iv": entry.get("iv"), "exit_iv": exit_iv}
     ask, lot, risk_lot = entry.get("ask"), opt.get("lot"), opt.get("risk_lot")
     if not ask or exit_bid is None or not lot or not risk_lot:
         row.update({"r": None, "error": "no quote at the entry or the exit"})

@@ -20,6 +20,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
@@ -27,6 +28,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -40,6 +42,9 @@ class MainActivity : ComponentActivity() {
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val PREFS = "ui"
         private const val ASKED_BATTERY = "asked_battery"
+        private const val EXPORT_DIR = "exports"
+        private const val MAX_EXPORT_CHARS = 8_000_000  // a year of trades is well under 1 MB
+        private val EXPORT_NAME = Regex("^[A-Za-z0-9._-]{1,80}\\.csv$")
     }
 
     private lateinit var web: WebView
@@ -156,6 +161,35 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openLogin(broker: String, url: String) {
             main.post { login.launch(LoginActivity.intent(this@MainActivity, broker, url)) }
+        }
+
+        /** A research export (CSV) to the share sheet: Drive, mail, Files. Written to the cache, shared read-only. */
+        @JavascriptInterface
+        fun share(name: String, text: String) {
+            if (!EXPORT_NAME.matches(name) || text.length > MAX_EXPORT_CHARS) {
+                Log.w(TAG, "export refused: bad name or ${text.length} characters")
+                return
+            }
+            pool.execute {
+                val uri = try {
+                    val dir = File(cacheDir, EXPORT_DIR).apply { mkdirs() }
+                    dir.listFiles()?.filter { it.name != name }?.forEach { it.delete() }  // nothing piles up
+                    val file = File(dir, name).apply { writeText(text) }
+                    FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
+                } catch (e: Exception) {
+                    Log.e(TAG, "export failed", e)
+                    return@execute
+                }
+                main.post {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/csv"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { startActivity(Intent.createChooser(send, name)) }
+                }
+            }
         }
     }
 

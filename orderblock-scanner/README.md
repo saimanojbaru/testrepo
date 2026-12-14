@@ -166,6 +166,14 @@ delta and heavy minutes, each index's move split into its top five and the rest,
 money, India VIX against its past year, and a risk strip. All of it is description: see *Flow* for each number,
 how it was tested where it could be, and why none of it changes an alert.
 
+**The Board and Research tabs** (*Market | Flow | Board | Research* above the left column on the desktop; on the
+phone the tabs read Market · Flow · Board · Chart · Alerts · Research) are research instruments, not signals. The
+Board lists today's plan touches and the stocks near their zones, each with the option a plan would use, its
+after-costs verdict and the forward test's clock (*Enter by* one minute after the touch, *Exit by* the stop, the 2R
+target, 120 minutes or 15:25). Research takes every finished plan trade apart and slices the results by grade, stop
+width, time, IV, spread, expiry day, side, stock and sector, with standard errors, a random-entry control and a
+count of the verdicts chance alone would give. See *Board and Research*.
+
 **Alerts** (the right-hand column; a tab on the phone) lists alerts by tier, each with why it got that tier and
 whether it went to the phone, desktop or Telegram (or was held back, and why); digests of held-back alerts
 appear as their own rows. *Priority* shows critical, high and digests; *All* shows everything. Each row has *Seen*,
@@ -226,7 +234,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.9.1. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.10.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -287,6 +295,8 @@ your chat id.
 | `/option SBIN` | a stock's plan in option terms: contract, spread, risk per lot, costs in R, edge minus costs (on an index it answers with `/chain`) |
 | `/chain NIFTY`, `/chain SBIN` | option levels: open interest and its change, walls, max pain, the straddle, the expiry-day pin (levels, not a plan) |
 | `/flow`, `/flow BANKNIFTY` | where today's money is going and what moved the index (description, not a signal) |
+| `/board` | today's plan touches and the stocks near their zones: class, option, after-costs verdict, enter-by and exit-by (research, not a signal) |
+| `/review` | research: the banner, finished plan trades by grade against the random-entry control, the chance line, the latest trades |
 | `/priority` | today's critical and high alerts |
 | `/digest` | alerts held back by the cooldown or the hourly cap |
 | `/level high` | which tiers reach this chat (critical, high, medium, low) |
@@ -838,6 +848,99 @@ the ratio was 0.80 under 12.2, 0.89 from 12.2 to 14.9 and 0.92 above. So buying 
 any signal or charge. That is not a case for selling them: the gap is what insurance against rare large days costs,
 and two years may not contain one.
 
+## Board and Research: research instruments, not signals
+
+Two tabs, added in 0.10.0. Both read what the app already computes; neither changes an alert, a tier, a grade or
+the forward test. The guard tests that protect Flow cover them too: a practice session run twice, once with the
+Board and Research fed and read while alerts are made and once without, gives identical alerts, and nothing on the
+alert path imports `board`, `review`, `control` or `tradelog`, even indirectly.
+
+### Board: today's setups in option terms
+
+A ranked list of the plan alerts of the day and the stocks in or near a zone, each translated into the option a
+plan would use (the option watch's contract: CE for a long, PE for a short, its strike and expiry), on the forward
+test's own clock, with the after-costs verdict always on show.
+
+| Class | Rule | Interrupts? |
+|---|---|---|
+| **Actionable (est.)** | a critical alert still in its entry window: grade A, a 1-minute bar closed in the zone before 15:00 and at most 60 s ago, the after-costs estimate above +0.03R (one standard error of grade A's edge, never less), the contract not thin and its IV under 25%, not an expiry day | the only class that can: it is the critical tier |
+| **Watch** | grade A within 0.35% of its zone, or inside it before a bar closes there; or a grade-A touch without all of the above (the row says why, in the classifier's own words) | no |
+| **Context only** | grade B or C; every index | never |
+| **Expired** | a touch more than 60 s old, or after 15:25. The row then shows what the protocol's trade did: still open, closed at the stop, the 2R target or on time (with the option's result at the quotes), or not followed | no |
+
+**The clock.** A touch is seen when the 1-minute bar that touched closes, so the alert's time is that bar's close.
+*Enter by* is the alert plus one minute; the row counts it down and expires the moment it passes (a test checks it
+at 60 and 61 s). *Exit by* is the earlier of the alert plus 120 minutes and 15:25, or the stop, or the 2R target:
+the deadline the tracker and the forward test use. On the stock options' expiry day (the month's last Tuesday, or
+the contract's own flag when it is quoted) a row is capped at Watch and carries the delivery warning (L-04). In a
+replay faster than real time the countdown is replaced by *replay: no countdown*.
+
+**Each row**: symbol · CE/PE · strike · expiry; its own class label (rows are also grouped by class, and each
+filter chip counts exactly the rows it lists) and the after-costs verdict (*Negative after costs*, *No clear edge
+after costs* from zero to +0.03R, *Covers costs here (est., unproven)*, or *Options not priced: no quote*: the
+card's three-state badge with the same rounding); the stock plan and its risk in bps; the same plan in option terms
+(the premium at the plan's entry, stop and 2R target, priced at today's IV: an estimate); the option's premium (ask
+and mid), IV, spread, delta, gamma per 1% and theta per lot per day; its risk at the stop in ₹ per lot (est.);
+*Enter by* and *Exit by*; *Detected HH:MM (bar close). Grade A.*; the grade's checks; what the plan would do
+to each index it is in; and *Not a tested signal. Paper only. See evidence screen.* Without a quote the row keeps
+the stock plan and says *Option contract unavailable — no quote*: it never makes up a contract. Indices get levels
+only (the nearest demand below and supply above, or *zones overlap*), labelled *Description of positioning, not
+support/resistance*, never CE or PE. No row says buy or sell (a test searches every field and the text). Tap a row
+for the stock's card. `GET /api/board`; `/board` in Telegram (whole rows only, as many as fit, the footer never
+cut).
+
+### Research: what the finished trades say, and how far to believe it
+
+Every screen of the tab starts with *This tab is for research. The forward test is running. Changes to rules that
+make an alert end the test. To act on what you see here, write a new registration and start a new test. See
+docs/forward-test-protocol.md.*, pinned while you scroll. Under it, the forward test as the Alerts screen shows
+it (grade-A trades so far, the next look, the decision): until the test ends at futility, success or its last look,
+the slices are questions for the next registration, not changes to make now.
+
+**Each trade** (the journal's alert, option entry, outcome, option result and control rows, joined per alert):
+entry time at the ask with the spread; exit time at the bid with the spread and the reason (the stop, the 2R
+target or the clock); stock R and option R; the checks at the alert; IV at the alert, the entry and the exit (from
+the quotes, the same model); the spread paid in ₹ and in R and the charges per lot; **what the protocol expected**
+(the grade's measured edge, this plan's costs, the result after costs) against **what happened** (*Best +1.40R at
+13:52, then faded; worst −0.32R; out on time at 15:25 at +0.20R*: the best and worst points come from the
+tracker's own bars, with a bar that touches the stop counted as a loss, as the backtest does); and the gap between
+stock R and option R taken apart: the stock's move in option R (an option's 1R also carries its costs), the
+spread, the charges, time decay (theta for the minutes held), the volatility change (vega × the change in IV) and
+the rest (the option's curvature, the model, quote noise), which add up to the option's R.
+
+**Factors**: grade; stop width (0-15, 15-25, 25-35, 35-50, 50+ bps); alert time (09:15-10:30, 10:30-13:00,
+13:00-14:00, 14:00-15:00, after 15:00); IV at the alert (under 15, 15-20, 20-25, 25-30, 30+); the option's spread at
+the entry (under 1%, 1-2%, over 2%, no quote); expiry day; side; stock; sector. For each slice: trades and days;
+the mean after costs in your instrument (for options, the option's R at the quotes) with its two-way standard error
+(clustered by day and by stock); the stock's R over every trade (intent to treat); the option's R and the share
+priced, with a note when more than 25% had no quote (the option mean then leans toward calmer markets; the brief
+said 30%, the registered amendment 1 says 25%, and the tab follows the protocol so the two can never disagree); the target
+hit rate; the random-entry control and the edge over it; and a verdict. A bar draws the mean with ±1 and ±2
+standard errors, all slices of a factor on one scale around zero.
+
+**The verdict, and where it departs from the brief.** The brief asked for *consistent with zero* within 1 SE and a
+positive or negative estimate beyond it. Used alone, that line calls about a third of the slices that have no real
+effect positive or negative (32%), and with nine factors and some forty slices that is a dozen false leads. The
+tab keeps the 1-SE line and adds three guards: under 10 trades or 5 days a slice reads *too few to say*; beyond
+1 SE it says whether the estimate is 1-2 SE out (where one slice in three with no effect lands) or beyond 2 SE (one
+in twenty), flagging the latter under 30 trades; and a line under the slices counts the verdicts chance alone would
+give (*12 slices have enough trades for a verdict. With no real effect anywhere, about 4 of them would read positive
+or negative beyond 1 SE, and 0.6 beyond 2 SE, by chance alone.*).
+
+**The control.** For each plan alert, the same trade (stock, side, the stop as the same share of the price, the 2R
+target, 120 minutes, out by 15:25) entered at the close of the same minute on each earlier session the app holds
+in memory (up to ten), as the backtest's random-entry baseline did. The difference is the zone's edge over that
+minute, before costs. It is computed after the alert has gone out and written to the journal, so an alert never
+waits for it.
+
+**Export**: *Trades CSV* and *Slices CSV* (the share sheet on the phone, a download on the desktop;
+`GET /api/review/export?what=trades|slices`), every finished trade, with cells a spreadsheet would read as a
+formula quoted. `/review` in Telegram sends the banner, the grade slices, the chance line and the latest trades.
+
+**Where it comes from.** Today's trades are kept in memory; earlier days are parsed from the journal once and
+cached beside it in `journal/research/` (rebuilt when a day's file changes, deleted when the journal prunes the
+day). Practice and real trades are never mixed. The tab is built in a worker thread, off the engine's loop.
+
 ## Priority updates
 
 Every alert gets a **tier** and a one-line reason, from fixed rules rather than a blended score:
@@ -1010,6 +1113,10 @@ obscan/
   indices.py         the six option indices: one name, each broker's key
   drivers.py         index drivers: points by stock and sector, weighted breadth, concentration, correlations
   flow.py            the Flow tab: traded value, relative volume, delta, heavy minutes, index flow, risk strip
+  board.py           the Board tab: classes, the entry window and exit deadline, verdicts, the expiry cap; /board text
+  review.py          the Research tab: per-trade audit, factor slices, two-way errors, verdicts, chance count, CSV
+  control.py         the random-entry control: the same trade at the same minute on earlier sessions
+  tradelog.py        plan trades joined from the journal: today in memory, earlier days cached in journal/research
   chain.py           option levels: open interest and its change, walls, max pain, straddle, pin; /chain text
   volatility.py vix_history.py  India VIX against a bundled year of closes; NIFTY's range against its median
   index_weights.py   `obscan weights`: fits each index's share counts (NNLS, pure Python)
@@ -1034,6 +1141,7 @@ obscan/
   feeds/             simulator, CSV replay, upstox(+_rest), kite, socket runner, protowire, cache (warm-up history)
   web/               vanilla JS UI: app.js (shell, alerts, evidence, health), market.js (tiles, chips, picks),
                      since.js (since-open chart), card.js (decision card), flow.js (Flow tab, option levels), chart.js,
+                     board.js (Board tab), review.js (Research tab),
                      settings.js, fx.js (tweens, FLIP), transport.js (HTTP/WebSocket or Android bridge)
 scripts/             evidence_v08.py (every measured number), flow_study.py (the active flag), vix_history.py
 tests/               pytest suite; tests/ui/smoke.cjs: browser smoke test (desktop and phone)

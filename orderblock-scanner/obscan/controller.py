@@ -26,13 +26,14 @@ from .evidence import GRADE_EDGE_R, evidence_payload
 from .feeds.base import Feed
 from .index_members import FITTED
 from .indices import canonical_index
-from .journal import SCHEMA_VERSION, Journal, changed_keys
+from .journal import SCHEMA_VERSION, Journal, changed_keys, day_name
 from .linkage import flip_map
 from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
 from .optwatch import OptionWatch
 from .priority import NotifyPrefs, Router, parse_windows
+from .review import TRADES_MAX, TRADES_SHOWN, export
 from .runtime import AlertSink, Hub, IdleFeed, Runtime
 from .serialize import chart_payload
 from .settings import (
@@ -44,6 +45,7 @@ from .settings import (
     public_view,
 )
 from .telegram import TelegramBot, TelegramClient, detect_chats
+from .tradelog import TradeIndex
 
 log = logging.getLogger(__name__)
 MAX_CHART_BARS = 2000
@@ -92,6 +94,7 @@ class Controller:
         self._lock: asyncio.Lock | None = None
         # The journal sits next to the settings file (the app's private folder on Android).
         self.journal = Journal(store.path.parent / "journal") if store is not None else None
+        self.trade_index = TradeIndex(self.journal) if self.journal is not None else None  # the Research tab
 
     # ----- lifecycle -------------------------------------------------------------------------
     def settings(self) -> Settings:
@@ -112,6 +115,7 @@ class Controller:
         if self.bot is not None:
             routers["telegram"] = Router(_prefs(settings, settings.notify.telegram_level))
         runtime = Runtime(feed, cfg, score, hub=self.hub, sinks=sinks, routers=routers, journal=self.journal)
+        runtime.trade_index = self.trade_index
         n = settings.notify
         runtime.options = _desk(settings, feed.name, self.http, runtime.exchange_now)
         runtime.risk_per_trade = n.risk_per_trade
@@ -194,6 +198,8 @@ class Controller:
                 return await self._option(urllib.parse.unquote(route[len("/api/option/"):]))
             if method == "GET" and route.startswith("/api/flow/chain/"):
                 return await self._chain(urllib.parse.unquote(route[len("/api/flow/chain/"):]))
+            if method == "GET" and route in ("/api/review", "/api/review/export"):
+                return await self._review(route, query)
             if method == "GET":
                 return self._get(route, query)
             if method == "POST":
@@ -216,6 +222,8 @@ class Controller:
             return rt.pulse_message(with_paths=query.get("paths") == "1")
         if route == "/api/flow":
             return rt.flow_message()
+        if route == "/api/board":
+            return rt.board_message()
         if route == "/api/alerts":
             return {"alerts": list(rt.alerts)[-_int(query, "limit", 100, 1, ALERTS_LIMIT):]}
         if route == "/api/record":
@@ -264,6 +272,18 @@ class Controller:
             raise ApiError(409, f"no price for {symbol} yet")
         return await asyncio.to_thread(chain_view, rt.options, symbol, spot, set(rt.scanner.symbols),
                                        rt.oi_baseline, rt.max_spread_pct)
+
+    async def _review(self, route: str, query: dict[str, str]) -> dict[str, Any]:
+        """The Research tab, or one of its tables as CSV (every trade, not just the latest). Built in a worker
+        thread: past days come from the trade index, and a year of trades is too much work for the loop."""
+        rt = self._rt()
+        if route == "/api/review/export":
+            what = query.get("what", "trades")
+            if what not in ("trades", "slices"):
+                raise ApiError(400, "what must be trades or slices")
+            review = await asyncio.to_thread(rt.review_work(limit=None))
+            return export(review, what, day_name(rt.exchange_now()))
+        return await asyncio.to_thread(rt.review_work(_int(query, "limit", TRADES_SHOWN, 1, TRADES_MAX)))
 
     def _health(self, rt: Runtime) -> dict[str, Any]:
         """One look at whether the numbers on screen can be trusted right now."""

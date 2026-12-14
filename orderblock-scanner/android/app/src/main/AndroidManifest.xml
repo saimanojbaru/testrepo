@@ -35,6 +35,17 @@
             android:name=".LoginActivity"
             android:exported="false" />
 
+        <!-- Research exports only (res/xml/exports.xml): not exported; each share grants one read. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.exports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/exports" />
+        </provider>
+
         <!-- specialUse rather than dataSync: dataSync is capped at 6 hours a day on Android 15,
              shorter than a trading session plus warm-up. -->
         <service

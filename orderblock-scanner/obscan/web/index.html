@@ -26,6 +26,8 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-flow" viewBox="0 0 24 24"><path d="M4 7h11M4 12h16M4 17h8"/><path d="m16.5 14.5 3 2.5-3 2.5"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="2"/><path d="M8 9h8M8 12.5h8M8 16h5"/></symbol>
+    <symbol id="i-research" viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M7 16v-3.5M11 16V9M15 16v-5"/><circle cx="17.5" cy="6" r="2.5"/><path d="m19.3 7.8 1.7 1.7"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5l-5 8.6a1.6 1.6 0 0 0 1.4 2.4h10.2a1.6 1.6 0 0 0 1.4-2.4l-5-8.6V3.5"/><path d="M7.8 14h8.4"/></symbol>
   </svg>
 
@@ -34,6 +36,8 @@
     <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
       <button type="button" data-left="market" class="on">Market</button>
       <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
+      <button type="button" data-left="board" title="stock setups in or near a zone, each with its option, after-costs verdict and clock: research rows, not trade calls">Board</button>
+      <button type="button" data-left="research" title="how finished plan trades did, by factor, against random entries: for research, not for changing the forward test">Research</button>
     </div>
     <div class="session" title="exchange time (IST) of the latest price">
       <span id="connDot" class="dot" aria-label="connection"></span>
@@ -101,6 +105,8 @@
     </section>
 
     <section class="panel flow" id="flow" aria-label="flow"></section>
+    <section class="panel board" id="board" aria-label="board"></section>
+    <section class="panel research" id="research" aria-label="research"></section>
 
     <section class="panel chart-panel" aria-label="chart">
       <div class="chart-head">
@@ -140,8 +146,10 @@
   <nav id="tabs" aria-label="views">
     <button type="button" data-view="market" class="on"><svg class="ico"><use href="#i-grid"/></svg>Market</button>
     <button type="button" data-view="flow"><svg class="ico"><use href="#i-flow"/></svg>Flow</button>
+    <button type="button" data-view="board"><svg class="ico"><use href="#i-board"/></svg>Board</button>
     <button type="button" data-view="chart"><svg class="ico"><use href="#i-candles"/></svg>Chart</button>
     <button type="button" data-view="side"><svg class="ico"><use href="#i-bell"/></svg>Alerts<i id="alertBadge" hidden></i></button>
+    <button type="button" data-view="research"><svg class="ico"><use href="#i-research"/></svg>Research</button>
   </nav>
 
   <dialog id="evidence" class="dlg wide" aria-label="evidence">

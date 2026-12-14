@@ -1,8 +1,8 @@
 // UI smoke test: start the desktop server on the simulator, load the page at desktop and phone
 // sizes, and check the parts a trader relies on render without a console error: the fitness
-// statement, indices, tiles, a decision card with its after-cost table, the Flow tab, an index's
-// card (levels, never a plan), and the evidence, health and settings dialogs. Run from the project
-// folder:  node tests/ui/smoke.cjs
+// statement, indices, tiles, a decision card with its after-cost table, the Flow tab, the Board and
+// Research tabs (the research banner, word for word, on every screen), an index's card (levels, never a
+// plan), and the evidence, health and settings dialogs. Run from the project folder:  node tests/ui/smoke.cjs
 // Needs Playwright with Chromium (in CI: npm ci --prefix tests/ui && npx --prefix tests/ui playwright install chromium).
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -48,6 +48,11 @@ function check(ok, message) {
 }
 
 const PLAN_WORDS = /\b(entry|entries|stop|stops|target|targets)\b/i;  // F-76: none on an index or an option level
+const BOARD_CLASSES = ["Actionable (est.)", "Watch", "Context only", "Expired"];
+const TRADE_VERBS = /\b(buy|buying|bought|sell|selling|sold)\b/i;          // the Board's rows are research, not calls
+const BANNER = "This tab is for research. The forward test is running. Changes to rules that make an alert end the "
+  + "test. To act on what you see here, write a new registration and start a new test. "
+  + "See docs/forward-test-protocol.md.";                                  // obscan/review.py BANNER
 
 async function checkFlow(page, name) {
   const card = name === "phone" ? "#cardSheet" : "#cardDesk";
@@ -74,6 +79,52 @@ async function checkFlow(page, name) {
     await page.click('#leftSeg button[data-left="market"]');
   }
   await page.waitForSelector("#flow", { state: "hidden", timeout: 5_000 });
+}
+
+async function openTab(page, name, tab) {
+  await page.click(name === "phone" ? `#tabs button[data-view="${tab}"]` : `#leftSeg button[data-left="${tab}"]`);
+}
+
+async function checkBoard(page, name) {
+  await openTab(page, name, "board");
+  await page.waitForSelector('#board [data-k="filter"] button', { timeout: 20_000 });
+  check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden on the Board tab`);
+  const text = await page.textContent("#board");
+  check(/Not a tested signal\. Paper only\./.test(text), `${name}: the Board lacks its not-a-tested-signal line`);
+  check(!TRADE_VERBS.test(text), `${name}: the Board uses a trade verb: ${text.match(TRADE_VERBS)}`);
+  for (const row of await page.$$("#board .bd-row")) {  // every stock row shows its class and after-costs verdict
+    check(Boolean(await row.$(".bd-verdict .xp-badge")), `${name}: a Board row hides its after-costs verdict`);
+    const label = await row.$eval(".bd-verdict .bd-class", (el) => el.textContent).catch(() => "");
+    check(BOARD_CLASSES.includes(label), `${name}: a Board row lacks its class label ("${label}")`);
+  }
+  for (const k of ["actionable", "watch", "context", "expired", "all"]) {  // each chip counts the rows it lists
+    await page.click(`#board [data-bfilter="${k}"]`);
+    await page.waitForSelector(`#board [data-bfilter="${k}"].on`, { timeout: 5_000 });
+    const [chip, listed] = await page.evaluate((f) => [   // one read, so a repaint cannot fall between the two
+      Number(document.querySelector(`#board [data-bfilter="${f}"] small`).textContent),
+      document.querySelectorAll("#board .bd-row").length], k);
+    check(chip === listed, `${name}: the Board's ${k} chip says ${chip} but ${listed} rows are listed`);
+  }
+  const indices = await page.textContent('#board [data-k="idx"]');
+  check(!/\b(CE|PE)\b/.test(indices), `${name}: an index on the Board shows an option side`);
+  check(/not support\/resistance/.test(await page.textContent('#board [data-k="idx-note"]')),
+    `${name}: the Board's index levels are not labelled as positioning`);
+}
+
+async function checkResearch(page, name) {
+  await openTab(page, name, "research");
+  await page.waitForSelector('#research [data-k="sub"]:not(:empty), #research .rv-body .empty', { timeout: 20_000 });
+  check(await page.isVisible("#research .rv-banner"), `${name}: the research banner is hidden`);
+  const banner = (await page.textContent('#research [data-k="banner"]')).trim();
+  check(banner === BANNER, `${name}: the research banner is not the registered text: "${banner}"`);
+  await page.waitForSelector("#research .rv-gate", { timeout: 20_000 });  // the forward test: the gate on acting
+  check(/Forward test/.test(await page.textContent("#research .rv-gate")), `${name}: the Research tab hides the forward test`);
+  check(Boolean(await page.$('#research [data-rexport="trades"]')) && Boolean(await page.$('#research [data-rexport="slices"]')),
+    `${name}: the Research tab has no CSV export`);
+  await page.evaluate(() => document.querySelector("#research").scrollTo(0, 10_000));
+  check(await page.isVisible("#research .rv-banner"), `${name}: the research banner scrolls away`);
+  await openTab(page, name, "market");
+  await page.waitForSelector("#research", { state: "hidden", timeout: 5_000 });
 }
 
 async function checkIndexCard(page, name) {
@@ -136,7 +187,7 @@ async function run(browser, name, options) {
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
-    for (const view of ["chart", "side", "flow", "market"]) {  // the statement and the data line stay on every screen
+    for (const view of ["chart", "side", "flow", "board", "research", "market"]) {  // statement and data line stay
       await page.click(`#tabs button[data-view="${view}"]`);
       check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
         `phone: the fitness banner or the data line is hidden on the ${view} screen`);
@@ -144,6 +195,8 @@ async function run(browser, name, options) {
   }
 
   await checkFlow(page, name);
+  await checkBoard(page, name);
+  await checkResearch(page, name);
   await checkIndexCard(page, name);
 
   await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table",

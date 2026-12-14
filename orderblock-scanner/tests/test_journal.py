@@ -201,3 +201,38 @@ def test_option_result_is_net_of_spread_and_charges_over_the_cards_risk():
     rows = [row, {**row, "alert_ts": ts(1, 10, 1), "r": -1.0}, missing]
     rec = option_record(rows)
     assert rec["A"]["n"] == 2 and rec["A"]["days"] == 2 and rec["all"]["win"] == 0.5
+
+
+# ----- the furthest move each way, for the Research tab (never part of the result) ----------------------------
+def test_tracker_keeps_the_best_and_worst_move_of_a_win():
+    t = PlanTracker()
+    t.watch(plan())                                         # entry 100, stop 99 (1R = 1.0), target 102, at 10:01
+    assert t.on_bar(minute(10, 1, 100, 101.4, 99.6, 101.0)) == []
+    done = t.on_bar(minute(10, 2, 101, 102.1, 99.7, 102.0))
+    row = done[0]
+    assert row["outcome"] == "win" and row["r"] == pytest.approx(2.0)
+    assert row["mfe_r"] == pytest.approx(2.0) and row["mae_r"] == pytest.approx(-0.4)
+    assert row["mfe_ts"] == ts(0, 10, 3) and row["held_min"] == 2
+
+
+def test_a_stop_bars_best_is_not_counted_because_its_order_is_unknown():
+    t = PlanTracker()
+    t.watch(plan())
+    t.on_bar(minute(10, 1, 100, 101.5, 99.5, 100.4))        # best +1.5R at 10:02
+    done = t.on_bar(minute(10, 2, 100.4, 102.5, 98.9, 99.0))  # stop and target in one bar: a loss, as always
+    row = done[0]
+    assert row["outcome"] == "loss" and row["r"] == -1.0
+    assert row["mfe_r"] == pytest.approx(1.5) and row["mfe_ts"] == ts(0, 10, 2) and row["mae_r"] == -1.0
+
+
+def test_a_short_plan_that_faded_keeps_its_best_move_when_the_clock_closes_it():
+    t = PlanTracker()
+    t.watch(plan(direction="bear", entry=100, stop=101, target=98, at=ts(0, 15, 0)))
+    t.on_bar(minute(15, 0, 100, 100.2, 99.2, 99.4))          # best +0.8R (the low), worst -0.2R
+    done = t.expire(ts(0, 15, 26), lambda _s: 99.9)
+    row = done[0]
+    assert row["outcome"] == "timeout" and row["r"] == pytest.approx(0.1)
+    assert row["mfe_r"] == pytest.approx(0.8) and row["mae_r"] == pytest.approx(-0.2)
+    assert row["held_min"] == 25 and t.open_keys() == set()
+    t.watch(plan(at=ts(0, 14, 0)))
+    assert t.open_keys() == {("TEST", ts(0, 14, 0))}

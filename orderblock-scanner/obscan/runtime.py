@@ -16,9 +16,11 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from . import __version__
+from .board import BoardInputs, build_board
 from .calendar import CalendarEvent, corporate_actions, expiring, for_symbol, today
 from .chain import OiBaseline
 from .config import ScannerConfig
+from .control import ControlBook
 from .costs import after_costs, instrument_cost_bps, stop_bps
 from .drivers import BASKETS, PriceBook, moves_with
 from .drivers import snapshot as drivers_snapshot
@@ -27,7 +29,7 @@ from .feeds.base import Feed, FeedEvent
 from .flow import ACTIVE_TEST, RVOL_TEST, FlowBook, index_flow, risk_items, stock_rows
 from .flow import NOTE as FLOW_NOTE
 from .insights import Setup, build_setup
-from .journal import Journal, PlanTracker, option_record, option_result, record
+from .journal import Journal, PlanTracker, day_name, option_record, option_result, record
 from .linkage import flip_map, impact_text, plan_impact
 from .models import (
     Bar,
@@ -39,12 +41,13 @@ from .models import (
     Tick,
     ZoneEvent,
 )
-from .options import MAX_SPREAD_PCT, NoPlan, OptionDesk, option_inputs
+from .options import MAX_SPREAD_PCT, NoPlan, OptionDesk, option_inputs, quote_iv
 from .optwatch import FRESH_SEC, WATCH_SEC, OptionWatch
 from .priority import Classifier, Router, digest
 from .protocol import forward_status
 from .pulse import snapshot
 from .quality import daily_turnover_cr, jump_text, liquidity, suspect_gaps, trim_jumps
+from .review import TRADES_SHOWN, review_payload
 from .sectors import is_index
 from .serialize import (
     alert_for,
@@ -53,6 +56,7 @@ from .serialize import (
     structure_payload,
 )
 from .timeutil import fmt_ist, in_session, ist_day
+from .tradelog import DayLog, TradeIndex, read_trade_rows
 from .volatility import volatility
 
 log = logging.getLogger(__name__)
@@ -147,6 +151,11 @@ class Runtime:
         self.trade_value = 500_000.0  # rupees per position, for the cash and futures cost estimates
         self.classifier = Classifier(self.instrument)
         self.tracker = PlanTracker(journal, close_min=cfg.session_close_min)
+        # The Board and the Research tab: today's plan rows in memory, the same-minute control on past sessions,
+        # and (set by the controller) the index of past days. Fed after each decision; none feeds one.
+        self.today = DayLog()
+        self.controls = ControlBook(cfg.session_open_min, cfg.session_close_min)
+        self.trade_index: TradeIndex | None = None
         self.practice = feed.name in PRACTICE_FEEDS
         self.options: OptionDesk | None = None  # set by the controller (it knows the broker login)
         self.option_watch: OptionWatch | None = None
@@ -183,8 +192,12 @@ class Runtime:
                 self.scanner.handle(bar)
                 self.prices.on_bar(bar)
                 self.flow.on_bar(bar)
+                self.controls.on_bar(bar)
                 if n % WARMUP_YIELD_EVERY == 0:
                     await asyncio.sleep(0)
+            if self.journal is not None:  # after a restart: today's plan rows so far, for the Board
+                path = self.journal.folder / f"{day_name(self.exchange_now())}.jsonl"
+                self.today.load(await asyncio.to_thread(read_trade_rows, path))
             self.status = "live"
             if self.journal is not None:
                 self.journal.write("session", self.exchange_now(), feed=self.feed.name,
@@ -230,9 +243,11 @@ class Runtime:
             if b.tf == 1:
                 self._check_gap(b)
                 self.flow.on_bar(b)
+                self.controls.on_bar(b)
                 # A plan ends on its own stock's bars; one whose last bar never came is closed by the clock
                 # once any later minute closes, so nothing is held into the 15:30 settlement (F-80).
                 for outcome in [*self.tracker.on_bar(b), *self.tracker.expire(b.start, self._last_price)]:
+                    self.today.add("outcome", outcome)
                     self.hub.broadcast({"type": "outcome", "outcome": outcome})
                     alert = self._option_alerts.pop((outcome["symbol"], outcome["alert_ts"]), None)
                     if alert is not None:
@@ -253,6 +268,9 @@ class Runtime:
                 self._option_alerts[(alert["symbol"], int(alert["ts"]))] = alert
                 self._spawn(self._option_entry(alert))
             self._deliver(alert)
+            if alert.get("plan"):
+                self.today.add("alert", alert)
+                self._control(alert)
 
     def _last_price(self, symbol: str) -> float | None:
         engine = self.scanner.engines.get(symbol)
@@ -367,10 +385,13 @@ class Runtime:
         if q is None:
             return
         key = (alert["symbol"], int(alert["ts"]))
+        # Implied volatility at this quote, for the Research tab (the stock's price now, else the plan's entry).
+        q = {**q, "iv": quote_iv(alert["option"], q, self._last_price(key[0]) or spot, q["at"])}
         self._option_entries[key] = q
+        row = {"alert_ts": key[1], "symbol": key[0], "grade": alert.get("grade"), "key": alert["option"]["key"],
+               **q, "practice": alert["option"].get("practice", False)}
+        self.today.add("option_entry", row)
         if self.journal is not None:
-            row = {"alert_ts": key[1], "symbol": key[0], "grade": alert.get("grade"), "key": alert["option"]["key"],
-                   **q, "practice": alert["option"].get("practice", False)}
             self.journal.write("option_entry", q["at"], row)
 
     async def _option_exit(self, alert: dict[str, Any], outcome: dict[str, Any], spot: float | None) -> None:
@@ -378,10 +399,25 @@ class Runtime:
         key = (alert["symbol"], int(alert["ts"]))
         entry = self._option_entries.pop(key, None)
         q = await asyncio.to_thread(self.option_watch.quote, alert["option"], alert["symbol"], spot) if spot else None
-        row = option_result(alert, entry or {}, q and q.get("bid"), q and q.get("spread"), outcome)
+        exit_iv = quote_iv(alert["option"], q, float(spot), q["at"]) if q and spot else None
+        row = option_result(alert, entry or {}, q and q.get("bid"), q and q.get("spread"), outcome, exit_iv)
+        self.today.add("option_outcome", row)
         if self.journal is not None:
             self.journal.write("option_outcome", int(outcome["exit_ts"]), row)
         self.hub.broadcast({"type": "option_outcome", "outcome": row})
+
+    def _control(self, alert: dict[str, Any]) -> None:
+        """The same trade at the same minute on past sessions, journalled beside the plan (Research tab)."""
+        try:
+            row = self.controls.control(alert)
+        except Exception:  # research only: never let it touch the scanner
+            log.exception("control trade failed")
+            return
+        if row is None:
+            return
+        self.today.add("control", row)
+        if self.journal is not None:
+            self.journal.write("control", int(alert["ts"]), row)
 
     # ----- digest: alerts held back by a cooldown or a cap, pushed on the user's schedule ------------------
     async def _digests(self) -> None:
@@ -510,6 +546,40 @@ class Runtime:
                 "stocks": stock_rows(engines, self.flow, self.prices), "indices": indices, "core": core,
                 "volatility": vol, "risk": risk, "note": FLOW_NOTE, "active_test": ACTIVE_TEST,
                 "rvol_test": RVOL_TEST}
+
+    def board_message(self) -> dict[str, Any]:
+        """The Board tab: today's plan touches and the setups near their zones, classed and timed. Reads only."""
+        cfg = self.scanner.cfg
+        setups = self.refresh_setups()
+        quotes: dict[str, dict[str, Any]] = {}
+        if self.option_watch is not None:
+            for symbol, s in setups.items():
+                if s.zone is not None and (o := self.option_watch.cached(symbol, s.zone.direction.value)):
+                    quotes[symbol] = o
+        return build_board(BoardInputs(
+            now=self.exchange_now(), setups=setups, trades=self.today.trades(),
+            open_keys=frozenset(self.tracker.open_keys()), quotes=quotes, instrument=self.instrument,
+            trade_value=self.trade_value, open_min=cfg.session_open_min, close_min=cfg.session_close_min,
+            practice=self.practice))
+
+    def research_today(self) -> list[dict[str, Any]]:
+        """Today's plan trades from the day log, or none while it still holds an earlier day (the index has it)."""
+        return self.today.trades() if self.today.day == ist_day(self.exchange_now()) else []
+
+    def review_work(self, limit: int | None = TRADES_SHOWN) -> Callable[[], dict[str, Any]]:
+        """The Research tab, as work for a worker thread. Today's trades and the settings are copied here, on
+        the loop; the returned function reads past days from the trade index (a first read parses each journal
+        day once) and builds the slices, both off the loop. Reads only."""
+        index = self.trade_index
+        today = day_name(self.exchange_now())
+        todays = self.research_today()
+        instrument, trade_value, practice = self.instrument, self.trade_value, self.practice
+
+        def work() -> dict[str, Any]:
+            past = index.trades(today) if index is not None else []
+            return review_payload([*past, *todays], instrument, trade_value, practice, limit)
+
+        return work
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes

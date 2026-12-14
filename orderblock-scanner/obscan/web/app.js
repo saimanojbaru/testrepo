@@ -1,8 +1,10 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
+import { BoardView } from "./board.js";
 import { renderCard, setContext, setWatched } from "./card.js";
 import { FlowView } from "./flow.js";
 import { tweenNumber } from "./fx.js";
 import { MarketView, esc, fmtPx, fmtR, rTone } from "./market.js";
+import { ReviewView } from "./review.js";
 import { wireSettings } from "./settings.js";
 import { SinceChart } from "./since.js";
 import { api, isNative, subscribe } from "./transport.js";
@@ -60,8 +62,21 @@ const flow = new FlowView($("flow"), {
   onHealth: () => openHealth(),
   canPick: (symbol) => Boolean(state.tiles[symbol]),
 });
-/** Flow is a phone tab, and on a wider screen it takes the left column's place. */
-const flowShown = () => (PHONE.matches ? document.body.dataset.view === "flow" : document.body.dataset.left === "flow");
+// The Board reads only, like Flow: a row opens the stock's existing card, its footer the evidence.
+const board = new BoardView($("board"), {
+  onPick: (symbol) => { if (state.tiles[symbol]) select(symbol, true); },
+  onEvidence: () => openEvidence(),
+  canPick: (symbol) => Boolean(state.tiles[symbol]),
+});
+let lastRecord = null;   // /api/record: the Alerts screen's record and the Research tab's gate
+const research = new ReviewView($("research"), { record: () => lastRecord });
+/** Flow, Board and Research are phone tabs, and on a wider screen each takes the left column's place. */
+const shown = (tab) => (PHONE.matches ? document.body.dataset.view === tab : document.body.dataset.left === tab);
+function paintTabs() {
+  flow.setVisible(shown("flow"));
+  board.setVisible(shown("board"));
+  research.setVisible(shown("research"));
+}
 
 // ----- selection, card, sheet ------------------------------------------------------------
 function select(symbol, fromUser = false) {
@@ -140,13 +155,13 @@ function showView(view) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   if (view === "side") { state.unseen = 0; paintAlertBadge(); }
   if (view === "chart" && !state.frames) loadChart();
-  flow.setVisible(flowShown());
+  paintTabs();
 }
 
 function showLeft(left) {
   document.body.dataset.left = left;
   $("leftSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.left === left));
-  flow.setVisible(flowShown());
+  paintTabs();
 }
 
 // ----- chart ---------------------------------------------------------------------------------
@@ -279,10 +294,9 @@ async function snooze(symbol, minutes) {
 }
 
 // ----- live record: how plan alerts actually did -------------------------------------------------
-let lastRecord = null;
 async function loadRecord() {
   const res = await api("GET", "/api/record");
-  if (res.ok) { lastRecord = res.body; paintRecord(); }
+  if (res.ok) { lastRecord = res.body; paintRecord(); research.paintGate(); }
 }
 
 function paintRecord() {
@@ -617,7 +631,7 @@ function wireControls() {
   $("tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) showView(v); });
   $("chartBack").addEventListener("click", () => showView("market"));
   $("leftSeg").addEventListener("click", (e) => { const v = e.target.closest("[data-left]")?.dataset.left; if (v) showLeft(v); });
-  PHONE.addEventListener("change", () => flow.setVisible(flowShown()));
+  PHONE.addEventListener("change", paintTabs);
   $("sortSeg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sort]");
     if (!b) return;

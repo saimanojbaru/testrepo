@@ -332,3 +332,57 @@ def test_journal_route_without_a_store():
         return info.value.status
 
     assert run(body()) == 404
+
+
+def test_board_and_research_routes_with_the_journal(tmp_path):
+    """The Board and Research tabs over a simulated session: shapes, the banner, CSV export, and bad input."""
+    async def body():
+        store = SettingsStore(tmp_path / "settings.json")
+        store.save(Settings(feed="sim", symbols=("AAA", "BBB")))
+        controller = Controller(store=store, feed_factory=sim_factory, cfg=ScannerConfig(), alert_score=50)
+        await controller.start()
+        await settle(controller)
+        rt = controller.runtime
+        assert rt.trade_index is controller.trade_index is not None
+        board = await controller.dispatch("GET", "/api/board")
+        assert board["type"] == "board" and board["footer"] == "Not a tested signal. Paper only. See evidence screen."
+        assert set(board["counts"]) == {"actionable", "watch", "context", "expired"} and board["practice"]
+        touches = [r for r in board["rows"] if r["source"] == "touch"]
+        assert touches and board["session"] == "after 15:25"  # the simulated day has run to its close
+        assert all(r["class"] == "expired" and r["result"]["status"] == "closed" for r in touches)
+        assert all(r["verdict"]["text"] and r["time"]["enter_text"].startswith("Enter by ") for r in touches)
+        review = await controller.dispatch("GET", "/api/review?limit=3")
+        assert review["banner"].startswith("This tab is for research. The forward test is running.")
+        assert review["finished"] == len(touches) and len(review["trades"]) == min(3, len(touches))
+        assert review["practice"] and review["trades"][0]["stock_r"] is not None
+        exported = await controller.dispatch("GET", "/api/review/export?what=slices")
+        assert exported["mime"] == "text/csv" and exported["filename"].startswith("obscan-research-slices-")
+        assert exported["csv"].splitlines()[0].startswith("factor,slice,n,")
+        trades = await controller.dispatch("GET", "/api/review/export")
+        assert trades["filename"].startswith("obscan-research-trades-")
+        n_rows = len(trades["csv"].splitlines()) - 1
+        assert n_rows == review["finished"] > len(review["trades"])  # the export takes every finished trade
+        errors = []
+        for path in ("/api/review?limit=0", "/api/review?limit=x", "/api/review/export?what=all"):
+            with pytest.raises(ApiError) as info:
+                await controller.dispatch("GET", path)
+            errors.append(info.value.status)
+        await controller.stop()
+        return errors
+
+    assert run(body()) == [400, 400, 400]
+
+
+def test_research_route_without_a_journal_still_answers():
+    async def body():
+        controller = Controller(feed_factory=sim_factory, cfg=ScannerConfig(), alert_score=50)
+        await controller.start()
+        await settle(controller)
+        assert controller.trade_index is None
+        review = await controller.dispatch("GET", "/api/review")
+        board = await controller.dispatch("GET", "/api/board")
+        await controller.stop()
+        return review, board
+
+    review, board = run(body())
+    assert review["banner"].startswith("This tab is for research.") and board["type"] == "board"

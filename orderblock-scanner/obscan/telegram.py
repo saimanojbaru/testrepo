@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from .board import board_text
 from .calendar import calendar_text, today
 from .chain import chain_text, chain_view
 from .evidence import FITNESS
@@ -28,6 +29,7 @@ from .linkage import flip_map, flip_text
 from .net import BrokerError, Http, UrllibHttp
 from .options import NoPlan, option_inputs, option_text, price_inputs
 from .priority import LEVELS, RANK, digest
+from .review import review_text
 from .sectors import is_index
 from .timeutil import fmt_ist
 
@@ -48,6 +50,8 @@ ARROW = {"bull": "▲", "bear": "▼"}
 TIER_MARK = {"critical": "‼️ ", "high": "❗ "}
 PRIORITY_SHOWN = 10
 FLOW_STOCKS_SHOWN = 8
+BOARD_ROWS_SHOWN = 8
+REVIEW_TRADES_SHOWN = 5
 
 
 def _index_line(indices: list[dict[str, Any]]) -> str:
@@ -144,6 +148,9 @@ HELP = (
     "/option SYMBOL - a stock's plan in option terms: contract, spread, risk per lot, costs in R\n"
     "/chain [INDEX|SYMBOL] - option levels: open interest, walls, max pain, the straddle (levels, not a plan)\n"
     "/flow [INDEX] - where today's money is going and what moved the index (description, not a signal)\n"
+    "/board - stocks in or near a zone, each with its option, after-costs verdict and enter-by and exit-by "
+    "times (research, not a signal)\n"
+    "/review - research: how finished plan trades did, by grade and against random entries, and the latest ones\n"
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
     "/level [critical|high|medium|low] - which alerts reach this chat\n"
@@ -210,7 +217,10 @@ def routed_to(alert: dict[str, Any], channel: str) -> bool:
 
 
 class Deferred:
-    """A reply that needs the network: built in a worker thread, off the engine's loop."""
+    """A reply built in a worker thread, off the engine's loop: it needs the network, or reads files."""
+
+    failure = "Option quotes unavailable"
+    errors: tuple[type[Exception], ...] = (BrokerError,)
 
     def __init__(self, work: Callable[[], str]) -> None:
         self.work = work
@@ -218,8 +228,8 @@ class Deferred:
     async def answer(self) -> str:
         try:
             return await asyncio.to_thread(self.work)
-        except BrokerError as exc:
-            return f"Option quotes unavailable: {exc}"
+        except self.errors as exc:
+            return f"{self.failure}: {exc}"
 
 
 class OptionRequest(Deferred):
@@ -240,6 +250,17 @@ class ChainRequest(Deferred):
         desk = rt.options
         super().__init__(lambda: chain_text(chain_view(desk, symbol, spot, set(rt.scanner.symbols),
                                                        rt.oi_baseline, rt.max_spread_pct)))
+
+
+class ReviewRequest(Deferred):
+    """/review: the Research tab as text. Past days come from the journal's trade index, read off the loop."""
+
+    failure = "Research unavailable"
+    errors = (OSError, ValueError)
+
+    def __init__(self, rt: Runtime) -> None:
+        work = rt.review_work(limit=REVIEW_TRADES_SHOWN)
+        super().__init__(lambda: review_text(work(), REVIEW_TRADES_SHOWN, MAX_MESSAGE))
 
 
 class TelegramBot:
@@ -291,12 +312,14 @@ class TelegramBot:
             return self._option(args)
         if command == "/chain":
             return self._chain(args)
+        if command == "/review":
+            return self._review(args)
         handlers: dict[str, Callable[[list[str]], str]] = {
             "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/picks": self._picks,
             "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
-            "/events": self._events, "/flow": self._flow,
+            "/events": self._events, "/flow": self._flow, "/board": self._board,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -494,6 +517,18 @@ class TelegramBot:
             return f"Usage: /flow [{' | '.join(msg['indices']) or 'NIFTY'}]"
         return format_flow(msg, index or "NIFTY")
 
+    def _board(self, _args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        return board_text(rt.board_message(), BOARD_ROWS_SHOWN, MAX_MESSAGE)
+
+    def _review(self, _args: list[str]) -> str | Deferred:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        return ReviewRequest(rt)
+
     def _flip(self, args: list[str]) -> str:
         rt = self._runtime()
         if rt is None:
@@ -539,8 +574,15 @@ class TelegramBot:
                 continue
             for update in updates:
                 self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
-                reply = self.handle_update(update)
-                if isinstance(reply, Deferred):
-                    reply = await reply.answer()
+                reply = await self._reply(update)
                 if reply:
                     await self._send(reply)
+
+    async def _reply(self, update: dict[str, Any]) -> str | None:
+        """One command's answer. A command that fails is logged and answered, and the bot goes on to the next."""
+        try:
+            reply = self.handle_update(update)
+            return await reply.answer() if isinstance(reply, Deferred) else reply
+        except Exception:
+            log.exception("telegram command failed")
+            return "That command failed. The details are in the app's log."

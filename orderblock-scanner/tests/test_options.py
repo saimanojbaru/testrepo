@@ -310,6 +310,14 @@ def test_the_alert_carries_the_atm_contract_when_it_trades_properly():
     assert summary(plan)["key"] == "A" and summary(plan)["practice"] and summary({"contracts": []}) is None
 
 
+def test_the_summary_keeps_the_plan_in_option_terms():
+    c = contract()
+    row = overlay(c, quote_for(c, 0.4), 1460, 1460, 1456, 1468, NOW)
+    s = summary({"contracts": [row], "chosen": row["key"]})
+    assert (s["at_entry"], s["at_stop"], s["at_target"]) == (row["at_entry"], row["at_stop"], row["at_target"])
+    assert s["at_stop"] < s["at_entry"] < s["at_target"]  # a call: the stop below the entry, the target above
+
+
 def test_expiry_day_pin_is_the_strike_with_most_open_interest():
     chain = [contract(kind, k, key=f"{kind}{k}") for kind in ("CE", "PE") for k in (1440.0, 1460.0, 1480.0)]
     quotes = {c.key: Quote(10, 9.9, 10.1, oi={1440.0: 100, 1460.0: 900, 1480.0: 300}[c.strike]) for c in chain}
