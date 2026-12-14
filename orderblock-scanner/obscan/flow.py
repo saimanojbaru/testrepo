@@ -19,7 +19,10 @@ Per stock, from the same closed 1-minute bars every detector sees:
 * heavy-minute net, an estimate: buy minus sell traded value in minutes that traded at least
   ``HEAVY_X`` times the stock's usual volume for that part of the day. The broker feeds carry no
   trade sizes, so a "large trade" cannot be picked out; a heavy minute is the nearest thing the
-  bars show;
+  bars show. Each of the first ``OPEN_EACH_MIN`` minutes is measured against the same minute on
+  past days, not against its 15-minute slot: the open always trades several times the rest of its
+  slot, and on the slot rule 36% of stock-days were "heavy" at 09:15 (held-out stocks, one year;
+  4% with the per-minute rule, against 4 to 7% for later minutes);
 * active: relative volume above ``ACTIVE_RVOL`` and |delta| above ``ACTIVE_DELTA``. The thresholds
   came with the design brief, not from data, and the flag was then tested (``scripts/flow_study.py``):
   on 102 held-out stocks over two years, the 30 minutes after it went the delta's way by +0.37 bp
@@ -53,6 +56,7 @@ BASELINE_DAYS = 5        # past sessions behind relative volume and a stock's us
 MIN_BASELINE_DAYS = 3    # fewer than this: no relative volume, no heavy minutes
 SLOT_MIN = 15            # usual volume: median 1-minute volume in each 15-minute part of the session
 MIN_SLOT_SAMPLES = 10
+OPEN_EACH_MIN = 5        # ... except the first minutes, each against the same minute on past days
 HEAVY_X = 5.0
 ACTIVE_RVOL = 1.5
 ACTIVE_DELTA = 0.25
@@ -63,6 +67,13 @@ NOTE = ("Description, not a tested signal: nothing on this tab changes an alert.
 ACTIVE_TEST = ("Tested, and no edge: on 102 held-out stocks over two years, the 30 minutes after a stock turned active "
                "went the delta's way by +0.37 bp (SE 0.73, 5,188 times) and \u22120.02 bp (SE 0.68, 5,325 times), "
                "before a round trip that costs several bp.")
+# Relative volume against the size of the next 30 minutes' move, each stock against its own usual move (the same
+# 102 held-out stocks and checkpoints as the active flag; scripts/flow_study.py --size). Size, not direction.
+RVOL_SIZE = ((0.8, 1.26, 1.27), (1.5, 1.36, 1.37), (3.0, 1.52, 1.53), (None, 1.84, 1.87))  # (rvol under, yr 1, yr 2)
+RVOL_TEST = ("Tested, size not direction: stocks at 3\u00d7 their usual volume or more moved about 1.5 times as far in "
+             "the next 30 minutes as stocks under 0.8\u00d7 (1.46 and 1.47 times, 102 held-out stocks, two years, "
+             "each against its own usual move). It does not say which way, and an option on a busy stock is "
+             "usually priced for it.")
 
 
 @dataclass(slots=True)
@@ -109,7 +120,7 @@ class _StockFlow:
         today.buy += bar.buy_volume
         today.sell += bar.sell_volume
         today.last = max(today.last, minute)
-        usual = self.usual[minute // SLOT_MIN] if self.usual else None
+        usual = self.usual[minute] if self.usual else None
         if usual and bar.volume >= HEAVY_X * usual:
             today.heavy_net += (bar.buy_volume - bar.sell_volume) * typical
             today.heavy_minutes += 1
@@ -130,12 +141,18 @@ class _StockFlow:
 
 
 def _usual_volume(past: Iterable[_Past], minutes: int) -> list[float | None]:
-    """Median 1-minute volume in each ``SLOT_MIN``-minute part of the session, over the past days."""
+    """Each minute of the session's usual volume over the past days: the median 1-minute volume of its
+    ``SLOT_MIN``-minute part of the session, or for the first ``OPEN_EACH_MIN`` minutes, the median of
+    that same minute (the open trades far more than the rest of its slot)."""
     days = list(past)
     out: list[float | None] = []
     for start in range(0, minutes, SLOT_MIN):
         sample = [v for p in days for v in p.volume[start:start + SLOT_MIN] if v > 0]
-        out.append(median(sample) if len(sample) >= MIN_SLOT_SAMPLES else None)
+        usual = median(sample) if len(sample) >= MIN_SLOT_SAMPLES else None
+        out.extend([usual] * min(SLOT_MIN, minutes - start))
+    for minute in range(min(OPEN_EACH_MIN, minutes)):
+        sample = [p.volume[minute] for p in days if p.volume[minute] > 0]
+        out[minute] = median(sample) if len(sample) >= MIN_BASELINE_DAYS else None
     return out
 
 

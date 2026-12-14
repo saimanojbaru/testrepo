@@ -91,9 +91,11 @@ async function checkIndexCard(page, name) {
   }
 }
 
-async function openDialog(page, button, dialog, ready) {
+async function openDialog(page, button, dialog, ready, texts = []) {
   await page.click(button);
   await page.waitForSelector(`${dialog}[open] ${ready}`, { timeout: 10_000 });
+  const shown = await page.textContent(dialog);
+  for (const text of texts) check(shown.includes(text), `${dialog} does not say "${text}"`);
   await page.keyboard.press("Escape");
   await page.waitForSelector(`${dialog}:not([open])`, { state: "attached", timeout: 5_000 });
 }
@@ -144,7 +146,8 @@ async function run(browser, name, options) {
   await checkFlow(page, name);
   await checkIndexCard(page, name);
 
-  await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table");
+  await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table",
+    ["Every other alert, tested", "Index options: what buyers paid", "Option levels against what followed"]);
   await openDialog(page, "#healthBtn", "#health", "dl.hl");
   await openDialog(page, "#settingsBtn", "#settings", "#ntInstrument");
 

@@ -20,6 +20,7 @@ from obscan.chain import (
     straddle,
     walls,
 )
+from obscan.evidence import CHAIN_TESTS
 from obscan.net import BrokerError
 from obscan.options import Contract, OptionDesk, Quote, sim_contracts, sim_oi
 from tests.helpers import ts
@@ -116,6 +117,12 @@ def test_index_chain_shows_two_strikes_either_side_with_levels_and_no_plan():
         wall = view["walls"]["call" if r["kind"] == "CE" else "put"]
         assert ("wall" in r["flags"]) == (r["strike"] == wall)
     assert not PLAN_WORDS.search(view["note"])
+
+
+def test_the_note_says_what_the_two_year_test_found():
+    nifty = CHAIN_TESTS["NIFTY"]
+    assert "Tested on two years" in NOTE and f"{nifty['straddle'][0]:.2f} of its price" in NOTE
+    assert f"{nifty['call_wall'][0]:.0%}" in NOTE and "never tested" not in NOTE and not PLAN_WORDS.search(NOTE)
 
 
 def test_stock_chain_has_the_plain_note_and_its_own_strikes():

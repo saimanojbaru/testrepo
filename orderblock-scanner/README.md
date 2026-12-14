@@ -4,7 +4,8 @@
 > an assumed volatility and spread. **Do not trade it with money:** use it on paper until the forward test decides.
 > Grade-A setups made +0.15R a trade before costs on stocks and years the rules were not designed on; after costs
 > no way of trading them is above zero beyond the margin of error (estimates: options −0.11 to −0.01R at a 1% spread
-> of the premium, −0.04 to +0.05R at 0.5%; futures −0.25R; cash −0.20R).
+> of the premium, −0.04 to +0.05R at 0.5%; futures −0.25R; cash −0.20R). On an index nothing it detects is a tested
+> signal, and over two years NIFTY moved less than its options priced (0.87 of the daily move India VIX implied).
 
 A personal scanner in the spirit of order-block.com. It watches the F&O stocks and the six option
 indices (NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY, MIDCPNIFTY), finds
@@ -32,7 +33,7 @@ assumed, not observed.
   cash **−0.20R ± 0.03**, and worse at wider spreads (2 and 3 bps: futures −0.31 and −0.37R, cash −0.27 and
   −0.33R). Stops of 25 bps and wider only reach break-even, and none clears it beyond the margin of error.
 - **In options the result is mostly a bet on volatility.** Buying the ATM option on every grade-A alert, replayed
-  along the real price paths at an assumed volatility and spread (there are no historical option quotes), came out
+  along the real price paths at an assumed volatility and spread (there are no historical intraday option quotes), came out
   between +0.05R ± 0.03 (IV 20%, spread 0.5% of the premium) and −0.22R (IV 30%, spread 2%); at a 1% spread,
   −0.01 to −0.11R. With volatility moving at random between entry and exit the mean stays at or below zero
   (−0.02 to −0.07R). One point of implied volatility moves a trade by about **0.66R** (median), four times the edge.
@@ -44,6 +45,51 @@ assumed, not observed.
 
 The app says all of this where you decide: a banner on the first screen, the after-cost estimate on every setup
 and card, the evidence behind it one tap away, and the forward test's progress next to the alert list.
+
+## What is wrong with it (0.9.1, tested on a live session)
+
+On 14 Dec 2026 the app ran on the real session (*Live session* below) and every feature that had not been tested
+was tested (*Every other alert, tested*; *Flow*; *Option levels, tested*). Ranked by what each costs you:
+
+| # | Drawback | Status |
+|---|---|---|
+| 1 | **No tested edge for buying index options**, the use it was built for. Nothing it detects on an index moved the index by more than about 1.5 bp in the next 30 minutes (sweeps, breakouts, changes of character; zone trades did 0.06R worse than random; breadth, concentration and the *active* flag had no direction). And buying options started behind: over two years NIFTY moved 0.87 (± 0.03) of the daily move India VIX priced, and its at-the-money straddles, bought at a close and held to expiry, paid back 0.93 (± 0.05) of their price before charges (NSE's end-of-day prices, 505 closes) | A finding, not a bug: no code fixes it. Said on the first screen, in `/start` and in each alert's reason |
+| 2 | **The default notifications were noise.** At this morning's open 0.9.0 buzzed 10 times by 09:30, all index sweeps (the six indices at 09:20, then four again from the 15m chart), and used up the hourly cap; a grade-A alert in that hour would have been held back. Over the backtest year: a median 29 such alerts a day | **Fixed**: tiers follow the tests; a sweep is one event across timeframes (same extreme); the six indices count as one move. The same morning: no buzz (no grade-A setup yet) |
+| 3 | **"Reversal watch" was wrong on stocks.** After a major sweep a stock more often kept going (−2.0 and −1.0 bp in the next 30 minutes, two years) | **Fixed**: the alert says what happened, is not coloured as a call, and is *low* |
+| 4 | **Heavy minutes were mostly the opening auction.** 36% of stock-days were "heavy" at 09:15; this morning 36 of 47 stocks had a heavy minute by 09:56 | **Fixed**: each of the first five minutes is measured against the same minute on past days (4%, like later minutes); this morning 21 of 47 |
+| 5 | **The forward test cannot finish soon.** Telling +0.12R from zero takes about 850 grade-A trades: roughly a year of every session, and on option results the registered rules most likely end *inconclusive* | Not fixable by code; the app shows the progress |
+| 6 | **Never run on a real broker connection.** The Kite and Upstox streams, logins and option quotes follow the brokers' documentation and are tested against recorded message shapes, but no session has run on a real account (no credentials here); today ran on Upstox's public candles | Your first morning is the real integration test: watch the health panel; nothing it shows is a trade |
+| 7 | **No option data without a broker login.** Today the option card, the chain levels and the option items of the risk strip were empty | Log in; NSE's end-of-day files are used for the tests, not for live levels |
+| 8 | **The phone can still stop it.** The engine runs in a foreground service with a partial wake lock and asks to be exempt from battery optimisation, but it has not run a full session on a real phone, and many Android skins sold in India (MIUI/HyperOS, ColorOS, Funtouch OS, One UI) stop background apps unless *autostart* is allowed and battery is set to *no restrictions* | Set both (see *Android app*), and keep the Telegram bot as a second channel |
+| 9 | **A broker login every morning.** Access tokens expire daily; without a fresh login there is no data | Not fixable by the app: the brokers require it |
+| 10 | **Live minutes are built from quote snapshots; the tests used exchange candles.** A snapshot can miss the extreme trade of a minute, so live zones and sweeps can differ a little from the tested ones | Unmeasured: there is no tick history to compare with |
+| 11 | **A late start loses the open.** The warm-up downloads about five sessions for every symbol; today 103 instruments took 38 to 70 s on a fast link | Start the app before 09:10 |
+
+What did hold up: grade-A stock zones before costs (+0.146R ± 0.027, still negative after costs); index drivers (the
+members' points add up to the index's move: this morning −32.1 against −32.4 for NIFTY); and relative volume, which
+says how far a stock is likely to move in the next half hour, though not which way (*Flow*).
+
+## Live session, 14 Dec 2026
+
+The app ran on the day's real minutes as a phone would have from 09:15: the previous five sessions as warm-up, then
+every closed minute through the runtime (alerts, plans, tiers, routing, the tracker, the Flow book). The data came
+from Upstox's public candle endpoints with the app's own REST code, so minutes are exchange candles rather than
+quote snapshots, and there were no option quotes (no login). The harness is `scripts/live_day.py`.
+
+By 09:56: 755 alerts on 53 symbols, the same 755 under 0.9.0 and 0.9.1 (the detection did not change).
+
+| | 0.9.0 | 0.9.1 |
+|---|---|---|
+| Phone buzzes at the default level | **10**: NIFTY, SENSEX, BANKNIFTY, BANKEX, FINNIFTY and MIDCPNIFTY swept their previous-day or equal highs at 09:20 (*bearish reversal watch*), then BANKEX, BANKNIFTY, FINNIFTY and MIDCPNIFTY again at 09:30 from the 15m chart at the same extremes | **0** (no grade-A setup by 09:56; everything else is *low*) |
+| Held back by the hourly cap | 12 | 0 |
+| Stocks with a heavy minute | 36 of 47 | 21 of 47 |
+
+What the 09:20 sweeps did next: 30 minutes later five of the six indices were lower, NIFTY by 1.7 bp (about
+4 points, roughly 2 points on an at-the-money option before charges and decay), MIDCPNIFTY by 34 bp; FINNIFTY rose
+15 bp. One morning that went the alert's way does not outweigh 256 days in which the same alert averaged −0.9 bp.
+NIFTY was −32.4 points at 09:56; its members added up to −32.1, the five largest contributors −36.6 (Bharti Airtel,
+SBI, Titan and ITC down, Sun Pharma up) against +4.5 for the rest; India VIX 14.99, the 61st percentile (*normal*).
+Three plans had resolved (two grade-C wins, one grade-B loss), none of them grade A. This section covers the morning; the whole session is graded after the close.
 
 ## What you see
 
@@ -164,6 +210,12 @@ It needs Android 7.0+ on a 64-bit phone (almost every phone since 2017).
    03:30 and Kite tokens at 06:00.
 3. Allow notifications, and allow the app to ignore battery optimisation when asked. Without that,
    Android may freeze the scanner when the screen is off.
+4. On most phones sold in India that is not enough. In the phone's own settings for the app, allow
+   **autostart** (Xiaomi/Redmi/POCO: *Autostart*; Oppo/Realme/OnePlus: *Allow auto launch* and *Allow background
+   activity*; Vivo/iQOO: *Background power consumption*; Samsung: keep it out of *Sleeping apps*) and set battery
+   to **No restrictions** / **Unrestricted**. These skins stop background apps that stock Android would keep, and
+   the app cannot change them for you. Keep the Telegram bot on as a second channel until you have seen the phone
+   alert through a whole session with the screen off.
 
 While it runs you'll see an ongoing "obscan" notification with the feed status and a *Stop scanner*
 button. Back closes the screen but keeps scanning; *Stop scanner* ends it.
@@ -174,7 +226,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.9.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.9.1. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -219,8 +271,8 @@ been run against a live account yet.
    then `obscan config set telegram.chat_id=<id> telegram.enabled=true`.
 
 Alerts are batched every few seconds and pass the priority rules first (see *Priority updates*). Telegram has
-its own level (default *high and up*), so the chat gets grade-A plan touches, stops on grade-A plans and major
-index sweeps and breakouts, not every zone event. `/start` and `/help` begin with the fitness statement. Zone touches on an **index** are always *low* (they lost
+its own level (default *high and up*), so the chat gets grade-A plan touches and stops on grade-A plans, not every
+zone event; set it to *medium* to add PDH/PDL breakouts on indices and heavyweights (tested: not a signal). `/start` and `/help` begin with the fitness statement. Zone touches on an **index** are always *low* (they lost
 money in the backtest). Alerts from the simulator or a replay start with **[Practice]**. The bot answers only
 your chat id.
 
@@ -370,7 +422,7 @@ design year, the closest thing to the present, is +0.121R.
   The futures figure was −0.117R in 0.7.0; the change is the tick (and the two-way error), not new trades.
 - **By stop width, futures with the tick** (all three samples): 0-15 bps −0.70R, 15-25 bps −0.24R, 25-35 bps
   −0.02R ± 0.05, 35-50 bps −0.02R ± 0.05, over 50 bps +0.02R ± 0.07. The wide stops only break even.
-- **The option grid is a sensitivity analysis, not a measurement.** There are no historical option quotes, so
+- **The option grid is a sensitivity analysis, not a measurement.** There are no historical intraday option quotes, so
   the volatility and the spread are assumed (ATM, nearest monthly expiry, ask in, bid out, charges in, R over the
   option risk the card shows):
 
@@ -467,6 +519,36 @@ Reproduce: fetch the three samples with `obscan fetch`, score each three ways wi
 then run `python -I scripts/evidence_v07.py` from commit 1780b7b on the nine exports; it prints every number above
 (fixed seeds, same output on every run). Stock lists, dates and the exact commands:
 [docs/forward-test-protocol.md](docs/forward-test-protocol.md#reproducing-the-evidence).
+
+### Every other alert, tested (0.9.1)
+
+Until 0.9.1 only zone touches had been tested. Everything else the app alerts on, sweeps ("reversal watch"),
+PDH/PDL breakouts, changes of character (CHoCH) and breaks of structure (BOS), went out on rules of thumb, and two
+of them (index sweeps and breakouts) buzzed by default. `scripts/alert_study.py` runs the app's own scanner over
+the 1-minute history, makes each alert exactly as the app does, and scores it by the next 30 minutes' move in the
+alert's own direction (a bearish sweep scores when the price falls), gross, from the close of the minute it fired
+on; standard errors clustered by day. Samples: the six indices and the 16 design stocks, Dec 2025 - Dec 2026; NIFTY
+and the same 16 stocks, Dec 2024 - Nov 2025. For a heavyweight (5%+ of an index) the outcome is also the index's
+move (`scripts/heavyweight_study.py`).
+
+| Alert | n (design year) | Next 30 min, design year | The year before | Verdict |
+|---|---|---|---|---|
+| Major sweep on an index | 5,917 | −0.91 bp ± 0.54 | +0.17 ± 0.79 (NIFTY) | no reversal edge |
+| PDH/PDL breakout on an index | 1,427 | +1.23 ± 1.03 | +1.60 ± 1.37 (NIFTY) | small, not significant |
+| CHoCH on an index | 6,045 | +0.48 ± 0.52 | −0.13 ± 0.60 (NIFTY) | nothing |
+| Major sweep on a heavyweight: its index | 8,629 | −0.40 ± 0.40 | −0.33 ± 0.32 (NIFTY) | the index did not follow |
+| Breakout on a heavyweight: its index | 1,436 | +1.52 ± 1.02 | +1.22 ± 0.83 (NIFTY) | followed a little, not significant |
+| Major sweep on another stock | 8,134 | **−2.00 ± 0.65** | −1.00 ± 0.60 | kept going more often than it reversed |
+| Minor sweep on a stock | 49,182 | **−0.61 ± 0.26** | −0.44 ± 0.26 | the same, smaller |
+| Breakout on another stock | 1,476 | +3.05 ± 1.37 | −1.00 ± 1.31 | no consistent sign |
+| CHoCH / BOS on a stock | 15,077 / 18,430 | +0.03 / +0.11 | −0.38 / +0.06 | nothing |
+
+Every row is within a few basis points of zero, and a cash round trip costs 5.5 bps (an option's spread and decay
+cost more). The sweep, sold everywhere as a reversal, did not reverse: on stocks the price more often carried on
+through the level (about −2 bp and −1 bp), on indices it did neither. So 0.9.1 drops the "bullish/bearish reversal
+watch" wording (a sweep alert now says what happened: *5m PDL 26010.50 swept to 25990.00, closed back above it*),
+stops colouring a sweep as a call, moves every sweep and CHoCH to *low* and breakouts on indices and heavyweights
+to *medium*, and puts each test's numbers in the alert's reason (`evidence.ALERT_TESTS`).
 
 ### Forward test
 
@@ -663,9 +745,9 @@ or one sector; tap a row for the stock's card):
 | Column | What it is |
 |---|---|
 | Value, ₹ cr | today's traded value: the exchange's average traded price × volume when the feed sends them (Kite's quote and full modes, Upstox's full feed), else typical price × volume over today's bars |
-| Rel vol | today's volume so far ÷ the **median** of the last five sessions' volume by the same minute (the warm-up loads about five sessions; the median, so one results day in the baseline does not hide today); none with fewer than three |
+| Rel vol | today's volume so far ÷ the **median** of the last five sessions' volume by the same minute (the warm-up loads about five sessions; the median, so one results day in the baseline does not hide today); none with fewer than three. Tested: it tells you how far a stock is likely to move, not which way (below) |
 | Delta, est. | (buy − sell) ÷ volume today. Live minutes split each snapshot's volume by the quote rule (at the ask = buy) or the tick rule; warm-up minutes by where the bar closed in its range. The brokers send no trade-by-trade data, so this is an estimate, not aggressor flow |
-| Heavy, ₹ cr est. | buy − sell traded value in minutes that traded at least **5×** the stock's usual volume for that part of the day. The feeds carry no trade sizes, so a "large trade" cannot be picked out; a heavy minute is the nearest thing the bars show |
+| Heavy, ₹ cr est. | buy − sell traded value in minutes that traded at least **5×** the stock's usual volume for that part of the day: the median minute of its 15-minute slot over the last five sessions, and for each of the first five minutes the same minute on those days (0.9.1: against its slot, 09:15 read as heavy on 36% of stock-days, the opening auction rather than a large trader; now 4%, as later minutes are). The feeds carry no trade sizes, so a "large trade" cannot be picked out; a heavy minute is the nearest thing the bars show |
 | VWAP % away | distance from the session VWAP the card shows |
 
 **Active** marks relative volume above 1.5 with |delta| above 0.25, the design brief's thresholds. It was then
@@ -681,6 +763,21 @@ No direction in either year, and a round trip in cash costs about 5.5 bps at the
 at ₹1 lakh). The flag says a stock is busy, not which way it goes next; the tab says so under the table and `/flow`
 under its list.
 
+**Relative volume does say how far** (0.9.1, `scripts/flow_study.py --size`, the same stocks and checkpoints): the
+size of the next 30 minutes' move, each stock against its own usual 30-minute move, rises with relative volume in
+both years.
+
+| Rel vol | Dec 2025 - Dec 2026 | Dec 2024 - Nov 2025 |
+|---|---|---|
+| under 0.8 | 1.26 ± 0.02 (90,009) | 1.27 ± 0.02 (87,535) |
+| 0.8 to 1.5 | 1.36 ± 0.02 | 1.37 ± 0.02 |
+| 1.5 to 3 | 1.52 ± 0.02 | 1.53 ± 0.03 |
+| 3 and up | **1.84 ± 0.03** (14,842) | **1.87 ± 0.04** (13,744) |
+
+(Mean |move| over the stock's median |move|, so 1 is a median half hour.) A stock at three times its usual volume
+moved about 1.5 times as far as one under 0.8 times: size, not direction, and an option on a busy stock is usually
+priced for it already (not testable here: there are no historical intraday option quotes).
+
 **Index impact** (six indices): the points today the members add up to against the index's own move, the top five
 against the other members (bars and points, *est., all else unchanged*), breadth weighted by traded value, the share
 of the weight rising, the top three's share of the move, and sector points over the day, the last hour and the
@@ -693,8 +790,9 @@ previous-day figure, so the column fills from the second read; the screen says f
 the mid price, the spread and gamma for a 1% move, with the call wall (most call open interest at or above the
 price), the put wall, max pain over the strikes read, the at-the-money straddle (what the market charges for a move
 to expiry, not a forecast) and on expiry day the pin. Quotes come from the broker's REST quote endpoint, the
-option overlay's source, every 30 seconds while the tab is open. None of these was tested here as a signal, and on
-an index the zones did 0.06R a trade worse than random entries, so an index gets levels to read and never a trade.
+option overlay's source, every 30 seconds while the tab is open. Tested on two years of NSE's end-of-day files, none of
+them predicted what followed (*Option levels, tested*, below); on an index the zones did 0.06R a trade worse than
+random entries, so an index gets levels to read and never a trade.
 
 **India VIX** (NIFTY's 30-day implied volatility; Kite `NSE:INDIA VIX`, Upstox `NSE_INDEX|India VIX`, streamed
 with the watchlist): today's value against the last year's closes as a percentile, *calm* below the 25th,
@@ -710,6 +808,36 @@ already flags elsewhere and tappable to where it is handled (the data-health dia
 Not built, on purpose: a regime that gates alerts (the brief's regime line is description only), and the language-
 model committee (the brief's P3, shadow only, not started).
 
+### Option levels, tested
+
+`scripts/chain_study.py` computed the levels the way `obscan/chain.py` does (nearest expiry, ten strikes either side
+of the money for the walls and max pain) from NSE's end-of-day F&O files at every close, 509 sessions from
+25 Nov 2024 to 11 Dec 2026, and checked them against what followed. NSE publishes option prices and open interest
+once a day, so this tests the levels a phone shows before the open, not how they change during the day.
+
+| Test | NIFTY | BANKNIFTY |
+|---|---|---|
+| Next session broke the call wall / any level as far away | 21% / 21% | 30% / 29% |
+| Next session broke the put wall / any level as far away | 29% / 29% | 33% / 35% |
+| Expiry close's distance from max pain / the pin / the strike at the money the evening before | 0.66% / 0.66% / 0.63% (107 expiries) | 0.92% / 0.91% / 0.86% (26) |
+| Max pain nearer the expiry close than that strike | 27 of 107 | 8 of 26 |
+| Price moved toward max pain when max pain was off the money | 30 of 69 (43%) | 8 of 21 (38%) |
+| At-the-money straddle from a close to expiry: payoff over price | 0.93 (SE 0.05), won 39% of 505 | 1.08 (SE 0.16), won 38% of 495 |
+| The same, bought the evening before expiry | 0.90 (SE 0.06), won 36% | 0.82 (SE 0.13), won 31% |
+
+A wall is compared with any level the same number of VIX-implied daily SDs from the close: the walls broke exactly
+as often, so open interest at a strike did not hold the price. Max pain and the pin ended a little further from the
+expiry close than the plain strike at the money, and the price moved toward max pain less than half the time.
+Straddle payoffs are before brokerage, STT and the spread, with standard errors clustered by expiry. BANKNIFTY's
+options have expired monthly since late 2024, so its straddles run up to a month and 26 expiries leave a wide error.
+
+India VIX against NIFTY (`scripts/vix_study.py`, Upstox's public daily candles, 508 sessions): NIFTY's absolute
+daily move was 0.87 (SE 0.03; median 0.72) of what a straddle priced at the previous close's VIX charges, that
+straddle won on 34% of days, and VIX was above the next 21 sessions' realised volatility on 71% of days. By VIX band
+the ratio was 0.80 under 12.2, 0.89 from 12.2 to 14.9 and 0.92 above. So buying index options started behind before
+any signal or charge. That is not a case for selling them: the gap is what insurance against rare large days costs,
+and two years may not contain one.
+
 ## Priority updates
 
 Every alert gets a **tier** and a one-line reason, from fixed rules rather than a blended score:
@@ -717,15 +845,23 @@ Every alert gets a **tier** and a one-line reason, from fixed rules rather than 
 | Tier | What | Why it is there |
 |---|---|---|
 | **critical** | a grade-A plan touch before 15:00 whose own stop leaves an estimate above **+0.03R** after the costs of the instrument you trade (one standard error of the edge, never less than 0.03R); with options, a contract that is not thin and implied volatility under 25% | the only alert that might pay after costs (an estimate, unproven) |
-| **high** | other grade-A plan touches (the alert says how much the costs eat, or that the estimate is within the margin of error), grade-A touches on a thin option or at 25% IV and up, grade-A touches after 15:00, a stopped grade-A plan, a major sweep or PDH/PDL breakout on an index | something you would look at now |
-| **medium** | a major sweep or breakout on a stock with 5%+ weight in an index; an index CHoCH | context for index options, no tested edge |
-| **low** | grade-B and C plan touches (about +0.04R before costs, far below any cost), zone events on indices, structure breaks, minor levels | context; kept in the list |
+| **high** | other grade-A plan touches (the alert says how much the costs eat, or that the estimate is within the margin of error), grade-A touches on a thin option or at 25% IV and up, grade-A touches after 15:00, a stopped grade-A plan | something you would look at now |
+| **medium** | a PDH/PDL breakout on an index, or on a stock with 5%+ weight in an index | the index followed by 1-2 bp in the next 30 minutes in both years tested: not significant, far below option costs |
+| **low** | grade-B and C plan touches (about +0.04R before costs, far below any cost), zone events on indices, every sweep, changes of character, structure breaks, minor levels | tested: no edge (see *Every other alert, tested*); kept in the list |
+
+Until 0.9.0, index sweeps and breakouts were *high* and so buzzed at the default level. They were then tested (next
+section) and neither had an edge, and on a live open they used up the hourly cap in 15 minutes (*Live session,
+14 Dec 2026*). Each alert's reason now quotes its own test, e.g. *major sweep on an index: tested, no reversal edge
+(next 30 min −0.9 bp, SE 0.5; NIFTY the year before +0.2 bp, SE 0.8)*. At the default level only grade-A plans reach
+the phone, which on most days means few or none.
 
 Each channel (phone, desktop, Telegram) has a router that decides, in this order: below your **level**
 (default *high*; *core* symbols count one step louder, but never critical; a **time window** can set a different
 level, e.g. `12:00-13:00 critical` or `15:15-15:30 off`) → **muted** symbol → **snoozed** → **duplicate** within
-5 minutes → **cooldown** per symbol (default 5 minutes) → **hourly cap** (default 10) and a separate **critical
-cap** (default 4 an hour). Critical skips the cooldown and the general cap but not its own. Anything held back
+5 minutes (a sweep: the same extreme within 15 minutes, so the 15m chart does not repeat what the 5m chart said,
+even at a different level) → **the indices together** (one buzz per kind and direction across the six indices
+in 5 minutes: they move together) → **cooldown** per symbol (default 5 minutes) → **hourly cap** (default 10) and
+a separate **critical cap** (default 4 an hour). Critical skips the cooldown and the general cap but not its own. Anything held back
 stays in the list with its reason and goes into the **digest**, sent every 15, 30 or 60 minutes or only on
 request (`/digest`). Settings → *How you trade the setups* sets the instrument, position size, risk per trade and
 the thin-option spread limit; Settings → *Notifications* holds the levels, windows, caps, digest, core and muted
@@ -837,7 +973,8 @@ on earlier days don't change when later days are added.
 - The zone panel shows the distance from price to the invalidation level. Multiply by your option's delta
   to estimate the premium at risk before entering.
 - Option **prices and costs** are shown (see *Option overlay*), and option **open interest** as levels: walls,
-  max pain and the change since the app's first read (see *Flow*), untested as a signal. The "long build-up /
+  max pain and the change since the app's first read (see *Flow*): tested on two years of end-of-day data, they did
+  not predict (*Option levels, tested*). The "long build-up /
   short covering" tags order-block.com shows are **not**: they need futures open-interest history on both brokers.
 - Grades come from trades on the underlying, before costs. Replayed as ATM options at an assumed volatility and
   spread, grade A came out between +0.05R and −0.22R a trade (−0.01 to −0.11R at a 1% spread), never above zero

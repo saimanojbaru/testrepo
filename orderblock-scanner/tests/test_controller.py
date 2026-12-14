@@ -57,6 +57,13 @@ def test_dispatch_read_routes():
         assert len(evidence["iv_noise"]) == 3 and evidence["oc_options"][0]["mean_r"] < 0
         assert evidence["plan_rr"] == 2.0 and evidence["card_vs_2r"]["n"] > 0
         assert evidence["protocol"]["registered"] == "2026-12-13" and evidence["protocol"]["n"] == 0
+        # 0.9.1: every other alert kind, what index option buyers paid, and the option levels, each tested
+        assert {r["key"] for r in evidence["alert_tests"]} >= {"index_sweep", "index_breakout", "stock_sweep"}
+        assert all(r["horizon_min"] == 30 for r in evidence["alert_tests"])
+        assert evidence["vix_test"]["ratio"] < 1 and 0 < evidence["vix_test"]["won"] < 0.5
+        chain = {r["symbol"]: r for r in evidence["chain_tests"]}
+        assert set(chain) == {"NIFTY", "BANKNIFTY"} and chain["NIFTY"]["straddle"][0] < 1
+        assert all(r["max_pain_pct"] >= r["atm_pct"] for r in chain.values())  # max pain no nearer than the money
         assert (await controller.dispatch("GET", "/api/hello"))["type"] == "hello"
         rows = (await controller.dispatch("GET", "/api/overview?min_score=10"))["rows"]
         assert [r["symbol"] for r in rows] == ["AAA", "BBB"]

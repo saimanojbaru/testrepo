@@ -150,7 +150,8 @@ def test_index_zone_alerts_never_buzz_and_carry_no_plan():
     stock = {**zone_alert, "symbol": "SBIN", "ts": 1000,
              "costs": {"rows": {"options": {"cost_r": 0.05, "net_r": 0.096}}}}
     assert tag(stock)["tier"] == "critical"
-    assert tag({"kind": "breakout", "symbol": "NIFTY"})["tier"] == "high"  # a PDH/PDL break is still news
+    # A PDH/PDL break is still news, but tested it is not a signal (the index followed by 1-2 bp, not significant)
+    assert tag({"kind": "breakout", "symbol": "NIFTY"})["tier"] == "medium"
     feed = SimulatedFeed(symbols=["NIFTY", "SBIN"], seed=3, warmup_days=0)
     rt = Runtime(IdleFeed(["NIFTY", "SBIN"]), CFG, 0)
     for b in feed.bars(4):

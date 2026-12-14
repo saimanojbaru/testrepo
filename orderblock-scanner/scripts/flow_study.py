@@ -19,6 +19,11 @@ held-out stocks of docs/forward-test-protocol.md, "Reproducing the evidence"). R
 Result (2025-12-01 to 2026-12-11, then 2024-12-02 to 2025-11-28, 102 stocks): active did +0.37 bp
 (SE 0.73, 5,188 checkpoints on 252 days) and -0.02 bp (SE 0.68, 5,325 on 243 days); active minus not
 active +0.37 bp (SE 0.69) and -0.37 bp (SE 0.63). No direction, and a round trip costs several bp.
+
+With ``--size`` (0.9.1): relative volume against the *size* of the next 30 minutes' move, |return| over
+the stock's own median |30-minute return| that year, by relative-volume band. Under 0.8: 1.26 and 1.27;
+0.8 to 1.5: 1.36 and 1.37; 1.5 to 3: 1.52 and 1.53; 3 and up: 1.84 and 1.87 (SE 0.02 to 0.04, about
+500,000 checkpoints). Busy stocks move further, either way: size, not direction.
 """
 
 from __future__ import annotations
@@ -150,9 +155,46 @@ def report(name: str, rows: list[tuple[str, bool, float, float, float]]) -> None
     print(f"active minus not active: {d:+.2f} bp (SE {se:.2f}, t {d / se:.2f})")
 
 
+SIZE_BANDS = ((0.0, 0.8, "under 0.8"), (0.8, 1.5, "0.8 to 1.5"), (1.5, 3.0, "1.5 to 3"), (3.0, math.inf, "3 and up"))
+
+
+def size_study(folder: Path) -> list[tuple[str, float, float]]:
+    """(day, rvol, |next 30 min return| over the stock's median |30-minute return| in this sample)."""
+    out = []
+    for path in sorted(folder.glob("*.csv")):
+        rows: list[tuple[str, float, float]] = []
+        past: deque[dict[int, float]] = deque(maxlen=BASELINE)
+        for day, bars in days_of(path):
+            pre = prefix(bars)
+            cum = {t: pre[t - OPEN_MIN][0] for t in CHECKS}
+            if len(past) >= MIN_BASE:
+                for t in CHECKS:
+                    vol, _, price = pre[t - OPEN_MIN]
+                    later = pre[t + HORIZON - OPEN_MIN][2]
+                    base = median(p[t] for p in past)
+                    if price and later and vol > 0 and base > 0:
+                        rows.append((day, vol / base, abs(later - price) / price * 1e4))
+            past.append(cum)
+        typical = median(m for _, _, m in rows) if rows else 0.0
+        if typical > 0:
+            out += [(d, r, m / typical) for d, r, m in rows]
+    return out
+
+
+def size_report(name: str, rows: list[tuple[str, float, float]]) -> None:
+    print(f"\n== {name}: {len(rows):,} checkpoints: |next 30 min| over the stock's usual, by relative volume ==")
+    for lo, hi, label in SIZE_BANDS:
+        n, days, mean, se = clustered([(d, m) for d, r, m in rows if lo <= r < hi])
+        print(f"rvol {label:11} n {n:>8,} days {days:>4}  {mean:.2f} (SE {se:.2f})")
+
+
 def main() -> None:
-    for arg in sys.argv[1:]:
-        report(arg, study(Path(arg)))
+    size = "--size" in sys.argv
+    for arg in (a for a in sys.argv[1:] if not a.startswith("--")):
+        if size:
+            size_report(arg, size_study(Path(arg)))
+        else:
+            report(arg, study(Path(arg)))
 
 
 if __name__ == "__main__":

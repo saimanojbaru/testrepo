@@ -27,12 +27,14 @@ AFTER_3PM = 1_765_791_000  # 2025-12-15 15:00 IST
     (alert(plan="p", grade="C", zone_id="z"), "low"),
     (alert(), "low"),                                              # a touch the card is not trading
     (alert(symbol="NIFTY", plan="p", grade="A"), "low"),           # zones lost money on indices
-    (alert("sweep", symbol="NIFTY", severity="high"), "high"),
-    (alert("sweep", symbol="HDFCBANK", severity="high"), "medium"),  # heavyweight
+    (alert("sweep", symbol="NIFTY", severity="high"), "low"),        # tested: no reversal edge on an index
+    (alert("sweep", symbol="HDFCBANK", severity="high"), "low"),     # a heavyweight's sweep: its index did not follow
     (alert("sweep", symbol="IDEA", severity="high"), "low"),
     (alert("sweep", symbol="NIFTY", severity="info"), "low"),
-    (alert("breakout", symbol="BANKNIFTY"), "high"),
-    (alert("CHoCH", symbol="NIFTY"), "medium"),
+    (alert("breakout", symbol="BANKNIFTY"), "medium"),               # the index followed by 1-2 bp, not significant
+    (alert("breakout", symbol="HDFCBANK"), "medium"),
+    (alert("breakout", symbol="IDEA"), "low"),
+    (alert("CHoCH", symbol="NIFTY"), "low"),
     (alert("CHoCH", symbol="SBIN"), "low"),
     (alert("BOS", symbol="SBIN"), "low"),
     (alert("zone_created"), "low"),
@@ -40,6 +42,33 @@ AFTER_3PM = 1_765_791_000  # 2025-12-15 15:00 IST
 def test_tier_rules(a, tier):
     tagged = Classifier().tag(a)
     assert tagged["tier"] == tier and tagged["why"]
+
+
+def test_only_grade_a_plans_buzz_at_the_default_level():
+    """Every other alert kind was tested and none moved the price its way by more than a fraction of a round trip,
+    so at the default level (high) only grade-A plans reach the phone."""
+    c = Classifier()
+    others = [alert("sweep", symbol=s, severity=sev) for s in ("NIFTY", "SENSEX", "HDFCBANK", "IDEA")
+              for sev in ("high", "info")]
+    others += [alert(k, symbol=s) for k in ("breakout", "CHoCH", "BOS") for s in ("NIFTY", "HDFCBANK", "IDEA")]
+    others += [alert(k, zone_id="z9") for k in ("zone_created", "zone_broken")] + [alert(plan="p", grade="B")]
+    assert all(c.tag(a)["tier"] in ("low", "medium") for a in others)
+    assert c.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)))["tier"] == "high"
+
+
+def test_each_tested_alert_says_what_the_test_found():
+    from obscan.evidence import ALERT_TESTS
+    from obscan.priority import tested
+
+    why = Classifier().tag(alert("sweep", symbol="NIFTY", severity="high"))["why"]
+    (m1, se1), (m2, se2), _, _ = ALERT_TESTS["index_sweep"]
+    assert why.startswith("major sweep on an index: tested, no reversal edge")
+    assert f"{m1:+.1f} bp, SE {se1:.1f}" in why and f"NIFTY the year before {m2:+.1f} bp, SE {se2:.1f}" in why
+    assert "the year before" in tested("stock_sweep", "x") and "NIFTY" not in tested("stock_sweep", "x")
+    for key, (design, earlier, what, sample) in ALERT_TESTS.items():
+        assert len(design) == len(earlier) == 2 and design[1] > 0 and earlier[1] > 0 and what and sample, key
+        # none of them is a tradable edge: every mean is within a few bp of zero, below a 5.5 bp cash round trip
+        assert abs(design[0]) < 5.5 and abs(earlier[0]) < 5.5, key
 
 
 def test_a_broken_plan_zone_is_reported_as_stopped_out():
@@ -115,11 +144,34 @@ def test_router_cooldown_dedupe_cap_and_critical_bypass():
 def test_same_level_on_two_timeframes_is_one_alert():
     """The opening-range high swept on the 5m and the 15m chart is one event, not two buzzes."""
     r = Router(NotifyPrefs("low", cooldown_min=0))
-    five = {**alert("sweep", symbol="FINNIFTY", tf=5, level=29381.78, source="ORH"), "tier": "high"}
+    five = {**alert("breakout", symbol="SBIN", tf=5, level=812.4, source="PDH"), "tier": "high"}
     fifteen = {**five, "tf": 15}
     assert r.decide(five).send
     assert "duplicate" in r.decide(fifteen).reason
-    assert r.decide({**five, "level": 29500.0, "ts": 1010}).send  # a different level is a new event
+    assert r.decide({**five, "level": 815.0, "ts": 1010}).send  # a different level is a new event
+
+
+def test_one_sweep_seen_on_two_charts_buzzes_once_even_at_different_levels():
+    """On 14 Dec 2026 the 5m chart swept the opening-range low and the 15m bar, closing up to 10 minutes later,
+    swept a different level at the same extreme. One move, one buzz; a new extreme is a new event."""
+    r = Router(NotifyPrefs("low", cooldown_min=0))
+    five = {**alert("sweep", symbol="SBIN", tf=5, level=801.0, source="ORL", extreme=799.85, direction="bull"),
+            "tier": "high"}
+    fifteen = {**five, "tf": 15, "level": 800.4, "source": "EQL", "ts": five["ts"] + 600}
+    assert r.decide(five).send
+    assert "duplicate" in r.decide(fifteen).reason
+    assert r.decide({**five, "extreme": 797.1, "ts": five["ts"] + 660}).send
+
+
+def test_the_indices_moving_together_buzz_once():
+    r = Router(NotifyPrefs("low", cooldown_min=0))
+    nifty = {**alert("breakout", symbol="NIFTY", ts=10_000, level=26010.0, direction="bear"), "tier": "medium"}
+    assert r.decide(nifty).send
+    together = r.decide({**nifty, "symbol": "SENSEX", "level": 85100.0, "ts": 10_060})
+    assert not together.send and "same move as NIFTY" in together.reason and "together" in together.reason
+    assert r.decide({**nifty, "symbol": "BANKNIFTY", "direction": "bull", "ts": 10_090}).send  # the other way
+    assert r.decide({**nifty, "symbol": "FINNIFTY", "ts": 10_000 + 301}).send  # five minutes on: a new move
+    assert r.decide({**alert("breakout", symbol="SBIN", ts=10_100, direction="bear"), "tier": "medium"}).send
 
 
 def test_router_snooze_and_level_change():

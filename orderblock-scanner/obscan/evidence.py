@@ -56,7 +56,8 @@ COST_SENSITIVITY = (("futures", 1, -0.246, 0.037), ("futures", 2, -0.310, 0.038)
 # The option replay: the ATM call or put of the nearest monthly expiry, bought at the ask and sold at
 # the bid along each grade-A trade's real price path, Black-Scholes at a fixed volatility, charges in.
 # The volatility levels and spreads are a sensitivity grid, assumed, not measured: there are no
-# historical option quotes. (IV %, spread % of the premium, mean R over the card's option risk, SE)
+# historical intraday option quotes (NSE publishes end-of-day prices only). (IV %, spread % of the premium, mean R
+# over the card's option risk, SE)
 OPTION_REPLAY = ((20, 0.5, 0.045, 0.034), (20, 1, -0.012, 0.033), (20, 2, -0.102, 0.032),
                  (30, 0.5, -0.042, 0.027), (30, 1, -0.113, 0.026), (30, 2, -0.220, 0.025))
 # Volatility that changes at random between entry and exit (IV 25%, spread 1%): (SD in points, mean, SE,
@@ -90,9 +91,45 @@ OC_OPTIONS = ((-0.22, 0.726, 0.000, 0.274), (-0.11, 0.357, 0.000, 0.643), (-0.06
               (0.12, 0.005, 0.209, 0.786))
 
 
+# Every alert that is not a zone event, tested (scripts/alert_study.py): the next 30 minutes
+# in the alert's own direction (a bearish sweep scores when the price falls), gross, in basis points, from the
+# close of the minute it fired on, standard errors clustered by day. Two samples: the design year (Dec 2025 -
+# Dec 2026: the six indices and the 16 design stocks) and the year before (NIFTY alone, the same 16 stocks).
+# For a heavyweight it is its index's move: the index it weighs most in, NIFTY the year before.
+# key -> ((mean bp, SE) design year, (mean bp, SE) year before, what was measured, the year before's sample)
+ALERT_TESTS = {
+    "index_sweep": ((-0.91, 0.54), (0.17, 0.79), "major sweeps on an index", "NIFTY"),
+    "index_breakout": ((1.23, 1.03), (1.60, 1.37), "PDH/PDL breakouts on an index", "NIFTY"),
+    "index_choch": ((0.48, 0.52), (-0.13, 0.60), "changes of character on an index", "NIFTY"),
+    "heavy_sweep": ((-0.40, 0.40), (-0.33, 0.32), "a heavyweight's major sweeps, its index's move", "NIFTY"),
+    "heavy_breakout": ((1.52, 1.02), (1.22, 0.83), "a heavyweight's PDH/PDL breakouts, its index's move", "NIFTY"),
+    "stock_sweep": ((-2.00, 0.65), (-1.00, 0.60), "major sweeps on other stocks", "stocks"),
+    "stock_breakout": ((3.05, 1.37), (-1.00, 1.31), "PDH/PDL breakouts on other stocks", "stocks"),
+    "minor_sweep": ((-0.61, 0.26), (-0.44, 0.26), "minor sweeps on stocks", "stocks"),
+}
+ALERT_TEST_HORIZON_MIN = 30
+
 def edge_of(grade: str | None) -> float | None:
     return GRADE_EDGE_R.get(grade or "")
 
+
+# NIFTY's realised daily move over the move India VIX priced (scripts/vix_study.py: 508 sessions, Dec 2024 - Dec 2026;
+# mean |move| over an at-the-money straddle's price at the VIX, SE 0.03). Option buyers paid for more than happened.
+VIX_REALISED_RATIO = 0.87
+VIX_REALISED_SE = 0.03
+VIX_STRADDLE_WON = 0.34   # share of sessions a straddle priced at the VIX paid more than it cost
+
+# The Flow tab's option levels against what followed (scripts/chain_study.py: NSE's end-of-day F&O files, 509
+# sessions, Nov 2024 - Dec 2026, every level read at the close before). Walls: share of next sessions that broke
+# the wall, and the share that break any level that far (in VIX-implied SDs). Expiry: the expiry close's mean
+# distance, % of the price, from max pain, from the pin and from the strike at the money the evening before.
+# Straddle: the at-the-money call and put at a close, held to expiry: payoff over price (mean, SE, closes).
+CHAIN_TESTS = {
+    "NIFTY": {"call_wall": (0.21, 0.21), "put_wall": (0.29, 0.29), "expiries": 107,
+              "max_pain_pct": 0.663, "pin_pct": 0.659, "atm_pct": 0.628, "straddle": (0.93, 0.05, 505)},
+    "BANKNIFTY": {"call_wall": (0.30, 0.29), "put_wall": (0.33, 0.35), "expiries": 26,
+                  "max_pain_pct": 0.922, "pin_pct": 0.910, "atm_pct": 0.861, "straddle": (1.08, 0.16, 495)},
+}
 
 # What the app is fit for, in one statement: the first line of the README, the audit pack, the app's
 # first screen and the Telegram bot's /start. Kept here so every place says the same thing. The advice
@@ -103,7 +140,9 @@ FITNESS = ("Stock-zone context with a negative option expectancy, estimated from
            f"Grade-A setups made +{GRADE_EDGE_R['A']:.2f}R a trade before costs on stocks and years the rules were "
            "not designed on; after costs no way of trading them is above zero beyond the margin of error "
            "(estimates: options -0.11 to -0.01R at a 1% spread of the premium, -0.04 to +0.05R at 0.5%; "
-           f"futures {GRADE_A_NET['futures'][0]:+.2f}R; cash {GRADE_A_NET['cash'][0]:+.2f}R).")
+           f"futures {GRADE_A_NET['futures'][0]:+.2f}R; cash {GRADE_A_NET['cash'][0]:+.2f}R). "
+           "On an index nothing it detects is a tested signal, and over two years NIFTY moved less than its options "
+           f"priced ({VIX_REALISED_RATIO:.2f} of the daily move India VIX implied).")
 
 
 def evidence_payload() -> dict[str, object]:
@@ -123,4 +162,10 @@ def evidence_payload() -> dict[str, object]:
         "card_vs_2r": dict(zip(("diff_r", "se", "n"), CARD_VS_2R, strict=True)),
         "per_stock_day": GRADE_A_PER_STOCK_DAY, "trades_to_confirm": TRADES_TO_CONFIRM_A,
         "oc_options": [{"mean_r": m, "futility": f, "success": s, "inconclusive": i} for m, f, s, i in OC_OPTIONS],
+        "alert_tests": [{"key": k, "what": what, "horizon_min": ALERT_TEST_HORIZON_MIN, "earlier_sample": earlier,
+                         "design_bp": a[0], "design_se": a[1], "earlier_bp": b[0], "earlier_se": b[1]}
+                        for k, (a, b, what, earlier) in ALERT_TESTS.items()],
+        "vix_test": {"ratio": VIX_REALISED_RATIO, "se": VIX_REALISED_SE, "won": VIX_STRADDLE_WON},
+        "chain_tests": [{"symbol": sym, **{k: list(v) if isinstance(v, tuple) else v for k, v in row.items()}}
+                        for sym, row in CHAIN_TESTS.items()],
     }

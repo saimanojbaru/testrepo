@@ -16,6 +16,8 @@ from obscan.flow import (
     CRORE,
     HEAVY_X,
     MIN_BASELINE_DAYS,
+    OPEN_EACH_MIN,
+    SLOT_MIN,
     FlowBook,
     index_flow,
     is_active,
@@ -83,6 +85,32 @@ def test_heavy_minutes_need_five_times_the_usual_volume_and_count_buy_minus_sell
     typical = (201 + 199 + 200) / 3
     net = 3000 * typical + (-8000) * 100.0
     assert stats["heavy_minutes"] == 2 and stats["heavy_cr"] == pytest.approx(round(net / CRORE, 2))
+
+
+def test_the_first_minutes_are_measured_against_the_same_minute_on_past_days_not_their_slot():
+    # The open trades several times the rest of its 15-minute slot every day. Against the slot's median, a normal
+    # 09:15 read as heavy on 36% of stock-days (held-out stocks, one year); each opening minute now has its own.
+    book = FlowBook(OPEN, CLOSE)
+    busy_open = 8000.0
+    for d in range(BASELINE_DAYS):
+        for m in range(SLOT_MIN * 2):
+            book.on_bar(minute_bar(d, m, busy_open if m == 0 else 1000.0))
+    day = BASELINE_DAYS
+    book.on_bar(minute_bar(day, 0, busy_open, buy=8000.0))                      # a usual open: 8x its slot, not heavy
+    assert book.stats("AAA")["heavy_minutes"] == 0
+    book.on_bar(minute_bar(day, 1, 1000.0 * HEAVY_X, buy=5000.0))               # minute 1 has a 1,000 usual: heavy
+    book.on_bar(minute_bar(day, OPEN_EACH_MIN, 1000.0 * HEAVY_X, buy=5000.0))   # past the opening minutes: slot rule
+    assert book.stats("AAA")["heavy_minutes"] == 2
+
+
+def test_an_unusual_open_is_still_heavy_against_the_usual_open():
+    book = FlowBook(OPEN, CLOSE)
+    for d in range(BASELINE_DAYS):
+        for m in range(SLOT_MIN):
+            book.on_bar(minute_bar(d, m, 8000.0 if m == 0 else 1000.0))
+    book.on_bar(minute_bar(BASELINE_DAYS, 0, 8000.0 * HEAVY_X, buy=40_000.0))
+    stats = book.stats("AAA")
+    assert stats["heavy_minutes"] == 1 and stats["heavy_cr"] > 0
 
 
 def test_delta_is_buy_minus_sell_over_all_volume_today():
@@ -155,6 +183,7 @@ def test_flow_message_has_stocks_indices_volatility_and_the_risk_strip(flow_msg)
     rt, msg = flow_msg
     assert msg["type"] == "flow" and msg["practice"] is rt.practice and "not a tested signal" in msg["note"]
     assert "no edge" in msg["active_test"] and "SE" in msg["active_test"]  # the flag carries its sample and SE
+    assert "size not direction" in msg["rvol_test"] and "does not say which way" in msg["rvol_test"]
     stocks = msg["stocks"]
     assert {r["symbol"] for r in stocks} == {"HDFCBANK", "RELIANCE", "SBIN", "INFY", "TCS", "ICICIBANK"}
     values = [r["value_cr"] for r in stocks]

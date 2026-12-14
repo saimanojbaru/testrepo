@@ -309,6 +309,7 @@ export class FlowView {
     this.set("stocks", `<div class="fs-row fs-head"><span>Stock</span>${head}</div>${body || `<div class="empty">${empty}</div>`}${more}`);
     this.set("st-sub", `${d.stocks.length} stocks · ${active} active`);
     this.set("act-test", esc(d.active_test || ""));
+    this.set("rv-test", esc(d.rvol_test || ""));
   }
 
   impactHtml(x) {
@@ -387,9 +388,10 @@ const SHELL = `
     <div class="chips" data-k="st-sectors"></div>
     <div class="fs" data-k="stocks" role="table" aria-label="stocks by traded value"></div>
     <small class="note">Tap a stock for its card. Relative volume: today so far against the median of the last five
-      sessions by the same minute. Delta (est.): buy minus sell volume over all volume today, split by the quote or tick
-      rule live and by where each warm-up bar closed. Heavy (est.): buy minus sell value, ₹ cr, in minutes that traded at
-      least five times the stock's usual volume; the feeds carry no trade sizes. Active: relative volume over
+      sessions by the same minute. <b data-k="rv-test"></b> Delta (est.): buy minus sell volume over all volume today,
+      split by the quote or tick rule live and by where each warm-up bar closed. Heavy (est.): buy minus sell value,
+      ₹ cr, in minutes that traded at least five times the stock's usual volume for that time of day (each of the first
+      five minutes against the same minute on past days); the feeds carry no trade sizes. Active: relative volume over
       ${ACTIVE_RVOL} and delta beyond ±${ACTIVE_DELTA}, thresholds from the design brief, not from data.
       <b data-k="act-test"></b></small>
   </div>

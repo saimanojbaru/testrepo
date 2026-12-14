@@ -12,10 +12,13 @@ that dominates on expiry day). Over the wider strip read (``WALL_STRIKES`` strik
 * the at-the-money straddle: what the market charges for a move by expiry, not a forecast;
 * on expiry day, the pin: the strike near the price with the most open interest (``options.pin_of``).
 
-Levels, not a plan, and not a tested signal: none of these was tested here as a predictor. Quotes
-come from the broker's REST API, the same source as the card's option block; open interest is as
-the broker reports it, and its change is counted from the first read this session (from the open
-only when the app was running at the open).
+Levels, not a plan. Tested in 0.9.1 (``scripts/chain_study.py``, NSE's end-of-day files, two years of
+NIFTY and BANKNIFTY, ``evidence.CHAIN_TESTS``): the walls broke as often as any level that far away,
+expiry closes were no nearer max pain or the pin than the strike at the money the evening before, and
+a straddle held to expiry paid back less than its price. They describe positioning; they do not
+predict. Quotes come from the broker's REST API, the same source as the card's option block; open
+interest is as the broker reports it, and its change is counted from the first read this session
+(from the open only when the app was running at the open).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
+from .evidence import CHAIN_TESTS
 from .net import BrokerError
 from .options import (
     MAX_SPREAD_PCT,
@@ -42,11 +46,15 @@ from .options import (
 from .sectors import is_index
 from .timeutil import IST_OFFSET_SEC, fmt_ist, ist_day
 
+_N = CHAIN_TESTS["NIFTY"]
 SHOW_STRIKES = 2      # strikes either side of the money in the table
 WALL_STRIKES = 10     # strikes either side read for walls, max pain and the pin
 MAX_TRACKED = 5000    # open-interest baselines kept before yesterday's are dropped
 LAKH = 1e5
-NOTE = ("Levels, not a plan: open interest, walls and max pain were never tested here as signals. "
+NOTE = ("Levels, not a plan. Tested on two years of NSE end-of-day data: the walls broke as often as any level that "
+        f"far away ({_N['call_wall'][0]:.0%} of next sessions against {_N['call_wall'][1]:.0%} for NIFTY's call wall), "
+        "expiry closes were no nearer max pain or the pin than the strike at the money the evening before, and "
+        f"NIFTY's at-the-money straddle held to expiry paid back {_N['straddle'][0]:.2f} of its price before charges. "
         "Implied volatility and gamma are estimates from the mid price.")
 INDEX_NOTE = ("Not a tested signal on indices: across all six, zone trades did 0.06R a trade worse than random "
               "ones at the same minute (7,390 touches, before costs), so an index gets levels to read, never a "

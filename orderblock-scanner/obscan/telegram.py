@@ -118,6 +118,8 @@ def format_flow(msg: dict[str, Any], index: str = "NIFTY") -> str:
         active = [r["symbol"] for r in stocks if r["active"]]
         lines.append(f"Active (relative volume over {ACTIVE_RVOL:g}, |delta| over {ACTIVE_DELTA:g}): "
                      f"{', '.join(active) or 'none'}. {msg['active_test']}")
+        if msg.get("rvol_test"):
+            lines.append(f"Relative volume: {msg['rvol_test']}")
     v = msg["volatility"]
     when = "live" if v["live"] else f"close {v['as_of']}"
     rng = (f" · NIFTY range today {v['nifty_range']:.2f}% (median {v['nifty_median_range']:.2f}%)"

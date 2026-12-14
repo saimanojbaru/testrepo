@@ -24,7 +24,7 @@ from .drivers import BASKETS, PriceBook, moves_with
 from .drivers import snapshot as drivers_snapshot
 from .engine import Scanner
 from .feeds.base import Feed, FeedEvent
-from .flow import ACTIVE_TEST, FlowBook, index_flow, risk_items, stock_rows
+from .flow import ACTIVE_TEST, RVOL_TEST, FlowBook, index_flow, risk_items, stock_rows
 from .flow import NOTE as FLOW_NOTE
 from .insights import Setup, build_setup
 from .journal import Journal, PlanTracker, option_record, option_result, record
@@ -508,7 +508,8 @@ class Runtime:
         core = sorted({s for router in self.routers.values() for s in router.prefs.core})
         return {"type": "flow", "status": self.status, "practice": self.practice, "ts": self.exchange_now(),
                 "stocks": stock_rows(engines, self.flow, self.prices), "indices": indices, "core": core,
-                "volatility": vol, "risk": risk, "note": FLOW_NOTE, "active_test": ACTIVE_TEST}
+                "volatility": vol, "risk": risk, "note": FLOW_NOTE, "active_test": ACTIVE_TEST,
+                "rvol_test": RVOL_TEST}
 
     def flush_dirty(self) -> None:
         tfs = self.scanner.cfg.timeframes

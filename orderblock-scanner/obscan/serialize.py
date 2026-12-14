@@ -127,11 +127,13 @@ def alert_for(event: object, high_score: int) -> dict[str, Any] | None:
         return _zone_alert(event, high_score)
     if isinstance(event, SweepEvent):
         lv = event.level
-        bias = "bullish" if event.direction is Direction.BULL else "bearish"
         major = lv.source in ("PDH", "PDL", "EQH", "EQL", "ORH", "ORL")
-        text = f"{lv.tf}m {lv.source} {lv.price:.2f} swept (extreme {event.extreme:.2f}) - {bias} reversal watch"
+        back = "below" if lv.side == "BSL" else "above"
+        # What happened, not a call: tested, the price did not reverse after a sweep any more often than it
+        # kept going (on stocks it more often kept going; ``evidence.ALERT_TESTS``).
+        text = f"{lv.tf}m {lv.source} {lv.price:.2f} swept to {event.extreme:.2f}, closed back {back} it"
         return _alert(event.time, lv.symbol, lv.tf, "sweep", event.direction, "high" if major else "info", text,
-                      level=round(lv.price, 2), source=lv.source)
+                      level=round(lv.price, 2), source=lv.source, extreme=round(event.extreme, 2))
     if isinstance(event, StructureBreak):
         word = "bullish" if event.direction is Direction.BULL else "bearish"
         text = f"{event.tf}m {event.kind.value} {word} through {event.level:.2f}"

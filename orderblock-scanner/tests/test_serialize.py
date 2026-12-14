@@ -51,9 +51,12 @@ def test_zone_alerts():
 
 def test_liquidity_and_structure_alerts():
     sweep = alert_for(SweepEvent(level(), Direction.BULL, 3, ts(0, 9, 45), 98.5), 60)
-    assert sweep["severity"] == "high" and "bullish" in sweep["text"]
+    assert sweep["severity"] == "high" and sweep["extreme"] == 98.5 and sweep["level"] == 99.0
+    # What happened, not a call: tested, sweeps did not reverse more often than they kept going.
+    assert sweep["text"] == "5m PDL 99.00 swept to 98.50, closed back above it"
+    assert "reversal" not in sweep["text"] and "bullish" not in sweep["text"]
     minor = alert_for(SweepEvent(level("swing", "BSL"), Direction.BEAR, 3, ts(0, 9, 45), 99.5), 60)
-    assert minor["severity"] == "info"
+    assert minor["severity"] == "info" and minor["text"].endswith("closed back below it")
     swing = Swing("high", 101, 1, ts(0, 9, 15), 3, ts(0, 9, 30))
     choch = alert_for(StructureBreak("AAA", 5, Direction.BULL, BreakKind.CHOCH, 101, swing, 5, ts(0, 9, 45)), 60)
     assert choch["severity"] == "medium" and choch["kind"] == "CHoCH"

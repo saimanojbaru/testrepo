@@ -193,6 +193,12 @@ function routeText(a) {
   return parts.join(" · ");
 }
 
+// A sweep is not coloured as a call: tested, the price did not reverse after one any more often than it kept going.
+function dirClass(a) {
+  if (a.kind === "sweep") return "";
+  return a.direction === "bull" ? "up" : a.direction === "bear" ? "down" : "";
+}
+
 function alertRow(a, fresh) {
   const tier = a.tier || "low";
   const key = alertKey(a);
@@ -207,7 +213,7 @@ function alertRow(a, fresh) {
   return `
     <div class="alert tier-${esc(tier)}${seen ? " seen" : ""}${enter}">
       <button class="a-main" type="button" data-symbol="${esc(a.symbol)}">
-        <span class="a-top">${label}<b class="${a.direction === "bull" ? "up" : a.direction === "bear" ? "down" : ""}">${esc(a.symbol)}</b>
+        <span class="a-top">${label}<b class="${dirClass(a)}">${esc(a.symbol)}</b>
           ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}${a.practice ? '<span class="tag">practice</span>' : ""}
           <span class="t">${esc(a.time)}</span></span>
         <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
@@ -475,7 +481,7 @@ function evidenceHtml(ev) {
     <h3>Grade A as an option trade: a sensitivity grid, not a measurement</h3>
     ${table(["Volatility", "Spread", "Mean R", "SE"], opt)}
     <p>The ATM option of the nearest monthly expiry, bought at the ask and sold at the bid along each trade's real price
-      path. There are no historical option quotes, so volatility and spread are assumed. With volatility changing at
+      path. There are no historical intraday option quotes, so volatility and spread are assumed. With volatility changing at
       random between entry and exit (IV 25%, 1% spread):</p>
     ${table(["Volatility noise", "Mean R", "SE", "SD a trade"], noise)}
     <p>One point of implied volatility moves a grade-A option trade by about ${ev.vol_point_r.toFixed(2)}R (median), more
@@ -487,6 +493,7 @@ function evidenceHtml(ev) {
       over ${cv.n.toLocaleString("en-IN")} paired alerts: no measurable difference. The plan exits at 2R, as tested; the
       structural level is shown as context.</p>` : ""}
     <h3>Grade A by half-year</h3>${table(["Period", "Mean R"], halves)}
+    ${indexHtml(ev)}
     <h3>Forward test: the only truly forward check</h3>
     <p>Registered ${esc(pr.registered)} (amended ${esc(pr.amended || pr.registered)}), before any forward trade:
       grade-A trades in your instrument (${esc(ev.instrument)}), after real costs, judged at ${pr.looks.join(", ")}
@@ -500,6 +507,41 @@ function evidenceHtml(ev) {
     <p>${ev.trades_to_confirm} trades would be needed to tell +0.12R from zero. Run it on paper: it can catch a clear
       loser, and it cannot prove a small edge.</p>
     <p><b>Now:</b> ${esc(pr.text)}</p></div>`;
+}
+
+// Indices and index options (0.9.1): every other alert kind, what option buyers paid, and the option levels.
+function indexHtml(ev) {
+  const nw = (text) => `<span class="nw">${text}</span>`;
+  const bp = (m, se) => nw(`${m > 0 ? "+" : ""}${minus(m.toFixed(2))} <span class="muted">± ${se.toFixed(2)}</span>`);
+  const alerts = (ev.alert_tests || []).map((r) => `<tr><td>${esc(r.what)}</td><td>${bp(r.design_bp, r.design_se)}</td>`
+    + `<td>${bp(r.earlier_bp, r.earlier_se)}${r.earlier_sample === "NIFTY" ? "*" : ""}</td></tr>`).join("");
+  const chain = ev.chain_tests || [];
+  const v = ev.vix_test;
+  if (!alerts && !chain.length) return "";
+  const row = (label, cell) => `<tr><td>${label}</td>${chain.map((r) => `<td>${nw(cell(r))}</td>`).join("")}</tr>`;
+  const levels = [
+    row("Call wall broken the next session / any level that far", (r) => `${pct(r.call_wall[0])} / ${pct(r.call_wall[1])}`),
+    row("Put wall broken / any level that far", (r) => `${pct(r.put_wall[0])} / ${pct(r.put_wall[1])}`),
+    row("Expiry close from max pain / from the money the evening before",
+      (r) => `${r.max_pain_pct.toFixed(2)}% / ${r.atm_pct.toFixed(2)}%`),
+    row("Straddle from a close to expiry: payoff over price",
+      (r) => `${r.straddle[0].toFixed(2)} <span class="muted">± ${r.straddle[1].toFixed(2)}</span>`),
+  ].join("");
+  return `<h3>Every other alert, tested: the next ${ev.alert_tests?.[0]?.horizon_min ?? 30} minutes its way</h3>
+    ${table(["Alert", "Dec 2025 - Dec 2026, bp", "The year before, bp"], alerts)}
+    <p>* the index alerts were tested on NIFTY the year before. Gross, before any cost; a cash round trip costs about
+      5.5 bps and an option's spread and decay more. None of these is a signal: every sweep and change of character
+      is <i>low</i>, breakouts on indices and heavyweights <i>medium</i>, and only grade-A plans reach the phone at
+      the default level.</p>
+    ${v ? `<h3>Index options: what buyers paid</h3>
+    <p>Over two years NIFTY moved ${v.ratio.toFixed(2)} <span class="muted">± ${v.se.toFixed(2)}</span> of the daily move
+      India VIX priced; a straddle at that price paid more than it cost on ${pct(v.won)} of days. Before any signal
+      or charge, buying options started behind.</p>` : ""}
+    ${chain.length ? `<h3>Option levels against what followed (NSE end-of-day files, two years)</h3>
+    ${table(["Read at the close before", ...chain.map((r) => esc(r.symbol))], levels)}
+    <p>The walls broke as often as any level the same distance away; expiry closes were no nearer max pain (or the
+      pin) than the strike at the money the evening before; a NIFTY straddle held to expiry paid back less than its
+      price on average, before charges. They describe positioning; they did not predict.</p>` : ""}`;
 }
 
 function openEvidence() {

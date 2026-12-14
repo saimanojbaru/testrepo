@@ -642,6 +642,7 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
 .ev-table th:first-child, .ev-table td:first-child { text-align: left; }
 .ev-table td { font-variant-numeric: tabular-nums; }
 .ev-table tr.em td { font-weight: 650; }
+.ev-table .nw { white-space: nowrap; }
 .hl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 14px 0 6px; font-size: 12.5px; }
 .hl dt { color: var(--ink-3); }
 .hl dd { margin: 0; font-variant-numeric: tabular-nums; }

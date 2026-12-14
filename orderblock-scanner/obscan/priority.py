@@ -16,13 +16,16 @@ does not rank trades: see the README's backtest section):
 * high - a grade-A plan touch whose costs eat the edge or leave less than the margin (the usual
   case: the alert says by how much), whose option is thin or above the volatility ceiling, or that
   fires after 15:00 (those trades lasted a median 6 minutes before the square-off);
-  the zone behind a grade-A plan broke (that plan is stopped out); a major liquidity sweep or a
-  PDH/PDL breakout on an index (context for index options, not a tested signal).
-* medium - a major sweep or breakout on a stock that weighs at least ``HEAVY_SHARE`` of an index;
-  a change of character on an index.
+  the zone behind a grade-A plan broke (that plan is stopped out). Nothing else: every other alert
+  kind was tested and none moved the price its way by more than a fraction of any round trip
+  (``evidence.ALERT_TESTS``).
+* medium - a PDH/PDL breakout on an index, or on a stock that weighs at least ``HEAVY_SHARE`` of
+  an index: the index went the breakout's way by 1 to 2 bp in the next 30 minutes in both years
+  tested, short of significance and far short of option costs. Context for index options.
 * low - everything else the list shows: grade-B and grade-C plan touches (about +0.05R before
   costs, a fraction of any instrument's costs), touches the card is not trading, new zones, BOS,
-  minor sweeps, and any zone event on an index (zone trades lost money there).
+  every sweep (no reversal edge on indices; on stocks the price more often kept going), changes of
+  character, and any zone event on an index (zone trades lost money there).
 
 Every channel (phone or desktop notifications, Telegram) has its own ``Router`` with the user's
 level (optionally different in set time windows), core and muted symbols, a per-symbol cooldown,
@@ -40,7 +43,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .drivers import weights_of
-from .evidence import EDGE_MARGIN_R, LATE_MIN
+from .evidence import ALERT_TEST_HORIZON_MIN, ALERT_TESTS, EDGE_MARGIN_R, LATE_MIN
 from .sectors import is_index
 from .timeutil import ist_seconds_of_day
 
@@ -54,6 +57,12 @@ CRITICAL_MARGIN_R = EDGE_MARGIN_R
 OPTION_IV_CEILING = 25.0  # implied volatility, %: at or above it no option plan is critical
 MAJOR_SOURCES = ("PDH", "PDL", "EQH", "EQL", "ORH", "ORL")
 DEDUPE_SEC = 300
+# A sweep seen on the 5m chart is seen again when the 15m bar closes, up to 10 minutes later, often of a
+# different level but always at the same extreme: one move, one buzz.
+SWEEP_DEDUPE_SEC = 900
+# The six indices move together: on 14 Dec 2026 they swept their lows within minutes of each other and the
+# phone buzzed for each. One buzz per kind and direction across the indices in this window.
+INDEX_GROUP_SEC = 300
 HOUR_SEC = 3600
 HELD_MAX = 200
 DIGEST_CHOICES = (0, 15, 30, 60)
@@ -129,20 +138,36 @@ class Classifier:
                 tier = "high" if grade == "A" else "low"
                 return tier, f"the zone behind today's grade {grade} plan broke: that plan is stopped out"
             return "low", "a zone without a plan broke"
-        if kind in ("sweep", "breakout"):
-            major = kind == "breakout" or alert.get("severity") == "high"
-            if not major:
-                return "low", "minor sweep"
-            what = "PDH/PDL breakout" if kind == "breakout" else "major liquidity sweep"
+        if kind == "breakout":
             if index:
-                return "high", f"{what} on an index (context, not a tested signal)"
+                return "medium", f"PDH/PDL breakout on an index: {tested('index_breakout', 'small, not significant')}"
             heavy = heavyweight(symbol)
             if heavy is not None:
-                return "medium", f"{what} on a heavyweight ({heavy[1] * 100:.0f}% of {heavy[0]})"
-            return "low", what
+                return "medium", (f"PDH/PDL breakout on a heavyweight ({heavy[1] * 100:.0f}% of {heavy[0]}): "
+                                  f"{tested('heavy_breakout', 'its index followed, not significantly')}")
+            return "low", f"PDH/PDL breakout: {tested('stock_breakout', 'no consistent edge')}"
+        if kind == "sweep":
+            if alert.get("severity") != "high":
+                return "low", f"minor sweep: {tested('minor_sweep', 'no reversal edge')}"
+            if index:
+                return "low", f"major sweep on an index: {tested('index_sweep', 'no reversal edge')}"
+            heavy = heavyweight(symbol)
+            if heavy is not None:
+                return "low", (f"major sweep on a heavyweight ({heavy[1] * 100:.0f}% of {heavy[0]}): "
+                               f"{tested('heavy_sweep', 'its index did not follow')}")
+            return "low", f"major sweep: {tested('stock_sweep', 'the price more often kept going than reversed')}"
         if kind == "CHoCH" and index:
-            return "medium", "change of character on an index"
+            return "low", f"change of character on an index: {tested('index_choch', 'no edge')}"
         return "low", "context only"
+
+
+def tested(key: str, verdict: str) -> str:
+    """One alert kind's test result in words, e.g. 'tested, no reversal edge (next 30 min -0.9 bp, SE 0.5;
+    NIFTY the year before +0.2 bp, SE 0.8)': the move its way, gross, against a round trip of several bp."""
+    (m1, se1), (m2, se2), _, earlier = ALERT_TESTS[key]
+    before = "NIFTY the year before" if earlier == "NIFTY" else "the year before"
+    return (f"tested, {verdict} (next {ALERT_TEST_HORIZON_MIN} min {m1:+.1f} bp, SE {se1:.1f}; "
+            f"{before} {m2:+.1f} bp, SE {se2:.1f})")
 
 
 def parse_windows(value: Any) -> tuple[tuple[int, int, str], ...]:
@@ -170,6 +195,11 @@ def parse_windows(value: Any) -> tuple[tuple[int, int, str], ...]:
             raise ValueError("a window must start before it ends, within one day")
         out.append((start, end, level))
     return tuple(out)
+
+
+def _hhmm(ts: int) -> str:
+    minute = ist_seconds_of_day(ts) // 60
+    return f"{minute // 60:02d}:{minute % 60:02d}"
 
 
 def window_text(windows: tuple[tuple[int, int, str], ...]) -> list[str]:
@@ -225,6 +255,7 @@ class Router:
     _critical: deque[int] = field(default_factory=deque)    # critical send times in the last hour
     _last_by_symbol: dict[str, int] = field(default_factory=dict)
     _seen: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    _index_group: dict[tuple[str, str], tuple[int, str]] = field(default_factory=dict)  # (kind, dir) -> (ts, symbol)
     _last_digest: int | None = None
 
     def effective_tier(self, alert: dict[str, Any]) -> str:
@@ -247,11 +278,17 @@ class Router:
             return Decision(False, f"{symbol} is muted in Settings")
         if self.snoozed.get(symbol, 0) > now:
             return Decision(False, f"{symbol} is snoozed")
-        # One zone, or one price level, is one event: the same opening-range level swept on the 5m and the
+        # One zone, one price level or one sweep's extreme is one event: the same move seen on the 5m and the
         # 15m chart must not buzz twice.
-        key = (symbol, str(alert.get("kind", "")), str(alert.get("zone_id") or alert.get("level") or ""))
-        if now - self._seen.get(key, -DEDUPE_SEC - 1) <= DEDUPE_SEC:
+        kind = str(alert.get("kind", ""))
+        key, window = self._event_key(alert)
+        if now - self._seen.get(key, -window - 1) <= window:
             return Decision(False, "duplicate of an alert sent minutes ago")
+        group = (kind, str(alert.get("direction", "")))
+        if is_index(symbol) and group in self._index_group:
+            first_ts, first = self._index_group[group]
+            if first != symbol and now - first_ts <= INDEX_GROUP_SEC:
+                return Decision(False, f"same move as {first}'s alert at {_hhmm(first_ts)} (the indices move together)")
         for times in (self._sent, self._critical):
             while times and now - times[0] >= HOUR_SEC:
                 times.popleft()
@@ -272,7 +309,16 @@ class Router:
         self._sent.append(now)
         self._last_by_symbol[symbol] = now
         self._seen[key] = now
+        if is_index(symbol):
+            self._index_group[group] = (now, symbol)
         return Decision(True, f"{tier}: {alert.get('why', '')}".rstrip(": "))
+
+    @staticmethod
+    def _event_key(alert: dict[str, Any]) -> tuple[tuple[str, str, str], int]:
+        symbol, kind = str(alert.get("symbol", "")), str(alert.get("kind", ""))
+        if kind == "sweep" and alert.get("extreme") is not None:
+            return (symbol, kind, f"{alert.get('direction', '')}@{float(alert['extreme']):.2f}"), SWEEP_DEDUPE_SEC
+        return (symbol, kind, str(alert.get("zone_id") or alert.get("level") or "")), DEDUPE_SEC
 
     def snooze(self, symbol: str, until: int) -> None:
         self.snoozed[symbol] = until
