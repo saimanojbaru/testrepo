@@ -89,7 +89,60 @@ What the 09:20 sweeps did next: 30 minutes later five of the six indices were lo
 15 bp. One morning that went the alert's way does not outweigh 256 days in which the same alert averaged −0.9 bp.
 NIFTY was −32.4 points at 09:56; its members added up to −32.1, the five largest contributors −36.6 (Bharti Airtel,
 SBI, Titan and ITC down, Sun Pharma up) against +4.5 for the rest; India VIX 14.99, the 61st percentile (*normal*).
-Three plans had resolved (two grade-C wins, one grade-B loss), none of them grade A. This section covers the morning; the whole session is graded after the close.
+Three plans had resolved (two grade-C wins, one grade-B loss), none of them grade A.
+
+**The whole session**, graded after the close: all 375 minutes through the same harness, under 0.10.0 (0.9.1's
+rules: it adds two tabs and changes none) and under 0.9.0 on the same minutes.
+
+| Whole session | 0.9.0 | 0.10.0 |
+|---|---|---|
+| Alerts | 2,860 | 2,860, the same |
+| Phone buzzes at the default level | **19**: 17 index sweeps (six at 09:20, four at 09:30, seven from 10:30 to 15:25) and the two grade-A plans | **2**: the two grade-A plans |
+| Held back by the hourly cap | 13, all between 09:30 and 10:05 | 0 |
+| Stocks with a heavy minute | 46 of 47 (1,162 heavy minutes) | 46 of 47 (1,122) |
+
+Every plan, in stock R before costs (there were no option quotes):
+
+| Plans | Count | Won (2R) | Stopped | By the clock | Mean R | Total R |
+|---|---|---|---|---|---|---|
+| Grade A, first touches | 2 | 0 | 2 | 0 | −1.00 | −2.00 |
+| Grade B, first touches | 6 | 3 | 2 | 1 | +0.94 | +5.63 |
+| Grade C, all of them retests | 56 | 14 | 25 | 17 | +0.05 | +2.79 |
+| All | 64 | 17 | 29 | 18 | +0.10 | +6.42 |
+
+- **Both buzzes lost.** VEDL (bullish, 13:57) went 1.41R its way, then hit the stop 11 minutes after the touch;
+  TATAPOWER (bearish, 14:06) got to 0.84R and was stopped after 62 minutes. In the backtest 26% of grade-A trades
+  reached 2R, so two without a win is the ordinary two-trade day (0.74² = 55% if the two are independent), not a
+  verdict. Nor does this replay count toward the forward test, which counts only alerts the app journalled live on
+  a real feed.
+- **64 plans came from 21 zones on 15 stocks.** Every touch of a zone makes a plan: one ADANIPORTS zone made
+  eight, POWERGRID's and HAL's six each. Only 8 were first touches; the other 56 were retests, which are never
+  graded above C because the calibration measured first touches only. One day of this orders nothing.
+- **The index sweeps followed the morning, not the sweep.** 25 major index sweeps had 30 minutes of session left:
+
+  | Major index sweeps, next 30 minutes | Sweeps | Went its way | Mean, its way |
+  |---|---|---|---|
+  | 09:20-09:30, bearish | 12 | 10 | +8.7 bp |
+  | 09:40-10:05, bullish | 8 | 1 | −5.7 bp |
+  | 10:30-14:45, four bullish, one bearish | 5 | 1 | −3.7 bp |
+  | The day | 25 | 12 | +1.6 bp (median −2.2) |
+
+  The indices drifted lower until noon (NIFTY 25,977 at 09:16, 25,857 at 12:00), so the bearish sweeps went their
+  way and the bullish ones did not. They fired in ten distinct minutes and the six indices move together, so these
+  are a few readings of one market, not 25 tests; 256 days put the same alert at −0.9 bp. The 15 that 0.9.0 buzzed
+  for with 30 minutes left made +4.6 bp on average, all of it at 09:20 and 09:30.
+- **Heavy minutes stop picking stocks out by the close.** A heavy minute trades five times the usual volume for its
+  slot, 4 to 7% of minutes on past data, so by 15:30 a stock has about two dozen (1,122 across 47 stocks, 6.4% of
+  minutes). The morning's 36 against 21 was the opening-minute rule at work; by the close the two versions differ
+  by 40 heavy minutes. Read the count as a rate, and the net value traded in heavy minutes as the content.
+- **The index drivers held.** NIFTY closed −56.1 points and its members added up to −55.6; SENSEX −224.7 (members
+  −229.8), BANKNIFTY −358.0 (−360.1), MIDCPNIFTY −98.5 (−99.6). BANKEX (−389.2 against −423.1) and FINNIFTY (−8.4
+  against −11.6) fit least well. India VIX 14.95, the 60th percentile (*normal*).
+- **A touch after 15:25 became a 0R trade.** BPCL touched its zone on the last minute; the tracker opened the plan
+  and closed it at its 15:25 deadline, five minutes before the touch, at 0R. The backtest scores such touches at 0R
+  too, so the two agree, but nobody can take that trade. It was grade C; a grade-A touch after 15:25 would enter
+  the forward test the same way. Leaving those out is a protocol amendment, to be decided before the first look and
+  without looking at results, so nothing was changed.
 
 ## What you see
 
