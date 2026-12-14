@@ -920,7 +920,8 @@ standard errors, all slices of a factor on one scale around zero.
 
 **The verdict, and where it departs from the brief.** The brief asked for *consistent with zero* within 1 SE and a
 positive or negative estimate beyond it. Used alone, that line calls about a third of the slices that have no real
-effect positive or negative (32%), and with nine factors and some forty slices that is a dozen false leads. The
+effect positive or negative (32%); the nine factors make dozens of slices (27 in the seven fixed ones, plus one
+per stock and per sector), so every forty slices judged would hold about thirteen false leads. The
 tab keeps the 1-SE line and adds three guards: under 10 trades or 5 days a slice reads *too few to say*; beyond
 1 SE it says whether the estimate is 1-2 SE out (where one slice in three with no effect lands) or beyond 2 SE (one
 in twenty), flagging the latter under 30 trades; and a line under the slices counts the verdicts chance alone would
