@@ -1,1 +1,11 @@
 node_modules/
+
+# Android / Gradle
+build/
+.gradle/
+local.properties
+*.jks
+*.keystore
+.idea/
+*.iml
+.kotlin/
