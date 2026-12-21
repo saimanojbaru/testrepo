@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,6 +27,8 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No release keystore configured: the APK is debug-signed with a throwaway key and cannot be installed over a differently-signed build"
           fi
 
       - name: Test and assemble release APK
@@ -35,6 +40,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: price-wishlist-release-apk
           path: app/build/outputs/apk/release/app-release*.apk
           if-no-files-found: error

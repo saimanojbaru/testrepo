@@ -15,13 +15,20 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
     }
 
     signingConfigs {
         create("release") {
             val keystorePath = System.getenv("KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
+                val missing = listOf("KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+                    .filter { System.getenv(it).isNullOrBlank() }
+                require(missing.isEmpty()) {
+                    "KEYSTORE_PATH is set but ${missing.joinToString(", ")} is missing or blank. " +
+                        "Set all of KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD, " +
+                        "or unset KEYSTORE_PATH to build with the debug key."
+                }
                 storeFile = file(keystorePath)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
@@ -32,6 +39,7 @@ android {
 
     buildTypes {
         release {
+            // R8/minification intentionally off: it cannot be tested on a device in this environment.
             isMinifyEnabled = false
             // Owner-held key when KEYSTORE_PATH is set; otherwise debug signing so the build still works.
             signingConfig = if (System.getenv("KEYSTORE_PATH").isNullOrBlank()) {

@@ -9,3 +9,6 @@ local.properties
 .idea/
 *.iml
 .kotlin/
+
+# Built APKs must never be committed
+*.apk
