@@ -206,6 +206,26 @@ class WishlistRepositoryTest {
     }
 
     @Test
+    fun addFromSearchUsesPagePriceNotCardPrice() = runBlocking {
+        plugin.enqueue(URL, priced(800.0))
+        val card = com.pricewishlist.sites.SearchResult("Card", URL, null, 500.0)
+        val id = (repo.addFromSearch(card, "fake") as AddResult.Added).id
+
+        assertEquals(listOf<Double?>(800.0), points(id).map { it.price })
+    }
+
+    @Test
+    fun addFromSearchKeepsItemWithoutCardPriceWhenPageFetchFails() = runBlocking {
+        plugin.enqueue(URL, UnknownHostException("offline"))
+        val card = com.pricewishlist.sites.SearchResult("Card", URL, null, 500.0)
+        val id = (repo.addFromSearch(card, "fake") as AddResult.Added).id
+
+        assertNotNull(db.itemDao().getById(id))
+        assertTrue(points(id).none { it.price != null })
+        assertEquals(listOf<String?>("offline"), points(id).map { it.error })
+    }
+
+    @Test
     fun addFailsWhenFirstFetchHasNoPriceOrThrows() = runBlocking {
         plugin.enqueue(URL, com.pricewishlist.sites.PriceResult(price = null, error = "unavailable"))
         assertEquals(AddResult.Failed("unavailable"), repo.addFromUrl(URL))

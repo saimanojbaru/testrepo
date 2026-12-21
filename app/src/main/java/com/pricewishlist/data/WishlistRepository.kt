@@ -57,14 +57,7 @@ class WishlistRepository(
         val normalized = plugin.normalizeUrl(resolved)
         if (items.getAll().any { it.url == normalized }) return AddResult.Duplicate
 
-        val result = try {
-            // Jsoup parsing is CPU work; callers (AddScreen) run on Main.
-            withContext(Dispatchers.Default) { plugin.fetchPrice(normalized) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return AddResult.Failed(failureMessage(e))
-        }
+        val result = fetchOffMain(plugin, normalized)
         val price = result.price ?: return AddResult.Failed(result.error ?: "price unavailable")
         val item = newItem(
             title = result.title?.takeIf { it.isNotBlank() } ?: normalized,
@@ -79,11 +72,14 @@ class WishlistRepository(
         val plugin = registry.plugins.firstOrNull { it.id == site } ?: registry.forUrl(r.url)
             ?: return AddResult.UnsupportedSite
         val normalized = plugin.normalizeUrl(r.url)
+        if (items.getAll().any { it.url == normalized }) return AddResult.Duplicate
+        // The search card's price may be stale or a different variant: the first reading comes
+        // from the product page, as in addFromUrl.
+        val result = fetchOffMain(plugin, normalized)
         val item = newItem(r.title.ifBlank { normalized }, normalized, plugin.id, r.imageUrl)
-        val id = items.insert(item)
-        if (id == -1L) return AddResult.Duplicate
-        r.price?.let { prices.insert(PricePoint(itemId = id, price = it, currency = DEFAULT_CURRENCY, timestamp = clock(), error = null)) }
-        return AddResult.Added(id)
+        val price = result.price
+            ?: return insertWithFailurePoint(item, result.error ?: "price unavailable")
+        return insertWithFirstPoint(item, price, result.currency)
     }
 
     /** Adds [item] with [history] in one transaction. Returns the new id, or -1 on a duplicate url. */
@@ -149,6 +145,10 @@ class WishlistRepository(
         applyReading(item.id, price, result.currency)
     }
 
+    /** Jsoup parsing is CPU work; callers (AddScreen) run on Main. */
+    private suspend fun fetchOffMain(plugin: SitePlugin, url: String): PriceResult =
+        withContext(Dispatchers.Default) { fetch(plugin, url) }
+
     private suspend fun fetch(plugin: SitePlugin, url: String): PriceResult = try {
         plugin.fetchPrice(url)
     } catch (e: CancellationException) {
@@ -210,6 +210,15 @@ class WishlistRepository(
             if (newId != -1L) {
                 prices.insert(PricePoint(itemId = newId, price = price, currency = currency, timestamp = clock(), error = null))
             }
+            newId
+        }
+        return if (id == -1L) AddResult.Duplicate else AddResult.Added(id)
+    }
+
+    private suspend fun insertWithFailurePoint(item: Item, message: String): AddResult {
+        val id = db.withTransaction {
+            val newId = items.insert(item)
+            if (newId != -1L) prices.insert(failurePoint(newId, message))
             newId
         }
         return if (id == -1L) AddResult.Duplicate else AddResult.Added(id)
