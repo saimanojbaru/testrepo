@@ -9,7 +9,7 @@ Package: `com.pricewishlist` · version 1.0.0 · min Android 8.0 (API 26).
 - Add an item by pasting a product link (short links such as `amzn.to` and tracking parameters are resolved/normalised; the same product twice is rejected) or by searching a site and picking a result.
 - Checks prices in the background once or twice a day (WorkManager; exact timing is not guaranteed by Android) and via **Settings → Check now**.
 - Notifies once per new low / target hit; no repeat unless the price falls further. Tapping a notification opens the item detail.
-- A failed check (offline, HTTP error, bot-check page, no price on page) is stored as a failure, never as a price. A first reading that drops more than 70% is marked "needs verification" and does not alert.
+- A failed check (offline, HTTP error, bot-check page, no price on page) is stored as a failure, never as a price. A reading more than 70% below the previous price is marked "needs verification" and does not alert.
 - Settings → Export / Import wishlist as JSON via the Android file picker.
 
 Supported sites: **Amazon (amazon.in default), Flipkart, Myntra**.
@@ -52,7 +52,8 @@ Without signing env vars, `assembleRelease` falls back to the **debug** key (fin
 2. Base64 it for GitHub:
 
    ```bash
-   base64 -w0 price-wishlist-release.jks > keystore.b64   # macOS: base64 -i price-wishlist-release.jks
+   base64 -w0 price-wishlist-release.jks > keystore.b64            # Linux
+   base64 -i price-wishlist-release.jks > keystore.b64             # macOS
    ```
 
 3. In the GitHub repo: Settings → Secrets and variables → Actions → New repository secret. Set these four:
@@ -64,6 +65,8 @@ Without signing env vars, `assembleRelease` falls back to the **debug** key (fin
    | `KEY_ALIAS` | `pricewishlist` |
    | `KEY_PASSWORD` | the key password you chose |
 
+   `keytool` creates PKCS12 keystores by default; for PKCS12, `KEY_PASSWORD` must equal `KEYSTORE_PASSWORD`.
+
    Delete `keystore.b64` afterwards. If `KEYSTORE_PATH` is set but a password/alias is missing, the build fails with a clear message. If `KEYSTORE_BASE64` is empty the workflow warns and produces a debug-signed APK.
 
 ## Get the APK and install it
@@ -72,6 +75,7 @@ Without signing env vars, `assembleRelease` falls back to the **debug** key (fin
 2. Send the same `app-release.apk` to each phone (cable, Drive, messaging, ...).
 3. On each phone, allow "install unknown apps" for the app you open the file with (Settings → Apps → Special access → Install unknown apps; wording varies by maker).
 4. Open the APK and install. Use the **same signed APK on every phone**; later versions install over it as updates as long as the key is unchanged (raise `versionCode` in `app/build.gradle.kts` for each new release).
+5. If an earlier test APK is installed (debug-signed or from a different key), export your list, uninstall it, install this one, then import. Android refuses to install over an APK signed with a different key.
 
 ## First-run checklist on a real phone
 
@@ -79,9 +83,10 @@ This app has been verified by unit tests and builds only; it has **not** been ru
 
 - [ ] Install the APK.
 - [ ] Allow notifications when asked.
+- [ ] Settings → Battery → set the app to Unrestricted / disable auto-optimisation (Xiaomi, Oppo, Vivo, Realme and Samsung often kill background jobs for sideloaded apps).
 - [ ] Add one item by pasting a product link from each site (Amazon, Flipkart, Myntra).
 - [ ] Search each site and add a result.
-- [ ] Set a target price just above the current price and tap **Check now** → a notification arrives.
+- [ ] Save a target price at or above the current price → you are alerted immediately on **Save** (from `setTarget`); a later **Check now** will not alert again for the same price.
 - [ ] Tap the notification while the app is open, and again while it is closed → the item detail opens.
 - [ ] Settings → Export, then delete the item, then Import → the item returns.
 - [ ] Rotate the phone during a search → no crash/lost state.
