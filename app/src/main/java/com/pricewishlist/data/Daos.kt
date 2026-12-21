@@ -1,0 +1,43 @@
+package com.pricewishlist.data
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ItemDao {
+    @Query("SELECT * FROM items ORDER BY addedAt DESC")
+    fun observeAll(): Flow<List<Item>>
+
+    /** Returns the new row id, or -1 if an item with the same url exists. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(item: Item): Long
+
+    @Update
+    suspend fun update(item: Item)
+
+    @Delete
+    suspend fun delete(item: Item)
+}
+
+@Dao
+interface PriceDao {
+    @Insert
+    suspend fun insert(point: PricePoint)
+
+    @Query("SELECT * FROM price_points WHERE itemId = :itemId ORDER BY timestamp ASC, id ASC")
+    fun history(itemId: Long): Flow<List<PricePoint>>
+
+    @Query("SELECT MIN(price) FROM price_points WHERE itemId = :itemId AND price IS NOT NULL")
+    suspend fun lowest(itemId: Long): Double?
+
+    @Query(
+        "SELECT * FROM price_points WHERE itemId = :itemId AND price IS NOT NULL " +
+            "ORDER BY timestamp DESC, id DESC LIMIT 1",
+    )
+    suspend fun lastSuccessful(itemId: Long): PricePoint?
+}
