@@ -106,4 +106,15 @@ class PriceCheckWorkerTest {
         assertEquals(1, infos.size)
         assertEquals(WorkInfo.State.ENQUEUED, infos[0].state)
     }
+
+    @Test
+    fun checkNowEnqueuesOneUniqueWorkEvenWhenCalledTwice() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        Scheduler.checkNow(context)
+        Scheduler.checkNow(context)
+
+        val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork("price-check-now").get()
+
+        assertEquals(1, infos.size)
+    }
 }

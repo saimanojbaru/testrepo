@@ -13,6 +13,9 @@ interface ItemDao {
     @Query("SELECT * FROM items ORDER BY addedAt DESC")
     fun observeAll(): Flow<List<Item>>
 
+    @Query("SELECT * FROM items WHERE id = :id")
+    fun observeById(id: Long): Flow<Item?>
+
     /** Returns the new row id, or -1 if an item with the same url exists. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(item: Item): Long
@@ -44,6 +47,9 @@ interface ItemDao {
 interface PriceDao {
     @Insert
     suspend fun insert(point: PricePoint)
+
+    @Query("SELECT * FROM price_points ORDER BY timestamp ASC, id ASC")
+    fun observeAll(): Flow<List<PricePoint>>
 
     @Query("SELECT * FROM price_points WHERE itemId = :itemId ORDER BY timestamp ASC, id ASC")
     fun history(itemId: Long): Flow<List<PricePoint>>

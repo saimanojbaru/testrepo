@@ -11,6 +11,7 @@ import com.pricewishlist.sites.SiteRegistry
 import java.net.URI
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 
 sealed interface AddResult {
     data class Added(val id: Long) : AddResult
@@ -27,13 +28,24 @@ private const val DEFAULT_CURRENCY = "INR"
 
 class WishlistRepository(
     private val db: AppDatabase,
-    private val registry: SiteRegistry,
+    val registry: SiteRegistry,
     private val notifier: Notifier,
     private val resolver: UrlResolver = OkHttpUrlResolver(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val items get() = db.itemDao()
     private val prices get() = db.priceDao()
+
+    fun observeItems(): Flow<List<Item>> = items.observeAll()
+
+    fun observeItem(id: Long): Flow<Item?> = items.observeById(id)
+
+    fun observeAllPoints(): Flow<List<PricePoint>> = prices.observeAll()
+
+    fun history(itemId: Long): Flow<List<PricePoint>> = prices.history(itemId)
+
+    /** Removes the item; its price history goes with it (cascade). */
+    suspend fun delete(item: Item) = items.delete(item)
 
     suspend fun addFromUrl(input: String): AddResult {
         val url = withScheme(input) ?: return AddResult.UnsupportedSite
