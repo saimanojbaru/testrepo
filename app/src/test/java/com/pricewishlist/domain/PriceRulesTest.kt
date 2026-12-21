@@ -55,4 +55,12 @@ class PriceRulesTest {
     @Test fun priceAboveTargetIsNone() {
         assertEquals(Decision.None, decide(900.0, 900.0, 800.0, 700.0, null))
     }
+
+    @Test fun equalToLowWithNoPriorAlertIsNone() {
+        assertEquals(Decision.None, decide(900.0, 900.0, 900.0, null, null))
+    }
+
+    @Test fun returningToPastLowWithNoPriorAlertIsNone() {
+        assertEquals(Decision.None, decide(900.0, 1100.0, 900.0, null, null))
+    }
 }
