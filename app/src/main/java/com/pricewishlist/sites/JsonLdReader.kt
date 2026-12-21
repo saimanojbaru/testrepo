@@ -12,21 +12,23 @@ import org.jsoup.Jsoup
 private const val DEFAULT_CURRENCY = "INR"
 private const val PRICE_UNAVAILABLE = "price unavailable"
 
-/** Reads the first schema.org Product from JSON-LD script tags; null when there is none. */
+/**
+ * Reads the schema.org Product from JSON-LD script tags; null when there is none. Prefers the first
+ * Product that carries a price, falling back to the first Product when none has one.
+ */
 fun readJsonLdProduct(html: String): PriceResult? {
     val scripts = Jsoup.parse(html).select("script[type=application/ld+json]")
-    for (script in scripts) {
-        val root = runCatching { Json.parseToJsonElement(script.data()) }.getOrNull() ?: continue
-        val product = findProduct(root) ?: continue
-        return toPriceResult(product)
-    }
-    return null
+    val results = scripts.asSequence()
+        .mapNotNull { runCatching { Json.parseToJsonElement(it.data()) }.getOrNull() }
+        .flatMap { findProducts(it) }
+        .map(::toPriceResult)
+    return results.firstOrNull { it.price != null } ?: results.firstOrNull()
 }
 
-private fun findProduct(element: JsonElement): JsonObject? = when (element) {
-    is JsonArray -> element.firstNotNullOfOrNull { findProduct(it) }
-    is JsonObject -> if (isProduct(element)) element else element["@graph"]?.let { findProduct(it) }
-    else -> null
+private fun findProducts(element: JsonElement): List<JsonObject> = when (element) {
+    is JsonArray -> element.flatMap { findProducts(it) }
+    is JsonObject -> if (isProduct(element)) listOf(element) else element["@graph"]?.let { findProducts(it) }.orEmpty()
+    else -> emptyList()
 }
 
 private fun isProduct(obj: JsonObject): Boolean = when (val type = obj["@type"]) {

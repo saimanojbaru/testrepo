@@ -81,4 +81,29 @@ class JsonLdReaderTest {
         assertTrue(looksLikeBotCheck("<html><head><title>Access Denied</title></head></html>"))
         assertFalse(looksLikeBotCheck(sample()))
     }
+
+    @Test
+    fun prefersFirstProductThatHasAPrice() {
+        val r = readJsonLdProduct(
+            ld("""[{"@type":"Product","name":"NoOffer"},{"@type":"Product","name":"Priced","offers":{"price":"250"}}]"""),
+        )!!
+        assertEquals(250.0, r.price)
+        assertEquals("Priced", r.title)
+    }
+
+    @Test
+    fun fallsBackToFirstProductWhenNoneHasAPrice() {
+        val r = readJsonLdProduct(
+            ld("""[{"@type":"Product","name":"First"},{"@type":"Product","name":"Second"}]"""),
+        )!!
+        assertNull(r.price)
+        assertEquals("First", r.title)
+    }
+
+    @Test
+    fun picksPricedProductAcrossScriptTags() {
+        val html = """<html><script type="application/ld+json">{"@type":"Product","name":"A"}</script>""" +
+            """<script type="application/ld+json">{"@type":"Product","name":"B","offers":{"price":10}}</script></html>"""
+        assertEquals("B", readJsonLdProduct(html)!!.title)
+    }
 }
