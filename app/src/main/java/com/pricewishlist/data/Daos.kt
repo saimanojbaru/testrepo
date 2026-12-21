@@ -26,6 +26,16 @@ interface ItemDao {
     @Update
     suspend fun update(item: Item)
 
+    // Targeted writes: never overwrite a whole row from a possibly stale snapshot.
+    @Query("UPDATE items SET needsVerification = :flag WHERE id = :id")
+    suspend fun setNeedsVerification(id: Long, flag: Boolean)
+
+    @Query("UPDATE items SET lastAlertedPrice = :price WHERE id = :id")
+    suspend fun setLastAlertedPrice(id: Long, price: Double?)
+
+    @Query("UPDATE items SET targetPrice = :target, lastAlertedPrice = :lastAlerted WHERE id = :id")
+    suspend fun setTarget(id: Long, target: Double?, lastAlerted: Double?)
+
     @Delete
     suspend fun delete(item: Item)
 }
@@ -40,6 +50,12 @@ interface PriceDao {
 
     @Query("SELECT * FROM price_points WHERE itemId = :itemId ORDER BY timestamp DESC, id DESC LIMIT 1")
     suspend fun lastPoint(itemId: Long): PricePoint?
+
+    @Query(
+        "SELECT * FROM price_points WHERE itemId = :itemId AND error LIKE 'needs verification: %' " +
+            "ORDER BY timestamp DESC, id DESC LIMIT 1",
+    )
+    suspend fun lastFlagged(itemId: Long): PricePoint?
 
     @Query("SELECT MIN(price) FROM price_points WHERE itemId = :itemId AND price IS NOT NULL")
     suspend fun lowest(itemId: Long): Double?

@@ -15,6 +15,9 @@ import com.pricewishlist.data.AppDatabase
 import com.pricewishlist.data.WishlistRepository
 import com.pricewishlist.priced
 import com.pricewishlist.sites.SiteRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import java.net.UnknownHostException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -81,5 +84,26 @@ class PriceCheckWorkerTest {
                 // ok
             }
         }
+    }
+
+    @Test
+    fun workerReturnsSuccessWhenRepositoryThrows() = runBlocking {
+        db.close()
+
+        val result = TestListenableWorkerBuilder<PriceCheckWorker>(context).build().doWork()
+
+        assertEquals(ListenableWorker.Result.success(), result)
+    }
+
+    @Test
+    fun schedulerEnqueuesUniquePeriodicWork() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        Scheduler.schedule(context, 12)
+        Scheduler.schedule(context, 24)
+
+        val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork("price-check").get()
+
+        assertEquals(1, infos.size)
+        assertEquals(WorkInfo.State.ENQUEUED, infos[0].state)
     }
 }

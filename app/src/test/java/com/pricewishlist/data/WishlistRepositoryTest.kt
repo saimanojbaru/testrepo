@@ -225,6 +225,9 @@ class WishlistRepositoryTest {
         plugin.responses[url2] = ArrayDeque(listOf(priced(400.0)))
         repo.checkAll()
 
+        val id1 = db.itemDao().getAll().first { it.url == URL }.id
+        assertEquals("boom", db.priceDao().lastPoint(id1)?.error)
+        assertNull(db.priceDao().lastPoint(id1)?.price)
         assertEquals(400.0, db.priceDao().lastSuccessful(id2)?.price)
         assertEquals(1, notifier.alerts.size)
     }
@@ -258,5 +261,59 @@ class WishlistRepositoryTest {
         assertTrue(id > 0 && id != 77L)
         assertEquals(listOf(id, id), points(id).map { it.itemId })
         assertEquals(-1L, repo.insertImported(template, history))
+    }
+
+    @Test
+    fun staleSnapshotDoesNotOverwriteConcurrentTargetEdit() = runBlocking {
+        val id = addAt(1000.0)
+        plugin.responses[URL] = ArrayDeque(listOf(priced(900.0)))
+        plugin.onFetch = {
+            plugin.onFetch = null
+            repo.setTarget(id, 950.0)
+        }
+        repo.checkAll()
+
+        assertEquals(950.0, item(id).targetPrice)
+        assertEquals(1, notifier.alerts.size)
+        assertEquals(900.0, item(id).lastAlertedPrice)
+    }
+
+    @Test
+    fun targetChangeResetsLastAlertedSoLaterTargetHitAlerts() = runBlocking {
+        val id = addAt(1000.0)
+        plugin.responses[URL] = ArrayDeque(listOf(priced(900.0)))
+        repo.checkAll()
+        plugin.responses[URL] = ArrayDeque(listOf(priced(2000.0)))
+        repo.checkAll()
+        repo.setTarget(id, 1500.0)
+        plugin.responses[URL] = ArrayDeque(listOf(priced(1400.0)))
+        repo.checkAll()
+
+        assertEquals(listOf(Decision.NewLow(900.0), Decision.TargetHit(1400.0)), notifier.alerts.map { it.second })
+        repo.setTarget(id, 1500.0)
+        repo.checkAll()
+        assertEquals(2, notifier.alerts.size)
+    }
+
+    @Test
+    fun clearingTargetAlertsNothing() = runBlocking {
+        val id = addAt(1000.0)
+        repo.setTarget(id, null)
+        assertTrue(notifier.alerts.isEmpty())
+        assertNull(item(id).targetPrice)
+    }
+
+    @Test
+    fun confirmationSurvivesFailedCheckBetweenSuspectReadings() = runBlocking {
+        val id = addAt(1000.0)
+        plugin.responses[URL] = ArrayDeque(listOf(priced(100.0)))
+        repo.checkAll()
+        plugin.responses[URL] = ArrayDeque(listOf<Any>(UnknownHostException("offline")))
+        repo.checkAll()
+        plugin.responses[URL] = ArrayDeque(listOf(priced(101.0)))
+        repo.checkAll()
+
+        assertEquals(false, item(id).needsVerification)
+        assertEquals(101.0, db.priceDao().lastSuccessful(id)?.price)
     }
 }

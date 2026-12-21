@@ -37,9 +37,9 @@ class WishlistRepository(
 
     suspend fun addFromUrl(input: String): AddResult {
         val url = withScheme(input) ?: return AddResult.UnsupportedSite
-        val matched = registry.forUrl(url) ?: return AddResult.UnsupportedSite
+        // Short links are resolved first (allowlisted hosts only): plugins match full product URLs.
         val resolved = if (hostOf(url) in SHORT_LINK_HOSTS) resolver.resolve(url) else url
-        val plugin = registry.forUrl(resolved) ?: matched
+        val plugin = registry.forUrl(resolved) ?: return AddResult.UnsupportedSite
         val normalized = plugin.normalizeUrl(resolved)
         if (items.getAll().any { it.url == normalized }) return AddResult.Duplicate
 
@@ -79,14 +79,20 @@ class WishlistRepository(
         id
     }
 
-    /** Sets the target, and alerts once if the latest known price already meets it. */
+    /**
+     * Sets the target (a changed target forgets the old alert level) and alerts once if the latest
+     * known price already meets it.
+     */
     suspend fun setTarget(itemId: Long, target: Double?) {
-        val item = items.getById(itemId) ?: return
-        val updated = item.copy(targetPrice = target)
-        items.update(updated)
-        val last = prices.lastSuccessful(itemId)?.price ?: return
-        val decision = decide(last, previous = null, lowest = null, target = target, lastAlerted = updated.lastAlertedPrice)
-        alertIfNeeded(updated, decision)
+        val alert = db.withTransaction {
+            val item = items.getById(itemId) ?: return@withTransaction null
+            val lastAlerted = if (target == item.targetPrice) item.lastAlertedPrice else null
+            items.setTarget(itemId, target, lastAlerted)
+            val last = prices.lastSuccessful(itemId)?.price ?: return@withTransaction null
+            val decision = decide(last, previous = null, lowest = null, target = target, lastAlerted = lastAlerted)
+            recordAlert(item.copy(targetPrice = target, lastAlertedPrice = lastAlerted), decision)
+        }
+        alert?.let { notifier.priceAlert(it.first, it.second) }
     }
 
     suspend fun checkAll() {
@@ -113,7 +119,7 @@ class WishlistRepository(
             recordFailure(item, result.error ?: "price unavailable")
             return
         }
-        applyReading(item, price, result.currency)
+        applyReading(item.id, price, result.currency)
     }
 
     private suspend fun fetch(plugin: SitePlugin, url: String): PriceResult = try {
@@ -124,44 +130,47 @@ class WishlistRepository(
         PriceResult(price = null, error = failureMessage(e))
     }
 
-    private suspend fun applyReading(item: Item, price: Double, currency: String) {
-        val previous = prices.lastSuccessful(item.id)?.price
-        val lowest = prices.lowest(item.id)
-        val flagged = flaggedPrice(item)
-        var decision = decide(price, previous, lowest, item.targetPrice, item.lastAlertedPrice)
-        if (decision is Decision.NeedsVerification && confirmsFlagged(price, flagged)) {
-            decision = decide(price, null, lowest, item.targetPrice, item.lastAlertedPrice)
+    /** Read-decide-write in one transaction on a fresh row; notify only after it commits. */
+    private suspend fun applyReading(itemId: Long, price: Double, currency: String) {
+        val alert = db.withTransaction {
+            val item = items.getById(itemId) ?: return@withTransaction null
+            val previous = prices.lastSuccessful(itemId)?.price
+            val lowest = prices.lowest(itemId)
+            var decision = decide(price, previous, lowest, item.targetPrice, item.lastAlertedPrice)
+            if (decision is Decision.NeedsVerification && confirmsFlagged(price, flaggedPrice(item))) {
+                decision = decide(price, null, lowest, item.targetPrice, item.lastAlertedPrice)
+            }
+            if (decision is Decision.NeedsVerification) {
+                prices.insert(failurePoint(itemId, "$NEEDS_VERIFICATION_PREFIX$price"))
+                items.setNeedsVerification(itemId, true)
+                return@withTransaction null
+            }
+            prices.insert(PricePoint(itemId = itemId, price = price, currency = currency, timestamp = clock(), error = null))
+            if (item.needsVerification) items.setNeedsVerification(itemId, false)
+            recordAlert(item, decision)
         }
-        if (decision is Decision.NeedsVerification) {
-            prices.insert(failurePoint(item.id, "$NEEDS_VERIFICATION_PREFIX$price"))
-            items.update(item.copy(needsVerification = true))
-            return
-        }
-        prices.insert(PricePoint(itemId = item.id, price = price, currency = currency, timestamp = clock(), error = null))
-        val cleared = if (item.needsVerification) item.copy(needsVerification = false) else item
-        if (cleared !== item) items.update(cleared)
-        alertIfNeeded(cleared, decision)
+        alert?.let { notifier.priceAlert(it.first, it.second) }
     }
 
-    /** Price recorded by the last check when it was held back for verification, if the item is flagged. */
+    /** Most recent held-back reading of a flagged item, even if failed checks came after it. */
     private suspend fun flaggedPrice(item: Item): Double? {
         if (!item.needsVerification) return null
-        val error = prices.lastPoint(item.id)?.error ?: return null
-        if (!error.startsWith(NEEDS_VERIFICATION_PREFIX)) return null
+        val error = prices.lastFlagged(item.id)?.error ?: return null
         return error.removePrefix(NEEDS_VERIFICATION_PREFIX).toDoubleOrNull()
     }
 
     private fun confirmsFlagged(price: Double, flagged: Double?): Boolean =
         flagged != null && flagged > 0 && abs(price - flagged) / flagged <= CONFIRM_TOLERANCE
 
-    private suspend fun alertIfNeeded(item: Item, decision: Decision) {
+    /** Persists the alert level and returns what to notify, or null when the decision is no alert. */
+    private suspend fun recordAlert(item: Item, decision: Decision): Pair<Item, Decision>? {
         val alerted = when (decision) {
             is Decision.NewLow -> decision.price
             is Decision.TargetHit -> decision.price
-            else -> return
+            else -> return null
         }
-        items.update(item.copy(lastAlertedPrice = alerted))
-        notifier.priceAlert(item.copy(lastAlertedPrice = alerted), decision)
+        items.setLastAlertedPrice(item.id, alerted)
+        return item.copy(lastAlertedPrice = alerted) to decision
     }
 
     private suspend fun recordFailure(item: Item, message: String) {

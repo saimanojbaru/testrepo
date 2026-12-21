@@ -14,14 +14,18 @@ class FakeSitePlugin : SitePlugin {
     override val displayName = "Fake"
     val responses = mutableMapOf<String, ArrayDeque<Any>>()
 
+    /** Runs at the start of every fetch, i.e. while a check is in flight. */
+    var onFetch: (suspend () -> Unit)? = null
+
     fun enqueue(url: String, vararg outcomes: Any) {
         responses.getOrPut(url) { ArrayDeque() }.addAll(outcomes)
     }
 
-    override fun matches(url: String) = "fake.test" in url || "amzn.to" in url
+    override fun matches(url: String) = "fake.test" in url
     override fun normalizeUrl(url: String) = url.substringBefore('?')
     override suspend fun search(query: String): List<SearchResult> = emptyList()
     override suspend fun fetchPrice(url: String): PriceResult {
+        onFetch?.invoke()
         val queue = responses[url] ?: error("no response scripted for $url")
         val next = if (queue.size > 1) queue.removeFirst() else queue.first()
         if (next is Throwable) throw next
