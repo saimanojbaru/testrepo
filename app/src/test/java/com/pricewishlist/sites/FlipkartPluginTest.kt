@@ -192,4 +192,41 @@ class FlipkartPluginTest {
         assertEquals("https://www.flipkart.com/search?q=tom+%26+jerry", f.requested[0])
         assertEquals("https://www.flipkart.com/search?q=%E0%A4%B9%E0%A5%87%E0%A4%A1%E0%A4%AB%E0%A5%8B%E0%A4%A8", f.requested[1])
     }
+
+    private val similarBlock = """<div><div>Similar products</div>
+        <a href="/other/p/itm0000000000001?pid=OTHERPID0001"><div>Other</div></a><div>$strikeMrp<div>₹199</div></div></div>"""
+
+    @Test
+    fun mainBlockWithoutPriceIgnoresSimilarProductPrices() {
+        val r = priceOf("""<html><body><h1>Thing</h1><div>Notify me</div>$similarBlock</body></html>""")
+        assertNull(r.price)
+        assertEquals("price unavailable", r.error)
+    }
+
+    @Test
+    fun mainBlockPriceWinsOverLowerSimilarProductPrice() {
+        val r = priceOf("""<html><body><h1>Thing</h1><div>$strikeMrp<div>₹1,299</div></div>$similarBlock</body></html>""")
+        assertEquals(1299.0, r.price)
+    }
+
+    @Test
+    fun selfLinksDoNotEndTheMainBlock() {
+        val self = """<a href="/x/p/itmce6ba87384ad6?pid=acchsjktcrwgfbzw"><div>Thing</div></a>"""
+        val r = priceOf("""<html><body><h1>Thing</h1>$self<div>₹750</div>$similarBlock</body></html>""")
+        assertEquals(750.0, r.price)
+    }
+
+    @Test
+    fun fallbackTitleDropsTruncationMarker() {
+        assertEquals("Thing Name", priceOf("<html><body><h1>Thing Name...<div>more</div></h1></body></html>").title)
+        assertEquals("Thing Name", priceOf("<html><body><h1>Thing Name ... more</h1></body></html>").title)
+        assertEquals("Furniture", priceOf("<html><body><h1>Furniture</h1></body></html>").title)
+    }
+
+    @Test
+    fun pidKeyIsCaseInsensitiveAndFirstPidWins() {
+        val p = plugin()
+        assertEquals("https://www.flipkart.com/x/p/itm1?pid=AAA", p.normalizeUrl("https://www.flipkart.com/x/p/itm1?PID=AAA&lid=L"))
+        assertEquals("https://www.flipkart.com/x/p/itm1?pid=AAA", p.normalizeUrl("https://www.flipkart.com/x/p/itm1?pid=AAA&pid=BBB"))
+    }
 }

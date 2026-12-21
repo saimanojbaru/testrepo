@@ -14,6 +14,7 @@ private const val PRODUCT_LINK = "a[href*=/p/itm]"
 private val PRICE_TEXT = Regex("""^₹\s*\d[\d,]*(?:\.\d+)?$""")
 private val UNAVAILABLE_TEXT = Regex("""^(sold out|currently unavailable|out of stock)\.?$""", RegexOption.IGNORE_CASE)
 private val SPONSORED_TEXT = Regex("""^(sponsored|ad)$""", RegexOption.IGNORE_CASE)
+private val TITLE_MORE = Regex("""(?:\s*(?:\.\.\.|…)\s*more|\s+more)$""")
 private val STRIKE_TAGS = setOf("del", "s", "strike")
 
 /**
@@ -60,11 +61,11 @@ class FlipkartPlugin(private val fetcher: Fetcher) : SitePlugin {
     override suspend fun fetchPrice(url: String): PriceResult {
         val html = fetcher.get(url)
         val doc = Jsoup.parse(html, BASE)
-        val title = doc.selectFirst("h1")?.text()?.removeSuffix("more")?.removeSuffix("...")?.trim()?.ifEmpty { null }
+        val title = doc.selectFirst("h1")?.text()?.let(::cleanTitle)?.ifEmpty { null }
         val image = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifEmpty { null }
         val ld = readJsonLdProduct(html)
         if (ld?.price != null) return ld.copy(title = ld.title ?: title, imageUrl = ld.imageUrl ?: image)
-        val price = if (isUnavailable(doc)) null else dealPrice(doc)
+        val price = if (isUnavailable(doc)) null else mainBlockPrice(doc, url)
         if (price != null) return PriceResult(price = price, title = ld?.title ?: title, imageUrl = ld?.imageUrl ?: image)
         return PriceResult(
             price = null,
@@ -100,6 +101,35 @@ class FlipkartPlugin(private val fetcher: Fetcher) : SitePlugin {
         }
     }
 
+    /**
+     * DOM fallback price, scoped to the main product block so a price from a "Similar products" /
+     * recommendation card is never taken as this item's price. Rule: only nodes that precede the first
+     * link to ANOTHER product (a `/p/itm` link whose pid differs from this page's own pid; the own pid
+     * comes from [url], else canonical/og:url, else any product link counts as "another"). Among those,
+     * nodes after the page's h1 are preferred. Note the sold-out suppression in [fetchPrice] is a
+     * deliberate fail-safe: it can hide a real price, but never reports a wrong one.
+     */
+    private fun mainBlockPrice(doc: Document, url: String): Double? {
+        val ownKey = ownKey(doc, url)
+        val all = doc.getAllElements()
+        val boundary = all.indexOfFirst {
+            it.`is`(PRODUCT_LINK) && productKey(it.absUrl("href")).let { k -> k == null || !k.equals(ownKey, true) }
+        }.let { if (it < 0) all.size else it }
+        val h1 = all.indexOfFirst { it.tagName() == "h1" }
+        val prices = (0 until boundary).filter { i ->
+            val e = all[i]
+            PRICE_TEXT.matches(e.ownText().trim()) && !isStruck(e)
+        }
+        val chosen = prices.firstOrNull { it > h1 } ?: prices.firstOrNull()
+        return chosen?.let { parsePrice(all[it].ownText().trim()) }
+    }
+
+    private fun ownKey(doc: Document, url: String): String? =
+        sequenceOf(url, doc.selectFirst("link[rel=canonical]")?.attr("href"), doc.selectFirst("meta[property=og:url]")?.attr("content"))
+            .filterNotNull().firstNotNullOfOrNull { productKey(it) }
+
+    private fun cleanTitle(raw: String): String = raw.trim().replace(TITLE_MORE, "").trim()
+
     /** First isolated "₹<number>" node that is not struck through (the struck-through one is the MRP). */
     private fun dealPrice(root: Element): Double? =
         root.getAllElements().asSequence()
@@ -119,7 +149,10 @@ class FlipkartPlugin(private val fetcher: Fetcher) : SitePlugin {
             ?: Regex("""/p/(itm\w+)""").find(href)?.groupValues?.get(1)
 
     private fun pidOf(rawQuery: String?): String? =
-        rawQuery?.split('&')?.firstOrNull { it.startsWith("pid=") }?.removePrefix("pid=")?.ifEmpty { null }
+        rawQuery?.split('&')
+            ?.map { it.substringBefore('=') to it.substringAfter('=', "") }
+            ?.firstOrNull { (key, value) -> key.equals("pid", ignoreCase = true) && value.isNotEmpty() }
+            ?.second
 
     private fun hostOf(url: String): String? =
         runCatching { URI(url.trim()).host }.getOrNull()?.lowercase()
