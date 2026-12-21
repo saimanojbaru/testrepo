@@ -23,6 +23,7 @@ private const val MAX_TITLE = 300
 private const val MAX_URL = 2_048
 private const val MAX_SHORT_TEXT = 300
 private const val MAX_PRICE = 10_000_000.0
+private const val MAX_FUTURE_MS = 24L * 60 * 60 * 1000
 private const val DEFAULT_CURRENCY = "INR"
 
 @Serializable
@@ -67,22 +68,20 @@ object WishlistBackup {
         return json.encodeToString(file)
     }
 
-    suspend fun import(text: String, repo: WishlistRepository): ImportResult {
+    suspend fun import(text: String, repo: WishlistRepository, now: Long = System.currentTimeMillis()): ImportResult {
         if (text.length > MAX_BACKUP_CHARS) throw BackupFormatException("Backup file is too large")
         val rawItems = parseItems(text)
         val taken = HashSet<String>()
         var invalid = 0
         val parsed = ArrayList<Parsed>()
         rawItems.forEachIndexed { index, element ->
-            val entry = if (index < MAX_ITEMS) parseItem(element, repo) else null
+            val entry = if (index < MAX_ITEMS) parseItem(element, repo, now) else null
             if (entry == null) invalid++ else parsed += entry
         }
-        var added = 0
-        var duplicates = 0
-        for (entry in parsed) {
-            val duplicateInFile = !taken.add(entry.item.url)
-            if (duplicateInFile || repo.insertImported(entry.item, entry.history) == -1L) duplicates++ else added++
-        }
+        val unique = parsed.filter { taken.add(it.item.url) }
+        val ids = repo.insertAllImported(unique.map { it.item to it.history })
+        val added = ids.count { it != -1L }
+        val duplicates = parsed.size - added
         return ImportResult(added, duplicates, invalid)
     }
 
@@ -101,7 +100,7 @@ object WishlistBackup {
         return obj["items"] as? JsonArray ?: throw BackupFormatException("Missing items")
     }
 
-    private fun parseItem(element: JsonElement, repo: WishlistRepository): Parsed? {
+    private fun parseItem(element: JsonElement, repo: WishlistRepository, now: Long): Parsed? {
         val obj = element as? JsonObject ?: return null
         val rawUrl = obj.string("url")?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_URL } ?: return null
         if (!isWebUrl(rawUrl)) return null
@@ -116,19 +115,19 @@ object WishlistBackup {
             targetPrice = obj.number("targetPrice")?.takeIf { isSanePrice(it) },
             needsVerification = (obj["needsVerification"] as? JsonPrimitive)?.takeIf { !it.isString }?.content == "true",
             lastAlertedPrice = obj.number("lastAlertedPrice")?.takeIf { it.isFinite() && it > 0 },
-            addedAt = obj.long("addedAt") ?: System.currentTimeMillis(),
+            addedAt = obj.long("addedAt")?.takeIf { it >= 0 }?.coerceAtMost(now + MAX_FUTURE_MS) ?: now,
         )
-        return Parsed(item, parseHistory(obj["history"]))
+        return Parsed(item, parseHistory(obj["history"], now))
     }
 
-    private fun parseHistory(element: JsonElement?): List<PricePoint> {
+    private fun parseHistory(element: JsonElement?, now: Long): List<PricePoint> {
         val array = element as? JsonArray ?: return emptyList()
-        return array.mapNotNull { parsePoint(it) }.sortedBy { it.timestamp }.takeLast(MAX_HISTORY)
+        return array.mapNotNull { parsePoint(it, now) }.sortedBy { it.timestamp }.takeLast(MAX_HISTORY)
     }
 
-    private fun parsePoint(element: JsonElement): PricePoint? {
+    private fun parsePoint(element: JsonElement, now: Long): PricePoint? {
         val obj = element as? JsonObject ?: return null
-        val timestamp = obj.long("timestamp") ?: return null
+        val timestamp = obj.long("timestamp")?.takeIf { it >= 0 }?.coerceAtMost(now + MAX_FUTURE_MS) ?: return null
         val priceElement = obj["price"]
         val price = if (priceElement == null || priceElement is JsonNull) null else obj.number("price") ?: return null
         if (price != null && !isSanePrice(price)) return null

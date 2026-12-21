@@ -206,6 +206,29 @@ class WishlistViewModelTest {
 
         assertTrue(site.cancelled)
     }
+
+    @Test
+    fun backupEmitsOneMessageAndIgnoresSecondTapWhileBusy() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val runs = AtomicInteger()
+        viewModel.runBackup { runs.incrementAndGet(); gate.await(); "Exported 3 items" }
+        assertTrue(viewModel.busy.value)
+
+        viewModel.runBackup { runs.incrementAndGet(); "second" }
+        gate.complete(Unit)
+
+        assertEquals("Exported 3 items", withTimeout(5_000) { viewModel.messages.first() })
+        assertEquals(1, runs.get())
+        assertFalse(viewModel.busy.value)
+    }
+
+    @Test
+    fun backupCanRunAgainAfterFinishing() = runBlocking {
+        viewModel.runBackup { "one" }
+        assertEquals("one", withTimeout(5_000) { viewModel.messages.first() })
+        viewModel.runBackup { "two" }
+        assertEquals("two", withTimeout(5_000) { viewModel.messages.first() })
+    }
 }
 
 private class GatedSite(

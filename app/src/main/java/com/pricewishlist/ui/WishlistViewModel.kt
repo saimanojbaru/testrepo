@@ -22,7 +22,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,6 +80,27 @@ class WishlistViewModel(
 
     /** One-shot messages (e.g. "Added") shown by the wishlist screen after the Add screen closes. */
     val messages: Flow<String> = messageChannel.receiveAsFlow()
+
+    private val busyState = MutableStateFlow(false)
+
+    /** True while an export/import runs; the Settings buttons are disabled meanwhile. */
+    val busy: StateFlow<Boolean> = busyState
+
+    /**
+     * Runs [task] (export/import) in the ViewModel's scope so it survives rotation, and never
+     * cancelled half-way. Ignored while another one runs. Its returned text is posted as a message.
+     */
+    fun runBackup(task: suspend () -> String) {
+        if (!busyState.compareAndSet(false, true)) return
+        viewModelScope.launch(dispatcher) {
+            try {
+                val message = withContext(NonCancellable) { task() }
+                postMessage(message)
+            } finally {
+                busyState.value = false
+            }
+        }
+    }
 
     fun postMessage(message: String) {
         messageChannel.trySend(message)

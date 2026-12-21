@@ -80,6 +80,8 @@ fun AppNav(
                 onBack = { navController.popBackStack() },
                 onExport = onExport,
                 onImport = onImport,
+                messages = viewModel.messages,
+                busy = viewModel.busy.collectAsState().value,
             )
         }
     }

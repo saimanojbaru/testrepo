@@ -18,7 +18,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -31,8 +37,13 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onExport: (() -> Unit)? = null,
     onImport: (() -> Unit)? = null,
+    messages: Flow<String> = emptyFlow(),
+    busy: Boolean = false,
 ) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(messages) { messages.collect { snackbar.showSnackbar(it) } }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
@@ -53,8 +64,8 @@ fun SettingsScreen(
             }
             Text("Android decides the exact time; checks may be delayed.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = onCheckNow) { Text("Check now") }
-            if (onExport != null) OutlinedButton(onClick = onExport) { Text("Export wishlist") }
-            if (onImport != null) OutlinedButton(onClick = onImport) { Text("Import wishlist") }
+            if (onExport != null) OutlinedButton(onClick = onExport, enabled = !busy) { Text("Export wishlist") }
+            if (onImport != null) OutlinedButton(onClick = onImport, enabled = !busy) { Text("Import wishlist") }
         }
     }
 }

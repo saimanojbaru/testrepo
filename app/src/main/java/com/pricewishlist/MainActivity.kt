@@ -18,10 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import com.pricewishlist.notify.EXTRA_ITEM_ID
-import androidx.lifecycle.lifecycleScope
 import com.pricewishlist.ui.AppNav
 import com.pricewishlist.ui.BackupActions
-import kotlinx.coroutines.launch
 import com.pricewishlist.ui.AppPrefs
 import com.pricewishlist.ui.PriceWishlistTheme
 import com.pricewishlist.ui.WishlistViewModel
@@ -52,17 +50,17 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* alerts simply stay silent if denied */ }
 
     private val backup by lazy {
-        BackupActions(AppContainer.get(applicationContext).repository, contentResolver)
+        BackupActions(AppContainer.get(applicationContext).repository, applicationContext.contentResolver)
     }
 
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-            if (uri != null) lifecycleScope.launch { viewModel.postMessage(backup.export(uri)) }
+            if (uri != null) viewModel.runBackup { backup.export(uri) }
         }
 
     private val importLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) lifecycleScope.launch { viewModel.postMessage(backup.import(uri)) }
+            if (uri != null) viewModel.runBackup { backup.import(uri) }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {

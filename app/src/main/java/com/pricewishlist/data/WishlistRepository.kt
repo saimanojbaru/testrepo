@@ -92,6 +92,18 @@ class WishlistRepository(
     }
 
     /**
+     * Inserts every entry in ONE transaction: any failure rolls all of them back. A duplicate url
+     * yields -1 for that entry (not an error). Returns the new ids in order.
+     */
+    suspend fun insertAllImported(entries: List<Pair<Item, List<PricePoint>>>): List<Long> = db.withTransaction {
+        entries.map { (item, history) ->
+            val id = items.insert(item.copy(id = 0))
+            if (id != -1L) history.forEach { prices.insert(it.copy(id = 0, itemId = id)) }
+            id
+        }
+    }
+
+    /**
      * Sets the target (a changed target forgets the old alert level) and alerts once if the latest
      * known price already meets it.
      */

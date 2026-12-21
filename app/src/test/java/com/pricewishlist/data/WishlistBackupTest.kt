@@ -229,16 +229,91 @@ class WishlistBackupTest {
         assertEquals(ImportResult(0, 0, 0), import(backup()))
     }
 
-    @Test
-    fun importDoesNotMutateOnFormatError() {
-        val bad = """{"version":1,"exportedAt":1,"items":[{"title":"T","url":"$AMAZON"},"""
+    private fun assertFormatErrorAndUnchanged(json: String) {
         try {
-            import(bad)
+            import(json)
             fail("expected BackupFormatException")
         } catch (e: BackupFormatException) {
             // expected
         }
         assertTrue(items().isEmpty())
+    }
+
+    @Test
+    fun truncatedDocumentAfterValidItemsChangesNothing() {
+        assertFormatErrorAndUnchanged("""{"version":1,"exportedAt":1,"items":[{"title":"T","url":"$AMAZON"},""")
+    }
+
+    @Test
+    fun wrongVersionAfterItemsAppearChangesNothing() {
+        assertFormatErrorAndUnchanged("""{"items":[{"title":"T","url":"$AMAZON"}],"exportedAt":1,"version":2}""")
+    }
+
+    @Test
+    fun itemsNotAnArrayChangesNothing() {
+        assertFormatErrorAndUnchanged("""{"version":1,"exportedAt":1,"items":{"a":{"url":"$AMAZON"}}}""")
+    }
+
+    @Test
+    fun databaseFailureMidImportRollsEverythingBack() {
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER boom BEFORE INSERT ON price_points WHEN NEW.currency = 'BOOM' " +
+                "BEGIN SELECT RAISE(ABORT, 'boom'); END",
+        )
+        val good = entry(AMAZON, ""","history":[{"price":5,"currency":"INR","timestamp":1}]""")
+        val bad = entry(MYNTRA, ""","history":[{"price":5,"currency":"BOOM","timestamp":1}]""")
+        try {
+            import(backup(good, bad))
+            fail("expected the database failure to propagate")
+        } catch (e: BackupFormatException) {
+            fail("not a format error")
+        } catch (e: Exception) {
+            // expected
+        }
+        assertTrue(items().isEmpty())
+    }
+
+    @Test
+    fun validItemsKeptWhenALaterItemIsInvalidInOneTransaction() {
+        val r = import(backup(entry(AMAZON), "{\"url\":5}", entry(MYNTRA)))
+        assertEquals(ImportResult(2, 0, 1), r)
+        assertEquals(2, items().size)
+    }
+
+    @Test
+    fun futureTimestampsAreClampedAndNegativeOnesDropped() {
+        val now = System.currentTimeMillis()
+        val far = now + 365L * 24 * 3_600_000
+        val history = ""","addedAt":$far,"history":[
+            {"price":100,"currency":"INR","timestamp":$now},
+            {"price":1,"currency":"INR","timestamp":$far},
+            {"price":2,"currency":"INR","timestamp":-5}
+        ]"""
+        import(backup(entry(AMAZON, history)))
+        val saved = items().single()
+        val limit = System.currentTimeMillis() + 24L * 3_600_000
+        assertTrue(saved.addedAt <= limit)
+        val pts = pointsOf(saved.id)
+        assertEquals(2, pts.size)
+        assertTrue(pts.all { it.timestamp in 0..limit })
+    }
+
+    @Test
+    fun negativeAddedAtFallsBackToNow() {
+        val before = System.currentTimeMillis()
+        import(backup(entry(AMAZON, ""","addedAt":-1""")))
+        assertTrue(items().single().addedAt >= before)
+    }
+
+    @Test
+    fun unsortedHistoryKeepsMostRecentAfterSorting() {
+        val stamps = (1..5_010).toList().shuffled(java.util.Random(1))
+        val points = stamps.joinToString(",") { """{"price":10,"currency":"INR","timestamp":$it}""" }
+        import(backup(entry(AMAZON, ""","history":[$points]""")))
+        val pts = pointsOf(items().single().id)
+        assertEquals(5_000, pts.size)
+        assertEquals(11L, pts.minOf { it.timestamp })
+        assertEquals(pts.map { it.timestamp }.sorted(), pts.map { it.timestamp })
     }
 
     @Test
