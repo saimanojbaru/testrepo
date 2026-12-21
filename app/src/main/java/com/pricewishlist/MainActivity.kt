@@ -18,7 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import com.pricewishlist.notify.EXTRA_ITEM_ID
+import androidx.lifecycle.lifecycleScope
 import com.pricewishlist.ui.AppNav
+import com.pricewishlist.ui.BackupActions
+import kotlinx.coroutines.launch
 import com.pricewishlist.ui.AppPrefs
 import com.pricewishlist.ui.PriceWishlistTheme
 import com.pricewishlist.ui.WishlistViewModel
@@ -26,6 +29,8 @@ import com.pricewishlist.ui.routeFor
 import com.pricewishlist.work.Scheduler
 
 private const val NO_ITEM = -1L
+private const val BACKUP_FILE_NAME = "price-wishlist-backup.json"
+private val BACKUP_MIME_TYPES = arrayOf("application/json", "text/*", "application/octet-stream")
 
 class MainActivity : ComponentActivity() {
     private val viewModel: WishlistViewModel by viewModels {
@@ -46,6 +51,20 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* alerts simply stay silent if denied */ }
 
+    private val backup by lazy {
+        BackupActions(AppContainer.get(applicationContext).repository, contentResolver)
+    }
+
+    private val exportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) lifecycleScope.launch { viewModel.postMessage(backup.export(uri)) }
+        }
+
+    private val importLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) lifecycleScope.launch { viewModel.postMessage(backup.import(uri)) }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Scheduler.schedule(this, AppPrefs.checkHours(this))
@@ -58,7 +77,12 @@ class MainActivity : ComponentActivity() {
             PriceWishlistTheme {
                 val navController = rememberNavController()
                 this@MainActivity.navController = navController
-                AppNav(navController, viewModel)
+                AppNav(
+                    navController,
+                    viewModel,
+                    onExport = { exportLauncher.launch(BACKUP_FILE_NAME) },
+                    onImport = { importLauncher.launch(BACKUP_MIME_TYPES) },
+                )
                 LaunchedEffect(pendingRoute) {
                     pendingRoute?.let {
                         navController.navigate(it) { launchSingleTop = true }
