@@ -11,7 +11,9 @@ import com.pricewishlist.sites.SiteRegistry
 import java.net.URI
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 
 sealed interface AddResult {
     data class Added(val id: Long) : AddResult
@@ -56,7 +58,8 @@ class WishlistRepository(
         if (items.getAll().any { it.url == normalized }) return AddResult.Duplicate
 
         val result = try {
-            plugin.fetchPrice(normalized)
+            // Jsoup parsing is CPU work; callers (AddScreen) run on Main.
+            withContext(Dispatchers.Default) { plugin.fetchPrice(normalized) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
