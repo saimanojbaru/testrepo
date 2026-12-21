@@ -15,7 +15,12 @@ import com.pricewishlist.sites.SitePlugin
 import com.pricewishlist.sites.SiteRegistry
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
@@ -86,7 +91,7 @@ class WishlistViewModelTest {
         return id
     }
 
-    private suspend fun firstRow() = viewModel.items.first { it.isNotEmpty() }.first()
+    private suspend fun firstRow() = viewModel.items.first { !it.isNullOrEmpty() }!!.first()
 
     @Test
     fun itemRowShowsCurrentAndLowest() = runBlocking {
@@ -154,4 +159,86 @@ class WishlistViewModelTest {
         assertEquals("https://amzn.to/abc", extractFirstUrl("look (https://amzn.to/abc)."))
         assertNull(extractFirstUrl("no link here"))
     }
+
+    @Test
+    fun itemsAreNullUntilFirstDatabaseEmission() = runBlocking {
+        val loaded = viewModel.items.first { it != null }
+
+        assertEquals(emptyList<ItemRow>(), loaded)
+    }
+
+    @Test
+    fun missingItemEmitsNull() = runBlocking {
+        assertNull(viewModel.item(999L).first())
+    }
+
+    @Test
+    fun postedMessageIsDeliveredOnceToTheWishlist() = runBlocking {
+        viewModel.postMessage("Added")
+
+        assertEquals("Added", viewModel.messages.first())
+    }
+
+    @Test
+    fun searchRunsAllPluginsInParallel() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val started = AtomicInteger()
+        val sites = listOf("a", "b").map { GatedSite(it, gate, started, expected = 2) }
+        val registry = SiteRegistry(sites)
+        val vm = WishlistViewModel(WishlistRepository(db, registry, FakeNotifier(), FakeResolver()), registry, dispatcher)
+
+        // A sequential implementation never starts the second site, so the gate never opens and this times out.
+        val state = withTimeout(5_000) { vm.search("q").last() }
+
+        assertEquals(2, state.results.size)
+        assertFalse(state.loading)
+    }
+
+    @Test
+    fun supersededSearchIsCancelled() = runBlocking {
+        val site = HangingSite()
+        val registry = SiteRegistry(listOf(site))
+        val vm = WishlistViewModel(WishlistRepository(db, registry, FakeNotifier(), FakeResolver()), registry, dispatcher)
+
+        val job = launch(dispatcher) { vm.search("q").collect { } }
+        withTimeout(5_000) { site.started.await() }
+        job.cancelAndJoin()
+
+        assertTrue(site.cancelled)
+    }
+}
+
+private class GatedSite(
+    override val id: String,
+    private val gate: CompletableDeferred<Unit>,
+    private val started: AtomicInteger,
+    private val expected: Int,
+) : SitePlugin {
+    override val displayName = id
+    override fun matches(url: String) = false
+    override fun normalizeUrl(url: String) = url
+    override suspend fun search(query: String): List<SearchResult> {
+        if (started.incrementAndGet() == expected) gate.complete(Unit)
+        gate.await()
+        return emptyList()
+    }
+    override suspend fun fetchPrice(url: String) = PriceResult(price = null, error = "unused")
+}
+
+private class HangingSite : SitePlugin {
+    val started = CompletableDeferred<Unit>()
+    @Volatile var cancelled = false
+    override val id = "hang"
+    override val displayName = "Hang"
+    override fun matches(url: String) = false
+    override fun normalizeUrl(url: String) = url
+    override suspend fun search(query: String): List<SearchResult> {
+        started.complete(Unit)
+        try {
+            awaitCancellation()
+        } finally {
+            cancelled = true
+        }
+    }
+    override suspend fun fetchPrice(url: String) = PriceResult(price = null, error = "unused")
 }

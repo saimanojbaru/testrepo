@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +47,6 @@ import com.pricewishlist.data.AddResult
 import com.pricewishlist.notify.formatRupees
 import com.pricewishlist.sites.SearchResult
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 fun addResultMessage(result: AddResult): String = when (result) {
@@ -61,15 +61,20 @@ fun addResultMessage(result: AddResult): String = when (result) {
 fun AddScreen(viewModel: WishlistViewModel, prefillUrl: String?, onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var link by remember { mutableStateOf(prefillUrl.orEmpty()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var link by rememberSaveable { mutableStateOf(prefillUrl.orEmpty()) }
     var state by remember { mutableStateOf(SearchState(emptyList(), loading = false)) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var adding by remember { mutableStateOf(false) }
 
     fun report(result: AddResult) {
-        scope.launch { snackbar.showSnackbar(addResultMessage(result)) }
-        if (result is AddResult.Added) onBack()
+        if (result is AddResult.Added) {
+            // The wishlist shows this once we pop; our own snackbar would vanish with the screen.
+            viewModel.postMessage(addResultMessage(result))
+            onBack()
+        } else {
+            scope.launch { snackbar.showSnackbar(addResultMessage(result)) }
+        }
     }
 
     fun runSearch() {

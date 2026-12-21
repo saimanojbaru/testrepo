@@ -25,6 +25,18 @@ fun addRoute(prefill: String? = null): String =
 
 fun detailRoute(id: Long): String = "detail/$id"
 
+private const val NO_ITEM = -1L
+
+/**
+ * Where an incoming intent should land: a notification's item id opens the detail screen, shared
+ * text opens Add prefilled with the first URL in it. Null when the intent asks for neither.
+ */
+fun routeFor(itemId: Long, action: String?, mimeType: String?, sharedText: String?): String? = when {
+    itemId != NO_ITEM -> detailRoute(itemId)
+    action == "android.intent.action.SEND" && mimeType == "text/plain" -> addRoute(sharedText?.let(::extractFirstUrl))
+    else -> null
+}
+
 @Composable
 fun AppNav(
     navController: NavHostController,
@@ -38,6 +50,7 @@ fun AppNav(
             val rows by viewModel.items.collectAsState()
             WishlistScreen(
                 rows = rows,
+                messages = viewModel.messages,
                 onAdd = { navController.navigate(addRoute()) },
                 onOpen = { navController.navigate(detailRoute(it)) },
                 onSettings = { navController.navigate(ROUTE_SETTINGS) },

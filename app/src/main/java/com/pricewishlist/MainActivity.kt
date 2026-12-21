@@ -11,15 +11,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import com.pricewishlist.notify.EXTRA_ITEM_ID
 import com.pricewishlist.ui.AppNav
 import com.pricewishlist.ui.AppPrefs
 import com.pricewishlist.ui.PriceWishlistTheme
 import com.pricewishlist.ui.WishlistViewModel
-import com.pricewishlist.ui.addRoute
-import com.pricewishlist.ui.detailRoute
-import com.pricewishlist.ui.extractFirstUrl
+import com.pricewishlist.ui.routeFor
 import com.pricewishlist.work.Scheduler
 
 private const val NO_ITEM = -1L
@@ -35,42 +38,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal var navController: NavHostController? = null
+
+    /** Target waiting to be navigated to; set by onCreate/onNewIntent, consumed once by the composition. */
+    private var pendingRoute by mutableStateOf<String?>(null)
+
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* alerts simply stay silent if denied */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Scheduler.schedule(this, AppPrefs.checkHours(this))
-        if (savedInstanceState == null) requestNotificationPermission()
+        if (savedInstanceState == null) {
+            // Only a fresh launch: after process death/rotation the old intent must not be replayed.
+            pendingRoute = routeFor(intent)
+            requestNotificationPermission()
+        }
         setContent {
             PriceWishlistTheme {
                 val navController = rememberNavController()
+                this@MainActivity.navController = navController
                 AppNav(navController, viewModel)
-                androidx.compose.runtime.LaunchedEffect(intent) { route(intent)?.let { navController.navigate(it) } }
+                LaunchedEffect(pendingRoute) {
+                    pendingRoute?.let {
+                        navController.navigate(it) { launchSingleTop = true }
+                        pendingRoute = null
+                    }
+                }
             }
         }
     }
 
+    internal fun onNewIntentForTest(intent: Intent) = onNewIntent(intent)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        routeFor(intent)?.let { pendingRoute = it }
     }
 
-    /** Where an incoming intent should land: a shared link opens Add prefilled, a notification opens the item. */
-    private fun route(intent: Intent?): String? {
-        intent ?: return null
-        val itemId = intent.getLongExtra(EXTRA_ITEM_ID, NO_ITEM)
-        if (itemId != NO_ITEM) {
-            intent.removeExtra(EXTRA_ITEM_ID)
-            return detailRoute(itemId)
-        }
-        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val url = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::extractFirstUrl)
-            intent.action = null
-            return addRoute(url)
-        }
-        return null
-    }
+    private fun routeFor(intent: Intent): String? = routeFor(
+        itemId = intent.getLongExtra(EXTRA_ITEM_ID, NO_ITEM),
+        action = intent.action,
+        mimeType = intent.type,
+        sharedText = intent.getStringExtra(Intent.EXTRA_TEXT),
+    )
 
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pricewishlist.data.Item
 import com.pricewishlist.notify.formatRupees
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 internal fun trendArrow(trend: Trend): String? = when (trend) {
@@ -69,7 +72,8 @@ internal fun trendDescription(trend: Trend): String = when (trend) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WishlistScreen(
-    rows: List<ItemRow>,
+    rows: List<ItemRow>?,
+    messages: Flow<String>,
     onAdd: () -> Unit,
     onOpen: (Long) -> Unit,
     onSettings: () -> Unit,
@@ -80,6 +84,8 @@ fun WishlistScreen(
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Item?>(null) }
+
+    LaunchedEffect(messages) { messages.collect { snackbar.showSnackbar(it) } }
 
     Scaffold(
         topBar = {
@@ -112,7 +118,9 @@ fun WishlistScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (rows.isEmpty()) {
+        if (rows == null) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else if (rows.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Add your first item", style = MaterialTheme.typography.titleMedium)

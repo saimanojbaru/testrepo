@@ -15,7 +15,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.ui.Alignment
+import com.pricewishlist.data.Item
+import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +35,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,22 +47,27 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.pricewishlist.notify.formatRupees
 
-/** Target text -> positive price, or null when it is not a number above zero. */
-fun parseTarget(text: String): Double? =
-    text.trim().replace(",", "").toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(viewModel: WishlistViewModel, itemId: Long, onBack: () -> Unit) {
     val context = LocalContext.current
-    val item by remember(itemId) { viewModel.item(itemId) }.collectAsState(initial = null)
+    var loaded by remember(itemId) { mutableStateOf(false) }
+    var item by remember(itemId) { mutableStateOf<Item?>(null) }
+    LaunchedEffect(itemId) { viewModel.item(itemId).collect { item = it; loaded = true } }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val history by remember(itemId) { viewModel.history(itemId) }.collectAsState(initial = emptyList())
     val row = item?.let { buildRow(it, history) }
-    var targetText by remember { mutableStateOf("") }
+    var targetText by rememberSaveable(itemId) { mutableStateOf("") }
     var targetError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(item?.targetPrice) {
-        targetText = item?.targetPrice?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()
+    // Fill the field from the stored target once per item; later edits (and rotation) keep what was typed.
+    var filled by rememberSaveable(itemId) { mutableStateOf(false) }
+    LaunchedEffect(item?.targetPrice, loaded) {
+        if (loaded && !filled) {
+            targetText = item?.targetPrice?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()
+            filled = true
+        }
     }
 
     Scaffold(
@@ -67,8 +81,23 @@ fun DetailScreen(viewModel: WishlistViewModel, itemId: Long, onBack: () -> Unit)
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (row == null) return@Scaffold
+        if (!loaded) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            return@Scaffold
+        }
+        if (row == null) {
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("This item is no longer in your wishlist", style = MaterialTheme.typography.titleMedium)
+                Button(onClick = onBack, modifier = Modifier.padding(top = 16.dp)) { Text("Go to wishlist") }
+            }
+            return@Scaffold
+        }
         Column(
             Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -99,22 +128,30 @@ fun DetailScreen(viewModel: WishlistViewModel, itemId: Long, onBack: () -> Unit)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     val target = parseTarget(targetText)
-                    if (target == null) targetError = "Enter a number above 0" else viewModel.setTarget(itemId, target)
+                    if (target == null) targetError = "Enter a valid price" else viewModel.setTarget(itemId, target)
                 }) { Text("Save") }
                 OutlinedButton(onClick = { viewModel.setTarget(itemId, null); targetText = ""; targetError = null }) { Text("Clear") }
             }
-            OutlinedButton(onClick = { openUrl(context, row.item.url) }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = {
+                    if (!openUrl(context, row.item.url)) scope.launch { snackbar.showSnackbar("Can't open this link") }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text("Open in browser")
             }
         }
     }
 }
 
-private fun openUrl(context: android.content.Context, url: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
+/** Launches [url] in a browser/app if it is a web link; false when it is not http(s) or nothing can open it. */
+private fun openUrl(context: android.content.Context, url: String): Boolean {
+    val safe = safeBrowseUrl(url) ?: return false
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safe)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try {
         context.startActivity(intent)
+        true
     } catch (_: ActivityNotFoundException) {
-        // No browser installed; nothing sensible to do.
+        false
     }
 }

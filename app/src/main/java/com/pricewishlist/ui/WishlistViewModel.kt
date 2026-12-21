@@ -12,7 +12,9 @@ import com.pricewishlist.sites.SiteRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
@@ -65,10 +67,20 @@ class WishlistViewModel(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
-    val items: StateFlow<List<ItemRow>> = combine(repository.observeItems(), repository.observeAllPoints()) { items, points ->
+    /** Null until the first database emission, so the UI can show progress instead of a false empty state. */
+    val items: StateFlow<List<ItemRow>?> = combine(repository.observeItems(), repository.observeAllPoints()) { items, points ->
         val byItem = points.groupBy { it.itemId }
         items.map { buildRow(it, byItem[it.id].orEmpty()) }
-    }.flowOn(dispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS), emptyList())
+    }.flowOn(dispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS), null)
+
+    private val messageChannel = Channel<String>(Channel.BUFFERED)
+
+    /** One-shot messages (e.g. "Added") shown by the wishlist screen after the Add screen closes. */
+    val messages: Flow<String> = messageChannel.receiveAsFlow()
+
+    fun postMessage(message: String) {
+        messageChannel.trySend(message)
+    }
 
     fun item(id: Long): Flow<Item?> = repository.observeItem(id)
 
