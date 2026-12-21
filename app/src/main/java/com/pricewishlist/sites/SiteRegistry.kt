@@ -5,6 +5,10 @@ class SiteRegistry(val plugins: List<SitePlugin>) {
     fun forUrl(url: String): SitePlugin? = plugins.firstOrNull { it.matches(url) }
 
     companion object {
-        fun default(fetcher: Fetcher): SiteRegistry = SiteRegistry(listOf(AmazonPlugin(fetcher), FlipkartPlugin(fetcher)))
+        fun default(fetcher: Fetcher): SiteRegistry = SiteRegistry(listOf(
+            AmazonPlugin(fetcher),
+            FlipkartPlugin(fetcher),
+            MyntraPlugin(fetcher),
+        ))
     }
 }
