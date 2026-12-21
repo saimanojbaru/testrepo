@@ -17,6 +17,12 @@ interface ItemDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(item: Item): Long
 
+    @Query("SELECT * FROM items ORDER BY addedAt DESC")
+    suspend fun getAll(): List<Item>
+
+    @Query("SELECT * FROM items WHERE id = :id")
+    suspend fun getById(id: Long): Item?
+
     @Update
     suspend fun update(item: Item)
 
@@ -31,6 +37,9 @@ interface PriceDao {
 
     @Query("SELECT * FROM price_points WHERE itemId = :itemId ORDER BY timestamp ASC, id ASC")
     fun history(itemId: Long): Flow<List<PricePoint>>
+
+    @Query("SELECT * FROM price_points WHERE itemId = :itemId ORDER BY timestamp DESC, id DESC LIMIT 1")
+    suspend fun lastPoint(itemId: Long): PricePoint?
 
     @Query("SELECT MIN(price) FROM price_points WHERE itemId = :itemId AND price IS NOT NULL")
     suspend fun lowest(itemId: Long): Double?
