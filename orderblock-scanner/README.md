@@ -68,6 +68,8 @@ was tested (*Every other alert, tested*; *Flow*; *Option levels, tested*). Ranke
 | 13 | **For four months the backtest's last minute is not ordinary trading.** From August to 4 December 2026 Upstox's archive ends each stock's day on NSE's closing-auction print | Measured: without it the held-out grade A is +0.119R instead of +0.121R (*Checked against NSE's own record*) |
 | 14 | **The phone buzzed for trades it had already priced as losing** (found in 0.10.2, replaying 23 Dec). The default level took every grade-A touch: the three in four whose own after-cost estimate was below zero, and touches after the 15:25 square-off. All four of 23 Dec's buzzes were one or the other | **Fixed in 0.10.2**: those are *medium* and *low*. About one grade-A buzz a day remains, at break-even after costs within the margin of error (*Why the grade-A alerts lost money*) |
 | 15 | **The edge is in the first minute.** Entered one minute after the alert, grade A made +0.090R before costs instead of +0.146R; three minutes late, +0.060R. A buzz read and acted on by hand gives up much of it | Not fixable by a rule: act inside the Board's one-minute window, or not at all |
+| 16 | **There are no safe bets in these alerts** (0.11.0). The Careful profile, critical plans only, two a day, the stop to the entry at +1R, made +0.10R ± 0.09 a trade after futures costs on the two held-out years: not told apart from zero, and it still lost 58% of its trades after costs; a third of all its trades lost the whole stop. Taking more plans for more risk means taking cost-negative ones (−0.22R a trade, worst day −39R) | A finding: shown in Settings, the evidence and `/profile`. The app's Bold never takes cost-negative plans (*Risk profiles*) |
+| 17 | **No other factor beats the grade.** Fifteen were tested on two years (expiry days, gaps, volume, VIX, NIFTY's own move, crowding, turnover and more); none reached the bar, and news, the F&O ban list, macro days, global cues, flows and the order book are not measured at all | Every grade-A plan lists all 32 factors with its own values, what decides it, the tested context and what to check yourself |
 
 What did hold up: grade-A stock zones before costs (+0.146R ± 0.027, still negative after costs); index drivers (the
 members' points add up to the index's move: this morning −32.1 against −32.4 for NIFTY); and relative volume, which
@@ -264,6 +266,112 @@ tests. A grade or plan change would end the forward test ("If the rules that mak
 costs), the test ends and a new one starts with a new registration") on evidence that does not meet its own bar. That
 is your call, not the app's.
 
+## Risk profiles: safe bets and high risk (0.11.0)
+
+Three ways to trade the same grade-A plans, chosen in Settings (*How you trade the setups*) or with `/profile`. Their
+rules were written down before any result was seen (one change after, labelled below) and replayed on the two held-out
+years exactly as the app runs them (`scripts/profile_study.py`; the exports and 1-minute candles of *Why the grade-A
+alerts lost money*; errors clustered by day and by stock).
+
+**The finding first.** A profile changes how often you trade and how a bad day looks. It does not change the edge: after
+costs no profile is told apart from zero, or from another. *Safe bets* in the sense of a high win rate do not exist in
+these alerts: Careful still loses 58% of its trades after costs, and a third of all its trades lose the whole stop.
+A *high-risk* set that takes more plans has to take the ones whose costs exceed their edge, and those lose: −0.22R a
+trade after futures costs, worst day −39R.
+
+| Profile | Takes | Exit | Daily limits |
+|---|---|---|---|
+| **Careful** (safe bets) | grade-A plans in the *critical* tier: the plan's own stop clears your costs with margin, before 15:00 | 2R; the stop moves to the entry from the minute after the trade is 1R up | 2 trades; no new trade once the day's closed trades are at −2R after costs |
+| **Tested** (default) | *critical* and *high*: the 0.10.2 routing, unchanged | 2R, as registered | none |
+| **Bold** (high risk) | *critical* and *high* | 3R | 6 trades; −3R |
+
+Measured on the two held-out years (the held-out stocks in the design year and the same stocks the year before),
+futures costs, each profile's own exit and limits:
+
+| Profile | Trades a day | After costs, a trade | Design year / year before | Lost the whole stop | Reached the target | Worst day | Worst run | Losing streak |
+|---|---|---|---|---|---|---|---|---|
+| Careful | 0.4 | **+0.10R ± 0.09** | +0.11 / +0.10 | 33% | 17% | −2.2R | −12.9R | 13 |
+| Tested | 1.0 | **+0.05R ± 0.05** | +0.07 / +0.04 | 35% | 17% | −3.7R | −13.8R | 8 |
+| Bold | 0.9 | **+0.06R ± 0.06** | +0.12 / +0.00 | 37% | 8% | −3.7R | −17.5R | 8 |
+| Bold as first written (also the *medium* tier) | 3.9 | **−0.22R ± 0.05** | −0.26 / −0.17 | 54% | 17% | −39.4R | −456R | 20 |
+
+With cash costs: Careful +0.02R ± 0.07, Tested +0.05R ± 0.05, Bold +0.05R ± 0.05, Bold as first written −0.17R ± 0.04.
+Options cannot be replayed this way (no historical option quotes); the app shows the futures figures for them, labelled.
+At ₹1,000 risked a trade (*Risk per trade* in Settings), Careful's worst day was about −₹2,200 and its worst run
+−₹12,900; Bold's −₹3,700 and −₹17,500. No profile takes grade B or C: before the square-off grade B made +0.05R ± 0.02
+before costs and −0.20R after futures costs (4,293 plans).
+
+**Exits, every grade-A plan, before costs** (paired: the same alerts, each exit against 2R):
+
+| Exit | Design year | Year before | Against 2R: design year / year before | Losing trades |
+|---|---|---|---|---|
+| 1R | +0.091 | +0.141 | −0.030 ± 0.023 / −0.030 ± 0.027 | 42% / 40% |
+| 1.5R | +0.103 | +0.143 | −0.018 ± 0.016 / −0.029 ± 0.018 | 49% / 48% |
+| **2R (registered)** | +0.121 | +0.172 | | 53% / 51% |
+| 3R | +0.142 | +0.206 | +0.021 ± 0.018 / +0.035 ± 0.019 | 56% / 54% |
+| 2R, stop to entry at +1R | +0.095 | +0.131 | −0.026 ± 0.016 / −0.040 ± 0.018 | 42% / 40% |
+
+A nearer target or a stop moved to the entry wins more often and makes less; 3R is ahead of 2R by about one standard
+error in each year, short of a finding. The rule fixed in advance: on the profile's own alerts, an exit passes if it is
+no worse than −0.03R (the app's margin) against 2R in both years; Careful then takes the passing exit with the fewest
+losing trades, Bold the one with the largest target. For Careful that was the stop moved to the entry (+0.005 ± 0.042,
++0.023 ± 0.033 against 2R); for Bold, 3R (+0.050 ± 0.022, −0.006 ± 0.036). Neither is better than 2R beyond the
+errors: they shape the trade, not the result.
+
+**Every factor, tested.** Fifteen candidates were written down before the replay, each compared as grade-A plans with
+it against without it, before costs. To count, one had to reach |z| 2.935 in the design year (5% across fifteen tests)
+and z 1.645 or more the same way the year before:
+
+| Factor | Design year | Year before | Both years |
+|---|---|---|---|
+| Supply (short) plan, against demand | −0.01R (z −0.1) | −0.11R (z −1.2) | −0.06R (z −1.0) |
+| All three core checks, not two | −0.06R (z −0.9) | −0.05R (z −0.7) | −0.06R (z −1.1) |
+| NIFTY weekly expiry day | +0.10R (z +1.1) | +0.11R (z +1.2) | +0.10R (z +1.7) |
+| Monthly expiry day (stock options) | −0.07R (z −0.3) | +0.14R (z +0.9) | +0.04R (z +0.3) |
+| Gap of 50 bp or more at the open | +0.05R (z +0.7) | −0.03R (z −0.5) | +0.01R (z +0.1) |
+| Against the stock's move since the open by 1%+ | −0.15R (z −0.9) | +0.16R (z +0.8) | −0.03R (z −0.2) |
+| Volume 1.5x usual for the time of day | +0.03R (z +0.4) | +0.01R (z +0.1) | +0.02R (z +0.3) |
+| NIFTY's range so far under 0.5% | −0.09R (z −0.9) | +0.00R (z +0.0) | −0.05R (z −0.7) |
+| India VIX in the top third of its year | −0.02R (z −0.3) | +0.07R (z +0.7) | +0.00R (z +0.0) |
+| At the day's extreme (13 alerts) | +0.60R (z +1.3) | −0.31R (z −0.5) | +0.31R (z +0.7) |
+| Yesterday's range 1.5x its 20-day median | −0.05R (z −0.6) | −0.08R (z −0.8) | −0.07R (z −1.1) |
+| Turnover above its sample's median (₹223 cr a day) | +0.03R (z +0.4) | +0.12R (z +1.6) | +0.07R (z +1.3) |
+| A stock at 5%+ of an index | +0.07R (z +0.4) | −0.09R (z −0.7) | −0.01R (z −0.1) |
+| Two or more other grade-A plans in the last 15 minutes | −0.10R (z −1.1) | −0.11R (z −1.1) | −0.11R (z −1.6) |
+| NIFTY's last 15 minutes with the plan by 5 bp+ | +0.09R (z +1.0) | +0.12R (z +1.2) | +0.10R (z +1.5) |
+
+None reached the bar, so none is used. The four strongest over both years (pooled |z| 1.3 or more, the same sign each
+year: NIFTY's weekly expiry day, a crowded quarter-hour, NIFTY's last 15 minutes, turnover) are worth watching in your own
+record, not trading on. After costs some look stronger (all three checks −0.35R, z −4.1; NIFTY with the plan
++0.19R, z +2.5). The extra is the stop's width: costs came to 0.58R a trade with all three checks against 0.28R
+without (narrower stops), and to 0.31R against 0.41R with NIFTY behind the plan. Costs are already in the routing.
+
+Described, not tested: by weekday, Friday was below the average in both years (+0.05R and +0.09R, against +0.12R and
++0.17R), but the weakest day changed (Friday, then Wednesday at +0.06R). Plans alone or with one other did better than
+plans with two or more others in the last 15 minutes (+0.12R and +0.13R alone, +0.04R and +0.08R with two or more).
+India VIX's bottom third was the weakest in both years (+0.08R, +0.13R); the other two thirds swapped places.
+Sectors did not repeat: across the 21 with 15 or more plans in each year, their ranks in the two years correlated
+−0.34.
+
+**What every grade-A plan now shows.** *Every factor* under the alert (and `/factors SYMBOL` in Telegram) lists 32 in
+three groups: what **decides** the grade and the buzz (zone untested, the 13:00-15:30 window, two of three core
+checks, costs, the clock, entry within a minute), each ticked for this plan; the **context** above, with this plan's
+value and its test; and what the app does **not measure** at all, to check yourself: news and results, the F&O ban
+list, RBI, budget and other macro days, global cues, FII and DII flows, the order book, and option IV and open-interest
+history. The profile's verdict sits on the alert: its exit and limits, or why it skips the plan, which also holds the
+buzz back ("Careful skips it: Careful's 2 trades for today are taken").
+
+**What did not change.** No zone, grade, plan, cost or tier rule. The forward test registered on 13 Dec continues and
+still scores every grade-A plan at 2R whatever the profile; a test replays four practice days under each profile and
+checks the alerts and the forward test's outcomes are identical. The profile's own exit is followed by a separate
+tracker and journalled apart (`profile_outcome` rows, with net R). Its daily limits survive a restart and a switch of
+profile: each profile keeps its own day, follows its open trades to their exit whichever profile is in use, and one
+first chosen mid-session takes up its day from the journal.
+
+**Chosen after seeing the data, and labelled so.** Bold as first written also took the *medium* tier and lost as shown;
+the app's Bold takes only *critical* and *high*, a change made after the replay. Its +0.06R is therefore optimistic.
+The share of trades that lost the whole stop was added to the report after the first run.
+
 ## What you see
 
 **The top bar** shows the exchange time of the latest price and whether the market is open, the data source
@@ -350,7 +458,8 @@ count of the verdicts chance alone would give. See *Board and Research*.
 **Alerts** (the right-hand column; a tab on the phone) lists alerts by tier, each with why it got that tier and
 whether it went to the phone, desktop or Telegram (or was held back, and why); digests of held-back alerts
 appear as their own rows. *Priority* shows critical, high and digests; *All* shows everything. Each row has *Seen*,
-*Snooze 1h* and *Mute today*. Above the list: the app's own record of how its plan alerts ended, by grade
+*Snooze 1h* and *Mute today*. A grade-A plan also carries your risk profile's verdict (its exit and limits, or why it
+skips the plan) and *Every factor*: the 32 factors behind it, opened in place (*Risk profiles*). Above the list: the app's own record of how its plan alerts ended, by grade
 (practice and real trades are kept apart), and the **forward test**: real grade-A trades in your instrument after
 costs, counted toward its next look.
 
@@ -407,7 +516,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.10.2. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.11.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -473,6 +582,8 @@ your chat id.
 | `/priority` | today's critical and high alerts |
 | `/digest` | alerts held back by the cooldown or the hourly cap |
 | `/level high` | which tiers reach this chat (critical, high, medium, low) |
+| `/profile`, `/profile careful` | your risk profile and the three choices with their measured records; or switch (until the app restarts; Settings keeps it). A profile's day is kept across switches |
+| `/factors SBIN` | every factor behind the stock's last grade-A plan: what decides it, the tested context, what is not measured |
 | `/record` | how the app's plan alerts have actually done, by grade, and where the forward test stands |
 | `/events` | today's expiries and events, and the next week's events (enter events in Settings) |
 | `/mute 30`, `/mute SBIN 60`, `/unmute` | pause everything, or one symbol |
@@ -1144,9 +1255,14 @@ even at a different level) → **the indices together** (one buzz per kind and d
 in 5 minutes: they move together) → **cooldown** per symbol (default 5 minutes) → **hourly cap** (default 10) and
 a separate **critical cap** (default 4 an hour). Critical skips the cooldown and the general cap but not its own. Anything held back
 stays in the list with its reason and goes into the **digest**, sent every 15, 30 or 60 minutes or only on
-request (`/digest`). Settings → *How you trade the setups* sets the instrument, position size, risk per trade and
-the thin-option spread limit; Settings → *Notifications* holds the levels, windows, caps, digest, core and muted
-symbols. The badge counts only critical and high.
+request (`/digest`). Settings → *How you trade the setups* sets the instrument, position size, risk per trade,
+the thin-option spread limit and the **risk profile**; Settings → *Notifications* holds the levels, windows, caps,
+digest, core and muted symbols. The badge counts only critical and high.
+
+The risk profile (0.11.0, *Risk profiles*) comes after the level: Careful holds back any plan below critical, and any
+plan once its two trades for the day are taken or the day's closed trades reach −2R; Bold holds back plans below high,
+and any after six trades or −3R. Tested, the default, holds nothing back. Each profile keeps its own day: switching
+away and back does not reset its limits. The reason reads, for example, *Careful skips it: Careful's 2 trades for today are taken*.
 
 ## Stock to index: what a move means for the index
 
@@ -1299,7 +1415,9 @@ obscan/
   volatility.py vix_history.py  India VIX against a bundled year of closes; NIFTY's range against its median
   index_weights.py   `obscan weights`: fits each index's share counts (NNLS, pure Python)
   index_members.py   the fitted baskets (generated)
-  priority.py        alert tiers and per-channel routing: level, windows, mute, snooze, dedupe, cooldown, caps, digest
+  priority.py        alert tiers and per-channel routing: level, profile, windows, mute, snooze, dedupe, cooldown, caps
+  profiles.py        risk profiles (Careful, Tested, Bold): which plans each takes, its exit, daily limits, its own record
+  factors.py         every factor behind a grade-A plan: what decides it, tested context, not measured; the day so far
   evidence.py        every measured number the app quotes, with its source; the fitness statement
   costs.py           round-trip costs for futures and cash, costs in R, what is left of the edge
   protocol.py        the registered forward test: looks, stopping bounds, what counts
@@ -1323,7 +1441,8 @@ obscan/
                      settings.js, fx.js (tweens, FLIP), transport.js (HTTP/WebSocket or Android bridge)
 scripts/             evidence_v08.py (every measured number), flow_study.py (the active flag), vix_history.py
                      live_day.py (replay a session), nse_check.py (the app's data against NSE's record),
-                     factor_study.py (why the grade-A alerts lost money: 0.10.2)
+                     factor_study.py (why the grade-A alerts lost money: 0.10.2),
+                     profile_study.py (risk profiles, exits and fifteen factors on two years: 0.11.0)
 tests/               pytest suite; tests/ui/smoke.cjs: browser smoke test (desktop and phone)
 docs/                forward-test protocol, audit pack, screenshots
 android/             Kotlin shell: foreground service, WebView, broker login screen, Keystore vault

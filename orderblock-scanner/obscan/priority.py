@@ -308,6 +308,9 @@ class Router:
             if level == "off":
                 return Decision(False, f"quiet hours{where}")
             return Decision(False, f"{tier} is below your level ({level} and up{where})")
+        verdict = alert.get("profile")  # obscan.profiles: Careful and Bold skip some plans; Tested never gates
+        if isinstance(verdict, dict) and verdict.get("gates") and not verdict.get("takes"):
+            return Decision(False, f"{verdict.get('label', 'your profile')} skips it: {verdict.get('reason', '')}")
         if symbol in self.prefs.muted:
             return Decision(False, f"{symbol} is muted in Settings")
         if self.snoozed.get(symbol, 0) > now:

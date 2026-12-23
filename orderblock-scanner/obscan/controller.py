@@ -23,6 +23,7 @@ from .chain import chain_view
 from .config import ScannerConfig
 from .costs import after_costs
 from .evidence import GRADE_EDGE_R, evidence_payload
+from .factors import inventory_payload
 from .feeds.base import Feed
 from .index_members import FITTED
 from .indices import canonical_index
@@ -33,6 +34,7 @@ from .net import BrokerError, Http, UrllibHttp
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
 from .optwatch import OptionWatch
 from .priority import NotifyPrefs, Router, parse_windows
+from .profiles import describe
 from .review import TRADES_MAX, TRADES_SHOWN, export
 from .runtime import AlertSink, Hub, IdleFeed, Runtime
 from .serialize import chart_payload
@@ -121,11 +123,12 @@ class Controller:
         runtime.risk_per_trade = n.risk_per_trade
         runtime.max_spread_pct = n.max_spread_pct
         runtime.set_instrument(n.instrument, n.trade_value)
+        runtime.set_profile(n.profile, n.risk_per_trade)
         runtime.events = parse_events(settings.events)
         if error is None:
             runtime.option_watch = OptionWatch(runtime.options, n.risk_per_trade, n.max_spread_pct)
         runtime.session_info = {"config_hash": config_hash(cfg, settings, score), "weights_version": FITTED,
-                                "schema": SCHEMA_VERSION}
+                                "schema": SCHEMA_VERSION, "profile": n.profile}
         if error:
             runtime.status, runtime.error = "needs setup", error
         return runtime
@@ -231,7 +234,9 @@ class Controller:
         if route == "/api/health":
             return self._health(rt)
         if route == "/api/evidence":
-            return {**evidence_payload(), "protocol": rt.record()["protocol"], "instrument": rt.instrument}
+            return {**evidence_payload(), "protocol": rt.record()["protocol"], "instrument": rt.instrument,
+                    "profile": rt.desk.status(), "profile_choices": describe(rt.instrument, rt.desk.risk_per_trade),
+                    "factors": inventory_payload()}
         if route.startswith("/api/flip/"):
             return self._flip(rt, urllib.parse.unquote(route[len("/api/flip/"):]), query)
         if route == "/api/journal":

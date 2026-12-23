@@ -224,6 +224,13 @@
           <label class="col">Risk per trade <small>₹, sizes option lots; 0 = off</small><input id="ntRisk" type="number" min="0" step="100"></label>
           <label class="col">Thin option above <small>% spread of premium</small><input id="ntSpread" type="number" min="0.1" max="50" step="0.1"></label>
         </div>
+        <label class="col">Risk profile<select id="ntProfile">
+          <option value="careful">Careful: critical plans only, 2 a day, out at -2R, stop to entry at +1R</option>
+          <option value="tested">Tested: the registered plan as it is (critical and high, 2R)</option>
+          <option value="bold">Bold: the Tested plans held for 3R, up to 6 a day, out at -3R</option></select></label>
+        <p class="hint" id="ntProfileHint">A profile decides which grade-A plans buzz, its exit, and its daily limits.
+          It never changes a plan, its grade or its costs, and the forward test scores every grade-A plan at 2R
+          whichever you pick.</p>
       </fieldset>
 
       <fieldset>
@@ -233,8 +240,9 @@
           a stopped grade-A plan that buzzed. Medium: grade-A plans whose costs exceed their edge (they lost about
           0.3R a trade after costs over two years), PDH/PDL breakouts on an index or a heavyweight (the index
           followed by 1 to 2 bp, not significant). Low: grade-A plans at or after the 15:25 square-off, grade-B and
-          C plans, every sweep and change of character (tested: no edge). Every alert is listed either way, with
-          why it did or did not buzz.</p>
+          C plans, every sweep and change of character (tested: no edge). Your risk profile can hold back more:
+          Careful buzzes only critical plans and stops for the day after 2 trades or -2R; Bold after 6 or -3R.
+          Every alert is listed either way, with why it did or did not buzz.</p>
         <div class="row2">
           <label class="col">Phone / desktop<select id="ntLevel"></select></label>
           <label class="col">Telegram<select id="ntTgLevel"></select></label>

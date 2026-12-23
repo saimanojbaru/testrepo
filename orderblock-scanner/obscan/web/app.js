@@ -23,6 +23,7 @@ const SEEN_KEY = "obscan.seen";
 const state = {
   meta: null, tf: 5, selected: null, frames: null, price: null, alerts: [], unseen: 0,
   tiles: {}, count: 0, sheetOpen: false, filter: "priority", seen: loadSeen(), lastTs: 0, instrument: "options",
+  openChecks: new Set(),  // alert keys whose factor checklist is open: a re-render keeps it open
 };
 
 function loadSeen() {
@@ -208,6 +209,47 @@ function routeText(a) {
   return parts.join(" · ");
 }
 
+// The risk profile's verdict on a grade-A plan (0.11.0): what it adds to the plan, or why it skips it. Tested
+// never gates and its exit is the plan's own, so it shows only what the plan does not already say.
+function profileText(v) {
+  if (!v.takes) return v.gates ? `${v.label} skips it: ${v.reason}` : "";
+  const ex = v.exit;
+  const parts = [];
+  if (ex.target_r !== 2 || ex.break_even_at != null) {
+    const move = ex.break_even_at != null ? `, stop to entry once ${fmtPx(ex.break_even_at)} trades` : "";
+    parts.push(`target ${fmtPx(ex.target)} (${ex.target_r}R)${move}`);
+  }
+  if (v.risk?.per_trade) parts.push(`risk ₹${v.risk.per_trade.toLocaleString("en-IN")} a trade`);
+  if (v.max_trades) parts.push(`trade ${v.trades_today} of ${v.max_trades} today`);
+  return `${v.label}: ${parts.length ? parts.join(" · ") : "the plan as shown"}`;
+}
+
+const groupTitle = (g) => ({
+  decides: "Decides the grade and the buzz",
+  context: `Context, tested on two years of trades: none reached the bar (|z| ${evidence?.factor_z_select ?? 2.9} `
+    + "in the design year, then z 1.645 the same way the year before), so none is used",
+  "not measured": "Not measured by the app: check these yourself",
+}[g]);
+// Every factor behind a grade-A plan, joined with the inventory the evidence screen serves.
+function checklistHtml(a, key) {
+  const inventory = evidence?.factors || [];
+  if (!a.checklist?.length || !inventory.length) return "";
+  const values = new Map(a.checklist.map((r) => [r.key, r]));
+  const rows = inventory.map((f) => ({ ...f, value: values.get(f.key)?.value ?? null, has: values.get(f.key)?.has ?? null }));
+  const mark = (r) => (r.group !== "decides" ? '<b class="ck"></b>' : r.has === true ? '<b class="ck yes">✓</b>'
+    : r.has === false ? '<b class="ck no">✗</b>' : '<b class="ck">·</b>');
+  const groups = ["decides", "context", "not measured"].map((g) => {
+    const part = rows.filter((r) => r.group === g);
+    if (!part.length) return "";
+    const items = part.map((r) => `<li>${mark(r)}<span class="ck-name">${esc(r.name)}</span>`
+      + `<span class="ck-val">${r.value != null ? esc(minus(String(r.value))) : ""}</span>`
+      + `<small>${esc(minus(r.note))}</small></li>`).join("");
+    return `<h4>${esc(groupTitle(g))}</h4><ul>${items}</ul>`;
+  }).join("");
+  return `<details class="a-check" data-check="${esc(key)}"${state.openChecks.has(key) ? " open" : ""}>
+    <summary>Every factor (${rows.length})</summary>${groups}</details>`;
+}
+
 // A sweep is not coloured as a call: tested, the price did not reverse after one any more often than it kept going.
 function dirClass(a) {
   if (a.kind === "sweep") return "";
@@ -232,8 +274,10 @@ function alertRow(a, fresh) {
           ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}${a.practice ? '<span class="tag">practice</span>' : ""}
           <span class="t">${esc(a.time)}</span></span>
         <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
+        ${a.profile && a.grade === "A" && profileText(a.profile) ? `<span class="a-prof ${a.profile.takes ? "take" : "skip"}">${esc(minus(profileText(a.profile)))}</span>` : ""}
         <span class="a-why">${esc(a.why || "")}${a.route ? ` · ${esc(routeText(a))}` : ""}</span>
       </button>
+      ${checklistHtml(a, key)}
       ${loud ? `<div class="a-act">
         ${seen ? "" : `<button type="button" data-seen="${esc(key)}">Seen</button>`}
         <button type="button" data-snooze="${esc(a.symbol)}" data-min="60">Snooze 1h</button>
@@ -450,6 +494,7 @@ async function loadEvidence() {
   $("fitnessText").textContent = minus(evidence.fitness);
   $("fitnessBadge").textContent = evidence.badge;
   renderCards();
+  renderAlerts();  // the plan checklists name their factors from the evidence's inventory
 }
 
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -507,6 +552,7 @@ function evidenceHtml(ev) {
       over ${cv.n.toLocaleString("en-IN")} paired alerts: no measurable difference. The plan exits at 2R, as tested; the
       structural level is shown as context.</p>` : ""}
     <h3>Grade A by half-year</h3>${table(["Period", "Mean R"], halves)}
+    ${profilesHtml(ev)}
     ${indexHtml(ev)}
     <h3>Forward test: the only truly forward check</h3>
     <p>Registered ${esc(pr.registered)} (amended ${esc(pr.amended || pr.registered)}), before any forward trade:
@@ -521,6 +567,41 @@ function evidenceHtml(ev) {
     <p>${ev.trades_to_confirm} trades would be needed to tell +0.12R from zero. Run it on paper: it can catch a clear
       loser, and it cannot prove a small edge.</p>
     <p><b>Now:</b> ${esc(pr.text)}</p></div>`;
+}
+
+// Risk profiles and the factors behind them (0.11.0): replayed on the two held-out years as the app runs them.
+function profilesHtml(ev) {
+  const choices = ev.profile_choices || [];
+  if (!choices.length || !ev.profiles) return "";
+  const basis = choices[0].basis;
+  const now = ev.profile?.key;
+  const rows = choices.map((p) => {
+    const r = ev.profiles[p.key][basis];
+    return `<tr class="${p.key === now ? "em" : ""}"><td>${esc(p.label)}${p.key === now ? " (yours)" : ""}</td>`
+      + `<td>${r.per_day.toFixed(1)}</td><td>${fmtR(r.mean_r)} <span class="muted">${seCell(r.se)}</span></td>`
+      + `<td>${pct(r.full_stop_share)}</td><td>${fmtR(r.worst_day_r)}</td><td>${fmtR(r.max_drawdown_r)}</td></tr>`;
+  }).join("");
+  const rules = choices.map((p) => `<li><b>${esc(p.label)}.</b> ${esc(minus(p.blurb))}</li>`).join("");
+  const asPlanned = ev.bold_as_planned?.[basis];
+  const names = new Map((ev.factors || []).map((f) => [f.key, f.name]));
+  const zCell = ([d, z]) => `${fmtR(d)} <span class="muted">z ${minus(z.toFixed(2))}</span>`;
+  const tests = (ev.factor_tests || []).map((t) => `<tr><td>${esc(names.get(t.key) || t.key)}</td>`
+    + `<td>${zCell(t.design)}</td><td>${zCell(t.earlier)}</td></tr>`).join("");
+  return `<h3>Risk profiles: three ways to trade the same plans</h3><ul class="ev-list">${rules}</ul>
+    ${table(["Profile", "A day", "After costs, a trade", "Whole stop lost", "Worst day", "Worst run"], rows)}
+    <p>The two held-out years, ${basis === "cash" ? "cash intraday" : "futures"} costs${ev.instrument === "options"
+      ? " (options have no price history to replay a profile on; futures shown)" : ""}, each profile's own exit and
+      limits. None is told apart from zero or from the others: a profile changes how often you trade and how a bad
+      day looks, not the edge. Careful is not a high win rate: most of its trades still lose after costs.
+      ${asPlanned ? `Bold as first planned also took plans whose costs exceed their edge: ${fmtR(asPlanned.mean_r)}
+      a trade, worst day ${fmtR(asPlanned.worst_day_r)}. The app's Bold never takes those.` : ""}</p>
+    ${tests ? `<h3>Every factor tested: the grade-A edge with it against without it, before costs</h3>
+    ${table(["Factor", "Dec 2025 - Dec 2026", "The year before"], tests)}
+    <p>A factor would join the grade only with |z| of ${ev.factor_z_select} or more in the design year (the bar after
+      ${(ev.factor_tests || []).length} tries) and z of 1.645 or more the same way the year before. None did, so none is
+      used; each plan
+      still shows its value. News, the F&amp;O ban list, results, global cues and order flow are not measured at all:
+      check them yourself.</p>` : ""}`;
 }
 
 // Indices and index options (0.9.1): every other alert kind, what option buyers paid, and the option levels.
@@ -651,7 +732,12 @@ function wireControls() {
     buildTfSeg(state.meta.timeframes);
     loadChart();
   });
+  $("alerts").addEventListener("toggle", (e) => {  // toggle does not bubble: caught on the way down
+    const key = e.target.dataset?.check;
+    if (key) { if (e.target.open) state.openChecks.add(key); else state.openChecks.delete(key); }
+  }, true);
   $("alerts").addEventListener("click", (e) => {
+    if (e.target.closest(".a-check")) return;  // the checklist opens in place; it does not select the stock
     const seen = e.target.closest("[data-seen]")?.dataset.seen;
     if (seen) { state.seen.add(seen); saveSeen(); renderAlerts(); return; }
     const sn = e.target.closest("[data-snooze]");

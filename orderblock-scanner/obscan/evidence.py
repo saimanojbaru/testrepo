@@ -99,6 +99,48 @@ LOUD_AFTER_RULES = {"futures": (0.055, 0.051, 491), "cash": (0.049, 0.049, 567)}
 LATE_ENTRY_A = ((0, 0.146, 0.026, 0.0, 0.0), (1, 0.090, 0.024, -0.055, 0.009), (2, 0.072, 0.023, -0.074, 0.012),
                 (3, 0.060, 0.022, -0.086, 0.013), (5, 0.059, 0.021, -0.086, 0.015))
 
+# The 0.11.0 risk-profile study (scripts/profile_study.py; README "Risk profiles"): the two held-out years, grade A,
+# 1,433 + 1,289 alerts over 256 + 248 trading days. Each factor's fixed contrast, mean R before costs with it minus
+# without it, errors clustered by day and stock: (design year, z; the year before, z; both pooled, z). A factor
+# would have been used only at |z| >= PROFILE_Z_SELECT in the design year (Bonferroni over 15) and the same sign at
+# z >= 1.645 the year before. None was.
+PROFILE_Z_SELECT = 2.935
+PROFILE_DAYS = 504
+FACTOR_TESTS: dict[str, tuple[float, float, float, float, float, float]] = {
+    "bear": (-0.011, -0.14, -0.112, -1.21, -0.060, -0.97),
+    "all_checks": (-0.063, -0.88, -0.050, -0.66, -0.055, -1.08),
+    "nifty_expiry": (0.100, 1.10, 0.107, 1.25, 0.103, 1.71),
+    "monthly_expiry": (-0.070, -0.30, 0.136, 0.90, 0.044, 0.34),
+    "big_gap": (0.047, 0.68, -0.034, -0.45, 0.007, 0.13),
+    "against_move": (-0.153, -0.91, 0.163, 0.78, -0.028, -0.21),
+    "high_rvol": (0.033, 0.36, 0.007, 0.07, 0.021, 0.35),
+    "quiet_nifty": (-0.092, -0.90, 0.001, 0.01, -0.052, -0.65),
+    "high_vix": (-0.022, -0.30, 0.066, 0.69, 0.002, 0.04),
+    "at_extreme": (0.602, 1.27, -0.306, -0.49, 0.313, 0.74),
+    "wide_yesterday": (-0.051, -0.63, -0.084, -0.84, -0.068, -1.12),
+    "liquid": (0.031, 0.39, 0.123, 1.62, 0.074, 1.34),
+    "heavyweight": (0.065, 0.40, -0.088, -0.66, -0.009, -0.09),
+    "crowded": (-0.103, -1.09, -0.108, -1.07, -0.108, -1.57),
+    "nifty15_with": (0.086, 1.00, 0.117, 1.22, 0.095, 1.46),
+}
+# Median 20-day turnover of the stocks behind the grade-A alerts, Rs crore a day (design year): the "liquid" split.
+LIQUID_TURNOVER_CR = 223.0
+# Each profile on the two held-out years pooled, as the app runs it (its tiers, caps and exit), per instrument:
+# (trades, trades a day, mean R after costs, SE (day and stock), design year's mean, the year before's mean,
+#  share that lost the whole stop, worst drawdown in R, worst day in R, longest run of trades lost after costs).
+PROFILE_RECORD: dict[str, dict[str, tuple[int, float, float, float, float, float, float, float, float, int]]] = {
+    "careful": {"futures": (198, 0.39, 0.104, 0.086, 0.107, 0.101, 0.33, -12.9, -2.2, 13),
+                "cash": (202, 0.40, 0.017, 0.074, 0.002, 0.034, 0.36, -11.3, -2.2, 13)},
+    "tested": {"futures": (491, 0.97, 0.054, 0.051, 0.070, 0.037, 0.35, -13.8, -3.7, 8),
+               "cash": (567, 1.12, 0.049, 0.049, 0.080, 0.012, 0.36, -15.9, -4.7, 12)},
+    "bold": {"futures": (474, 0.94, 0.064, 0.057, 0.116, 0.002, 0.37, -17.5, -3.7, 8),
+             "cash": (543, 1.08, 0.048, 0.054, 0.103, -0.017, 0.38, -21.5, -4.7, 12)},
+}
+# Bold as first planned also took the plans whose costs exceed their edge (the medium tier): (trades, a day, mean R
+# after costs, SE, worst day R, worst drawdown R). Why the app's Bold takes only the plans Tested takes.
+BOLD_AS_PLANNED = {"futures": (1964, 3.90, -0.216, 0.049, -39.4, -456.1),
+                   "cash": (1967, 3.90, -0.169, 0.043, -25.5, -382.3)}
+
 # Trades a forward test needs to tell +0.12R from zero (80% power, two-sided 5%, SD of R 1.25).
 TRADES_TO_CONFIRM_A = 853
 # The registered protocol run on option results drawn like the replay's (IV 25%, spread 1%, volatility
@@ -185,4 +227,13 @@ def evidence_payload() -> dict[str, object]:
         "vix_test": {"ratio": VIX_REALISED_RATIO, "se": VIX_REALISED_SE, "won": VIX_STRADDLE_WON},
         "chain_tests": [{"symbol": sym, **{k: list(v) if isinstance(v, tuple) else v for k, v in row.items()}}
                         for sym, row in CHAIN_TESTS.items()],
+        "profiles": {key: {inst: dict(zip(("trades", "per_day", "mean_r", "se", "design_r", "earlier_r",
+                                           "full_stop_share", "max_drawdown_r", "worst_day_r", "worst_streak"),
+                                          row, strict=True)) for inst, row in rows.items()}
+                     for key, rows in PROFILE_RECORD.items()},
+        "bold_as_planned": {inst: dict(zip(("trades", "per_day", "mean_r", "se", "worst_day_r", "max_drawdown_r"),
+                                           row, strict=True)) for inst, row in BOLD_AS_PLANNED.items()},
+        "factor_tests": [{"key": key, "design": [row[0], row[1]], "earlier": [row[2], row[3]],
+                          "pooled": [row[4], row[5]]} for key, row in FACTOR_TESTS.items()],
+        "factor_z_select": PROFILE_Z_SELECT,
     }

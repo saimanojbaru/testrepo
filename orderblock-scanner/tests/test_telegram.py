@@ -140,10 +140,53 @@ def test_commands():
     assert "Problem: token expired" in bot.handle_update(message("/status"))
 
 
+def test_profile_command_shows_switches_and_rejects():
+    runtime = make_runtime()
+    bot, _ = make_bot(runtime)
+    shown = bot.handle_update(message("/profile"))
+    assert shown.startswith("Profile: Tested.") and "Careful:" in shown and "Bold:" in shown
+    assert "Not told apart from zero" in shown and "not the edge" in shown
+    assert "takes no new trade" not in shown  # the rules are the blurbs, not invented text
+    switched = bot.handle_update(message("/profile careful"))
+    assert switched.startswith("Profile now Careful: today 0 taken") and "never resets" in switched
+    assert runtime.desk.profile.key == "careful"
+    assert "Usage: /profile careful|tested|bold" in bot.handle_update(message("/profile yolo"))
+
+
+def test_factors_command_lists_every_group_for_the_last_grade_a_plan():
+    runtime = make_runtime()
+    bot, _ = make_bot(runtime)
+    assert bot.handle_update(message("/factors")) == "Usage: /factors SYMBOL"
+    assert "No grade-A plan on ZZZ" in bot.handle_update(message("/factors zzz"))
+    plan = {"symbol": "AAA", "time": "13:30", "checklist": [{"key": "fresh", "value": "yes", "has": True}]}
+    runtime.alerts.append(plan)
+    text = bot.handle_update(message("/factors aaa"))
+    assert text.startswith("AAA 13:30, grade A:") and "✓ Zone untested" in text
+    assert "Not measured, check yourself:" in text and "F&O ban list" in text
+
+
+def test_alert_text_adds_only_what_the_profile_changes():
+    from obscan.telegram import profile_line
+
+    base = {"label": "Careful", "takes": True, "gates": True, "trades_today": 1, "max_trades": 2,
+            "exit": {"target": 102.0, "target_r": 2.0, "break_even_at": 101.0}, "risk": {"per_trade": 1500}}
+    assert profile_line(base) == ("Careful: target 102.00 (2R), stop to entry once 101.00 trades; "
+                                  "risk Rs 1,500 a trade; trade 1 of 2 today")
+    tested = {"label": "Tested", "takes": True, "gates": False, "trades_today": 1, "max_trades": None,
+              "exit": {"target": 102.0, "target_r": 2.0, "break_even_at": None}, "risk": None}
+    assert profile_line(tested) == ""  # the plan already says it all
+    assert profile_line({**tested, "takes": False, "reason": "medium"}) == ""  # Tested never holds a buzz back
+    skip = {**base, "takes": False, "reason": "Careful's 2 trades for today are taken"}
+    assert profile_line(skip) == "Careful skips it: Careful's 2 trades for today are taken"
+    planned = {**alert(), "grade": "A", "plan": "Grade A · stop 1, target 3", "profile": base}
+    assert format_alert(planned).endswith("trade 1 of 2 today")
+    assert format_alert({**planned, "profile": tested}).endswith("target 3")
+
+
 def test_commands_while_starting():
     bot, _ = make_bot(None)
     for cmd in ("/status", "/near", "/zones AAA", "/level high", "/priority", "/digest", "/record",
-                "/flip", "/mute AAA", "/events", "/board", "/review"):
+                "/flip", "/mute AAA", "/events", "/board", "/review", "/profile", "/factors AAA"):
         assert bot.handle_update(message(cmd)) == "Starting..."
 
 

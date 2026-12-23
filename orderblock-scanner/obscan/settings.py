@@ -82,6 +82,7 @@ class NotifySettings:
     instrument: str = "options"    # what you trade the setups with: sets which costs decide "critical"
     trade_value: float = 500_000.0  # rupees per cash trade, for brokerage in the cost estimate
     max_spread_pct: float = 2.0    # options wider than this (% of premium) are flagged as thin
+    profile: str = "tested"        # risk profile: careful, tested or bold (obscan.profiles); gates buzzes only
 
     def __post_init__(self) -> None:
         if self.level not in NOTIFY_LEVELS or self.telegram_level not in NOTIFY_LEVELS:
@@ -100,6 +101,10 @@ class NotifySettings:
             raise ValueError("trade value must be between ₹10,000 and ₹10 crore")
         if not 0.1 <= self.max_spread_pct <= 50:
             raise ValueError("the spread limit must be 0.1-50% of the premium")
+        from .profiles import PROFILE_KEYS
+
+        if self.profile not in PROFILE_KEYS:
+            raise ValueError(f"profile must be one of {PROFILE_KEYS}")
         from .priority import parse_windows  # validates; stored as text so the file stays readable
 
         parse_windows(self.windows)
@@ -157,7 +162,7 @@ def from_dict(data: dict[str, Any]) -> Settings:
             notify[key] = tuple(s for s in clean_symbols(notify[key]) if s)
     for key, kind in (("cooldown_min", int), ("max_per_hour", int), ("risk_per_trade", float),
                       ("critical_per_hour", int), ("digest_min", int), ("trade_value", float),
-                      ("max_spread_pct", float)):
+                      ("max_spread_pct", float), ("profile", str)):
         if key in notify:
             notify[key] = kind(notify[key])
     if "windows" in notify:
@@ -234,7 +239,7 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
                        "critical_per_hour": nt.critical_per_hour, "windows": list(nt.windows),
                        "digest_min": nt.digest_min, "risk_per_trade": nt.risk_per_trade,
                        "instrument": nt.instrument, "trade_value": nt.trade_value,
-                       "max_spread_pct": nt.max_spread_pct},
+                       "max_spread_pct": nt.max_spread_pct, "profile": nt.profile},
             "events": list(settings.events)}
 
 

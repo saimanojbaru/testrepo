@@ -57,6 +57,7 @@ function fill(view) {
   $("ntInstrument").value = nt.instrument;
   $("ntTradeValue").value = nt.trade_value;
   $("ntSpread").value = nt.max_spread_pct;
+  $("ntProfile").value = nt.profile || "tested";
   $("setEvents").value = view.events.join("\n");
 }
 
@@ -76,7 +77,8 @@ function collect() {
       muted: $("ntMuted").value, cooldown_min: Number($("ntCooldown").value), max_per_hour: Number($("ntCap").value),
       risk_per_trade: Number($("ntRisk").value) || 0, critical_per_hour: Number($("ntCritCap").value),
       digest_min: Number($("ntDigest").value), windows: $("ntWindows").value, instrument: $("ntInstrument").value,
-      trade_value: Number($("ntTradeValue").value), max_spread_pct: Number($("ntSpread").value) },
+      trade_value: Number($("ntTradeValue").value), max_spread_pct: Number($("ntSpread").value),
+      profile: $("ntProfile").value },
     events: $("setEvents").value,
   };
   return update;

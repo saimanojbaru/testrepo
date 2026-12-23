@@ -25,9 +25,11 @@ from .costs import after_costs, instrument_cost_bps, stop_bps
 from .drivers import BASKETS, PriceBook, moves_with
 from .drivers import snapshot as drivers_snapshot
 from .engine import Scanner
+from .factors import ContextBook, checklist
 from .feeds.base import Feed, FeedEvent
 from .flow import ACTIVE_TEST, RVOL_TEST, FlowBook, index_flow, risk_items, stock_rows
 from .flow import NOTE as FLOW_NOTE
+from .indices import VIX
 from .insights import Setup, build_setup
 from .journal import Journal, PlanTracker, day_name, option_record, option_result, record
 from .linkage import flip_map, impact_text, plan_impact
@@ -43,7 +45,8 @@ from .models import (
 )
 from .options import MAX_SPREAD_PCT, NoPlan, OptionDesk, option_inputs, quote_iv
 from .optwatch import FRESH_SEC, WATCH_SEC, OptionWatch
-from .priority import Classifier, Router, digest
+from .priority import Classifier, Router, digest, heavyweight
+from .profiles import DEFAULT_PROFILE, ProfileDesk
 from .protocol import forward_status
 from .pulse import snapshot
 from .quality import daily_turnover_cr, jump_text, liquidity, suspect_gaps, trim_jumps
@@ -57,7 +60,7 @@ from .serialize import (
 )
 from .timeutil import fmt_ist, in_session, ist_day
 from .tradelog import DayLog, TradeIndex, read_trade_rows
-from .volatility import volatility
+from .volatility import percentile, volatility
 
 log = logging.getLogger(__name__)
 HOUR_SEC = 3600
@@ -151,6 +154,14 @@ class Runtime:
         self.trade_value = 500_000.0  # rupees per position, for the cash and futures cost estimates
         self.classifier = Classifier(self.instrument, cfg.session_close_min)
         self.tracker = PlanTracker(journal, close_min=cfg.session_close_min)
+        # The risk profile (Settings): its verdict rides on each plan alert and gates only the buzz; its own exit is
+        # followed apart from the forward test's. The context book feeds the plan card's factor checklist.
+        self.desk = ProfileDesk(DEFAULT_PROFILE, self.instrument, journal, cfg.session_close_min)
+        # One desk per profile used, each keeping its own day: switching away and back never resets a profile's caps,
+        # and every desk follows its open trades to their exit whichever profile is in use.
+        self._desks: dict[str, ProfileDesk] = {DEFAULT_PROFILE: self.desk}
+        self._day_restored = False  # today's journal has been read back after the warm-up
+        self.context = ContextBook(cfg.session_open_min, cfg.session_close_min)
         # The Board and the Research tab: today's plan rows in memory, the same-minute control on past sessions,
         # and (set by the controller) the index of past days. Fed after each decision; none feeds one.
         self.today = DayLog()
@@ -175,6 +186,23 @@ class Runtime:
     def set_instrument(self, instrument: str, trade_value: float) -> None:
         self.instrument, self.trade_value = instrument, trade_value
         self.classifier = Classifier(instrument, self.scanner.cfg.session_close_min)
+        self._desks = {}  # a profile's costs in R depend on the instrument (set before the session starts)
+        self.set_profile(self.desk.profile.key, self.desk.risk_per_trade)
+
+    def set_profile(self, key: str, risk_per_trade: float = 0.0) -> None:
+        """Use a risk profile. Each keeps its own day: switching away and back never resets its caps. One first used
+        mid-session takes up its day (trades taken, closed R, open trades) from today's journal."""
+        desk = self._desks.get(key)
+        if desk is None:
+            desk = ProfileDesk(key, self.instrument, self.journal, self.scanner.cfg.session_close_min, risk_per_trade)
+            if self._day_restored and self.journal is not None:
+                now = int(self.exchange_now())
+                desk.restore(self.journal.read(day_name(now)), now)
+            self._desks[key] = desk
+        desk.risk_per_trade = risk_per_trade
+        if desk is not self.desk:
+            desk.take_crowd(self.desk)  # the grade-A plans seen so far are the market's, not the profile's
+        self.desk = desk
 
     async def run(self) -> None:
         try:
@@ -192,12 +220,18 @@ class Runtime:
                 self.scanner.handle(bar)
                 self.prices.on_bar(bar)
                 self.flow.on_bar(bar)
+                self.context.on_bar(bar)
                 self.controls.on_bar(bar)
                 if n % WARMUP_YIELD_EVERY == 0:
                     await asyncio.sleep(0)
             if self.journal is not None:  # after a restart: today's plan rows so far, for the Board
                 path = self.journal.folder / f"{day_name(self.exchange_now())}.jsonl"
                 self.today.load(await asyncio.to_thread(read_trade_rows, path))
+                # and the risk profile's day: its trades taken, closed R and open trades (its caps survive a restart)
+                rows = await asyncio.to_thread(self.journal.read, day_name(self.exchange_now()))
+                self._desks = {self.desk.profile.key: self.desk}
+                self.desk.restore(rows, int(self.exchange_now()))
+            self._day_restored = True
             self.status = "live"
             if self.journal is not None:
                 self.journal.write("session", self.exchange_now(), feed=self.feed.name,
@@ -243,7 +277,11 @@ class Runtime:
             if b.tf == 1:
                 self._check_gap(b)
                 self.flow.on_bar(b)
+                self.context.on_bar(b)
                 self.controls.on_bar(b)
+                for desk in list(self._desks.values()):  # every profile used follows its own open trades
+                    desk.on_bar(b)
+                    desk.expire(b.start, self._last_price)
                 # A plan ends on its own stock's bars; one whose last bar never came is closed by the clock
                 # once any later minute closes, so nothing is held into the 15:30 settlement (F-80).
                 for outcome in [*self.tracker.on_bar(b), *self.tracker.expire(b.start, self._last_price)]:
@@ -262,7 +300,7 @@ class Runtime:
             self._structure_dirty.add(symbol)
         alert = alert_for(ev, self.alert_score)
         if alert:
-            alert = self._routed(self.classifier.tag(self._with_plan(alert)))
+            alert = self._routed(self._judged(self.classifier.tag(self._with_plan(alert))))
             self.tracker.watch(alert)
             if alert.get("option") and alert.get("plan") and self.option_watch is not None:
                 self._option_alerts[(alert["symbol"], int(alert["ts"]))] = alert
@@ -336,6 +374,23 @@ class Runtime:
                 "checks": {c.key: c.ok for c in setup.checks},
                 "risk_bps": round(stop_bps(entry, setup.stop), 1) if entry else None,
                 "costs": costs, "option": option, "events": events}
+
+    def _judged(self, alert: dict[str, Any]) -> dict[str, Any]:
+        """A plan alert with the profile's verdict, and for grade A the factor checklist. Reads only."""
+        if not alert.get("plan"):
+            return alert
+        crowd = self.desk.crowd(int(alert["ts"]))
+        judged = self.desk.judge(alert)
+        if alert.get("grade") != "A":
+            return judged
+        return {**judged, "checklist": checklist(alert, self._facts(alert, crowd), self.instrument)}
+
+    def _facts(self, alert: dict[str, Any], crowd: int) -> dict[str, Any]:
+        symbol = str(alert["symbol"])
+        facts: dict[str, Any] = self.context.facts(symbol, int(alert["ts"]), alert.get("direction") == "bull")
+        prev_vix = self.prices.prev.get(VIX.symbol)
+        return {**facts, "crowd": crowd, "vix_pct": percentile(prev_vix) / 100 if prev_vix else None,
+                "heavy": heavyweight(symbol) is not None}
 
     def _routed(self, alert: dict[str, Any]) -> dict[str, Any]:
         """Each channel's decision rides on the alert, so every screen can say why it did or did not buzz."""

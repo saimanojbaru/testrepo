@@ -151,6 +151,39 @@ async function openDialog(page, button, dialog, ready, texts = []) {
   await page.waitForSelector(`${dialog}:not([open])`, { state: "attached", timeout: 5_000 });
 }
 
+// Risk profiles (0.11.0): a grade-A plan alert opens every factor behind it in place, and stays open while new
+// alerts arrive. The practice session reaches 13:00, when grade A becomes possible, about four minutes in.
+const PLAN_TIMEOUT_MS = 7 * 60_000;
+async function checkPlanAlert(browser) {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await page.click('#alertSeg button[data-filter="all"]');
+  await page.waitForSelector("#alerts .a-check", { state: "attached", timeout: PLAN_TIMEOUT_MS });
+  const opened = await page.evaluate(() => {
+    const box = document.querySelector("#alerts .a-check");
+    box.open = true;
+    return { key: box.dataset.check, text: box.textContent, groups: box.querySelectorAll("h4").length };
+  });
+  check(opened.groups === 3 && /Decides the grade/.test(opened.text) && /Not measured by the app/.test(opened.text)
+    && /F&O ban list/.test(opened.text), "the factor checklist of a grade-A plan is incomplete");
+  const line = await page.$("#alerts .a-prof");  // the default profile (Tested) adds a line only with a risk set
+  if (line) {
+    const text = (await line.textContent()).trim();
+    check(/^(Careful|Tested|Bold)(: | skips it: )/.test(text), `the profile line reads "${text}"`);
+  }
+  await page.evaluate(() => { document.getElementById("alerts")._h = ""; });  // force the next re-draw
+  await page.waitForTimeout(3_000);
+  const stillOpen = await page.evaluate((key) => !!document.querySelector(`.a-check[open][data-check="${key}"]`),
+    opened.key);
+  check(stillOpen, "the factor checklist closed when the alert list was re-drawn");
+  check(errors.length === 0, `plan alert: page errors:\n  ${errors.join("\n  ")}`);
+  await context.close();
+  console.log("ok - plan alert checklist");
+}
+
 async function run(browser, name, options) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
@@ -200,9 +233,10 @@ async function run(browser, name, options) {
   await checkIndexCard(page, name);
 
   await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table",
-    ["Every other alert, tested", "Index options: what buyers paid", "Option levels against what followed"]);
+    ["Every other alert, tested", "Index options: what buyers paid", "Option levels against what followed",
+      "Risk profiles: three ways to trade the same plans", "Every factor tested", "None is told apart"]);
   await openDialog(page, "#healthBtn", "#health", "dl.hl");
-  await openDialog(page, "#settingsBtn", "#settings", "#ntInstrument");
+  await openDialog(page, "#settingsBtn", "#settings", "#ntProfile");
 
   check(errors.length === 0, `${name}: console errors:\n  ${errors.join("\n  ")}`);
   await context.close();
@@ -218,6 +252,7 @@ async function run(browser, name, options) {
     try {
       await run(browser, "desktop", { viewport: { width: 1366, height: 860 } });
       await run(browser, "phone", { ...devices["Pixel 7"] });
+      await checkPlanAlert(browser);
     } finally {
       await browser.close();
     }

@@ -22,6 +22,7 @@ from .board import board_text
 from .calendar import calendar_text, today
 from .chain import chain_text, chain_view
 from .evidence import FITNESS
+from .factors import checklist_text
 from .flow import ACTIVE_DELTA, ACTIVE_RVOL
 from .indices import canonical_index
 from .journal import option_record_text, record_text
@@ -29,6 +30,8 @@ from .linkage import flip_map, flip_text
 from .net import BrokerError, Http, UrllibHttp
 from .options import NoPlan, option_inputs, option_text, price_inputs
 from .priority import LEVELS, RANK, digest
+from .profiles import PROFILE_KEYS, PROFILES, TESTED_EXIT_R
+from .profiles import record_text as profile_record_text
 from .review import review_text
 from .sectors import is_index
 from .timeutil import fmt_ist
@@ -154,6 +157,8 @@ HELP = (
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
     "/level [critical|high|medium|low] - which alerts reach this chat\n"
+    "/profile [careful|tested|bold] - your risk profile: which plans it takes, its exit, caps and measured record\n"
+    "/factors SYMBOL - every factor behind the stock's last grade-A plan: what decides it, context, not measured\n"
     "/record - how the app's plan alerts have actually done, by grade, and the forward test\n"
     "/events - today's expiries and events, and the events of the week ahead\n"
     "/mute [minutes] or /mute SYMBOL [minutes] - pause everything, or one symbol (default 60)\n"
@@ -208,7 +213,25 @@ def format_alert(alert: dict[str, Any]) -> str:
             f"{alert['symbol']}: {alert['text']}")
     if not alert.get("plan"):
         return line
-    return f"{line}\n{alert['plan']}\n{alert['why']}" if alert.get("why") else f"{line}\n{alert['plan']}"
+    text = f"{line}\n{alert['plan']}\n{alert['why']}" if alert.get("why") else f"{line}\n{alert['plan']}"
+    verdict = alert.get("profile")
+    extra = profile_line(verdict) if isinstance(verdict, dict) and alert.get("grade") == "A" else ""
+    return f"{text}\n{extra}" if extra else text
+
+
+def profile_line(verdict: dict[str, Any]) -> str:
+    """What the risk profile adds to a plan, or why it skips it; empty when it would repeat the plan (Tested)."""
+    if not verdict.get("takes"):
+        return f"{verdict['label']} skips it: {verdict['reason']}" if verdict.get("gates") else ""
+    ex, parts = verdict["exit"], []
+    if ex["target_r"] != TESTED_EXIT_R or ex.get("break_even_at") is not None:
+        move = f", stop to entry once {ex['break_even_at']:.2f} trades" if ex.get("break_even_at") is not None else ""
+        parts.append(f"target {ex['target']:.2f} ({ex['target_r']:g}R){move}")
+    if (verdict.get("risk") or {}).get("per_trade"):
+        parts.append(f"risk Rs {verdict['risk']['per_trade']:,} a trade")
+    if verdict.get("max_trades"):
+        parts.append(f"trade {verdict['trades_today']} of {verdict['max_trades']} today")
+    return f"{verdict['label']}: {'; '.join(parts)}" if parts else ""
 
 
 def routed_to(alert: dict[str, Any], channel: str) -> bool:
@@ -319,7 +342,8 @@ class TelegramBot:
             "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
-            "/events": self._events, "/flow": self._flow, "/board": self._board,
+            "/events": self._events, "/flow": self._flow, "/board": self._board, "/profile": self._profile,
+            "/factors": self._factors,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -440,6 +464,40 @@ class TelegramBot:
         router.set_level(args[0].lower())
         return (f"This chat now gets {router.prefs.level} alerts and up "
                 "(until the app restarts; set it in Settings to keep it).")
+
+    def _profile(self, args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        if args:
+            key = args[0].lower()
+            if key not in PROFILE_KEYS:
+                return f"Usage: /profile {'|'.join(PROFILE_KEYS)}. Now {rt.desk.profile.key}."
+            rt.set_profile(key, rt.desk.risk_per_trade)
+            now = rt.desk.status()
+            return (f"Profile now {PROFILES[key].label}: today {now['trades_today']} taken, "
+                    f"closed {now['closed_r']:+.1f}R. Switching back and forth never resets a profile's day. "
+                    "Until the app restarts; set it in Settings to keep it.")
+        now = rt.desk.status()
+        lines = [f"Profile: {now['label']}. Today: {now['trades_today']} taken, closed {now['closed_r']:+.1f}R."]
+        for p in PROFILES.values():
+            lines.append(f"\n{p.label}: {p.blurb}\n{profile_record_text(p.key, rt.instrument)}")
+        lines.append("\nA profile changes how often you trade and how a bad day looks, not the edge. "
+                     "The forward test scores every grade-A plan at 2R whatever the profile.")
+        return "\n".join(lines)
+
+    def _factors(self, args: list[str]) -> str:
+        rt = self._runtime()
+        if rt is None:
+            return "Starting..."
+        if not args:
+            return "Usage: /factors SYMBOL"
+        symbol = canonical_index(args[0]) or args[0].upper()
+        plans = [a for a in rt.alerts if a.get("symbol") == symbol and a.get("checklist")]
+        if not plans:
+            return f"No grade-A plan on {symbol} yet this session."
+        last = plans[-1]
+        return f"{symbol} {last.get('time', '')}, grade A:\n{checklist_text(last['checklist'])}"
 
     def _priority(self, _args: list[str]) -> str:
         rt = self._runtime()

@@ -57,6 +57,13 @@ def test_dispatch_read_routes():
         assert len(evidence["iv_noise"]) == 3 and evidence["oc_options"][0]["mean_r"] < 0
         assert evidence["plan_rr"] == 2.0 and evidence["card_vs_2r"]["n"] > 0
         assert evidence["protocol"]["registered"] == "2026-12-13" and evidence["protocol"]["n"] == 0
+        # 0.11.0: the risk profile in use, the three choices with their measured records, every factor and its test
+        assert evidence["profile"]["key"] == "tested" and evidence["profile"]["trades_today"] >= 0
+        assert [p["key"] for p in evidence["profile_choices"]] == ["careful", "tested", "bold"]
+        assert all(p["basis"] == "futures" for p in evidence["profile_choices"])  # options: no history to replay
+        assert {f["group"] for f in evidence["factors"]} == {"decides", "context", "not measured"}
+        assert len(evidence["factor_tests"]) == 15 and evidence["factor_z_select"] > 2.5
+        assert all(abs(t["design"][1]) < evidence["factor_z_select"] for t in evidence["factor_tests"])  # none passed
         # 0.9.1: every other alert kind, what index option buyers paid, and the option levels, each tested
         assert {r["key"] for r in evidence["alert_tests"]} >= {"index_sweep", "index_breakout", "stock_sweep"}
         assert all(r["horizon_min"] == 30 for r in evidence["alert_tests"])

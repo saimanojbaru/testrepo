@@ -118,16 +118,21 @@ class _Open:
     best: float = 0.0          # the furthest the stock went the plan's way, in R (the entry is 0)
     worst: float = 0.0         # and against it
     best_ts: int | None = None
+    break_even_at: float | None = None  # a profile's exit: the price that moves the stop to the entry
+    armed: bool = False                 # the stop is at the entry (from the minute after that price traded)
 
 
 class PlanTracker:
     """Follows every plan alert to its outcome on the live 1-minute bars."""
 
     def __init__(self, journal: Journal | None = None, cfg: EvalConfig | None = None,
-                 close_min: int = 15 * 60 + 30) -> None:
+                 close_min: int = 15 * 60 + 30, break_even_r: float | None = None) -> None:
         self.journal = journal
         self.cfg = cfg or EvalConfig()
         self.close_min = close_min
+        # A risk profile's exit (obscan.profiles), never the forward test's: once the trade is this many R up the
+        # stop moves to the entry, from the next minute (whether it moved before a dip in the same minute is unknown).
+        self.break_even_r = break_even_r
         self.open: dict[str, list[_Open]] = defaultdict(list)
         self.results: list[dict[str, Any]] = []
 
@@ -145,7 +150,9 @@ class PlanTracker:
         ts = int(alert["ts"])
         last_exit = session_close_ts(ts, self.close_min) - self.cfg.exit_before_close_min * 60
         deadline = min(ts + self.cfg.max_hold_min * 60, last_exit)
-        self.open[str(alert["symbol"])].append(_Open(alert, bull, entry, stop, float(target), risk, deadline))
+        be = None if self.break_even_r is None else entry + (risk if bull else -risk) * self.break_even_r
+        self.open[str(alert["symbol"])].append(_Open(alert, bull, entry, stop, float(target), risk, deadline,
+                                                     break_even_at=be))
 
     def on_bar(self, bar: Bar) -> list[dict[str, Any]]:
         if bar.tf != 1 or bar.symbol not in self.open:
@@ -200,6 +207,9 @@ class PlanTracker:
         worst = (bar.low - p.entry if p.bull else p.entry - bar.high) / p.risk
         if stop_hit:
             # The bar's best is not counted: whether it came before the stop inside the minute is unknown.
+            if p.armed:
+                seen = _seen(p, None, min(worst, 0.0), bar.end)
+                return seen, self._close(seen, bar.end, 0.0, "breakeven", p.stop)
             seen = _seen(p, None, -1.0, bar.end)
             return seen, self._close(seen, bar.end, -1.0, "loss", p.stop)
         target_r = abs(p.target - p.entry) / p.risk
@@ -210,6 +220,9 @@ class PlanTracker:
         if bar.end >= p.deadline:
             move = bar.close - p.entry if p.bull else p.entry - bar.close
             return seen, self._close(seen, bar.end, move / p.risk, "timeout", bar.close)
+        if p.break_even_at is not None and not p.armed and (
+                bar.high >= p.break_even_at if p.bull else bar.low <= p.break_even_at):
+            seen = replace(seen, armed=True, stop=p.entry)
         return seen, None
 
     def _close(self, p: _Open, ts: int, r: float | None, outcome: str,
@@ -217,7 +230,7 @@ class PlanTracker:
         a = p.alert
         return {"alert_ts": int(a["ts"]), "exit_ts": ts, "symbol": a["symbol"], "direction": a["direction"],
                 "grade": a.get("grade"), "tier": a.get("tier"), "zone_id": a.get("zone_id"),
-                "checks": a.get("checks"), "entry": p.entry, "stop": p.stop, "target": p.target,
+                "checks": a.get("checks"), "entry": p.entry, "stop": a["stop"], "target": p.target,
                 "exit_price": exit_price, "r": None if r is None else round(r, 3), "outcome": outcome,
                 "practice": bool(a.get("practice")), "mfe_r": round(p.best, 3), "mae_r": round(p.worst, 3),
                 "mfe_ts": p.best_ts, "held_min": round((ts - int(a["ts"])) / 60)}
