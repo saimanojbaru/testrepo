@@ -12,7 +12,7 @@ from obscan.controller import Controller
 from obscan.engine import Scanner, SymbolEngine
 from obscan.feeds.simulator import MARKET_SYMBOLS, SimulatedFeed
 from obscan.indices import INDEX_SYMBOLS
-from obscan.models import BreakKind, Direction, Trend, Zone, ZoneState
+from obscan.models import BreakKind, Direction, Tick, Trend, Zone, ZoneState
 from obscan.pulse import setup_dict, snapshot
 from obscan.runtime import IdleFeed, Runtime
 from obscan.sectors import INDEX, OTHER, is_index, sector_of
@@ -63,6 +63,21 @@ def test_engine_uses_session_for_prev_close_and_levels():
     assert eng.prev_close == 102 and eng.change_pct() == pytest.approx(103 / 102 * 100 - 100)
     sources = {lv.source for lv in eng.frames[5].liquidity.levels()}
     assert {"PDH", "PDL"} <= sources
+
+
+def test_engine_takes_the_exchange_previous_close_from_live_ticks():
+    # NSE sets the official close after the last trade, so the feed's previous close (what the broker
+    # apps show) differs from the previous session's last 1-minute close; live, the day's change uses it.
+    eng = SymbolEngine("TEST", CFG)
+    for b in [bar(ts(0, 9, 15), 100, 105, 95, 102), bar(ts(1, 9, 15), 103, 104, 101, 103)]:
+        eng.on_bar_1m(b)
+    assert eng.prev_close == 102  # no tick has carried one: a replay or a backtest
+    eng.on_tick(Tick("TEST", ts(1, 9, 16) + 5, 104.0, prev_close=101.5))
+    assert eng.prev_close == 101.5 and eng.change_pct() == pytest.approx(104 / 101.5 * 100 - 100)
+    eng.on_tick(Tick("TEST", ts(1, 9, 16) + 9, 104.5))  # a tick without the figure keeps the day's figure
+    assert eng.prev_close == 101.5
+    eng.on_bar_1m(bar(ts(2, 9, 15), 106, 107, 105, 106))  # next day, no tick yet: yesterday's figure is stale
+    assert eng.prev_close == 103
 
 
 # ----- setup pieces ----------------------------------------------------------------------------

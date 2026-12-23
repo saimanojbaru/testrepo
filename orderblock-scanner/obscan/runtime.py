@@ -535,8 +535,9 @@ class Runtime:
         indices = {i: d for i in BASKETS if (d := index_flow(self.prices, self.flow, i)) and d["coverage"] > 0}
         nifty = engines.get("NIFTY")
         session = nifty.session if nifty is not None else None
-        range_now = ((session.high, session.low, session.prev_close)
-                     if session is not None and session.prev_close and session.high != float("-inf") else None)
+        prev = nifty.prev_close if nifty is not None else None
+        range_now = ((session.high, session.low, prev)
+                     if session is not None and prev and session.high != float("-inf") else None)
         vol = volatility(self.prices, range_now)
         health = self.health()
         risk = risk_items(self.stale_symbols(), health["gaps_last_30m"], health["cuts_today"],

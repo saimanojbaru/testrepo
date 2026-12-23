@@ -64,6 +64,8 @@ was tested (*Every other alert, tested*; *Flow*; *Option levels, tested*). Ranke
 | 9 | **A broker login every morning.** Access tokens expire daily; without a fresh login there is no data | Not fixable by the app: the brokers require it |
 | 10 | **Live minutes are built from quote snapshots; the tests used exchange candles.** A snapshot can miss the extreme trade of a minute, so live zones and sweeps can differ a little from the tested ones | Unmeasured: there is no tick history to compare with |
 | 11 | **A late start loses the open.** The warm-up downloads about five sessions for every symbol; today 103 instruments took 38 to 70 s on a fast link | Start the app before 09:10 |
+| 12 | **Two different day changes on the phone** (found in 0.10.1 against NSE's record). Tiles measured from the last 1-minute close, the drivers card from the exchange's previous close: on 14 Dec at 15:29 NIFTY read −0.22% on its tile and −35.95 points (−0.14%) on the drivers card; NSE's own change was +0.04% | **Fixed in 0.10.1**: both use the exchange's figure |
+| 13 | **For four months the backtest's last minute is not ordinary trading.** From August to 4 December 2026 Upstox's archive ends each stock's day on NSE's closing-auction print | Measured: without it the held-out grade A is +0.119R instead of +0.121R (*Checked against NSE's own record*) |
 
 What did hold up: grade-A stock zones before costs (+0.146R ± 0.027, still negative after costs); index drivers (the
 members' points add up to the index's move: this morning −32.1 against −32.4 for NIFTY); and relative volume, which
@@ -137,12 +139,78 @@ Every plan, in stock R before costs (there were no option quotes):
   by 40 heavy minutes. Read the count as a rate, and the net value traded in heavy minutes as the content.
 - **The index drivers held.** NIFTY closed −56.1 points and its members added up to −55.6; SENSEX −224.7 (members
   −229.8), BANKNIFTY −358.0 (−360.1), MIDCPNIFTY −98.5 (−99.6). BANKEX (−389.2 against −423.1) and FINNIFTY (−8.4
-  against −11.6) fit least well. India VIX 14.95, the 60th percentile (*normal*).
+  against −11.6) fit least well. India VIX 14.95, the 60th percentile (*normal*). These changes run from the last
+  trade of 11 Dec to the last trade of 14 Dec, the only frame a replay has. NSE's own changes, official close to
+  official close, were NIFTY +9.7, BANKNIFTY −161.25, FINNIFTY +57.7 and MIDCPNIFTY −58.1 (*Checked against NSE's
+  own record*, below).
 - **A touch after 15:25 became a 0R trade.** BPCL touched its zone on the last minute; the tracker opened the plan
   and closed it at its 15:25 deadline, five minutes before the touch, at 0R. The backtest scores such touches at 0R
   too, so the two agree, but nobody can take that trade. It was grade C; a grade-A touch after 15:25 would enter
   the forward test the same way. Leaving those out is a protocol amendment, to be decided before the first look and
   without looking at results, so nothing was changed.
+
+## Checked against NSE's own record (0.10.1)
+
+Claude has two NSE connectors: an end-of-day one (NSE's bhavcopy: daily open, high, low, close and volume for every
+listed stock and index since December 2021, and corporate actions) and a live one (index and stock quotes that NSE
+publishes every one to five minutes). They answer Claude, in a chat or a Claude Code session. **The phone and the
+Telegram bot cannot call them**, and neither carries what the app runs on: no 1-minute candles, no ticks, no order
+book, no option quotes. So they cannot feed an alert, a grade or the forward test; those still need the phone logged
+in to Kite or Upstox from 09:15. What they are good for is checking the app's data against the exchange's own record,
+and finding the corporate actions the calendar needs.
+
+**How to use it.** Ask Claude to fetch with the connectors and save each answer as it came (for example: *NSE's bulk
+quotes for the watch list and the Nifty 50 index snapshot for 22 Dec, each saved as JSON*), then:
+
+```bash
+python -I scripts/nse_check.py fetch 2026-12-22 minutes.json    # that session's 1-minute candles (Upstox, no login)
+python -I scripts/nse_check.py candles minutes.json quotes.json nifty.json
+python -I scripts/nse_check.py actions vedl.json angelone.json --from 2026-12-01    # lines for the calendar
+```
+
+`candles` also reads a replay's `today.json` and `past_*.json` (`scripts/live_day.py`), and fails only when an open,
+high or low disagrees for no known reason.
+
+| Check | Result |
+|---|---|
+| 22 Dec 2026: 47 stocks and five NSE indices, Upstox's 1-minute candles against NSE's end of day | Opens and lows exact on all 52. Highs exact on 48; on the other four (SBIN, JSWSTEEL, ONGC, ULTRACEMCO) NSE's high is its official close, above every 1-minute trade |
+| 14 Dec 2026, the replay's minutes | NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY and India VIX exact on open, high and low |
+| Last 1-minute close against NSE's official close | 22 Dec: median −14.1 bp, from −53.5 to +33.2 bp. 14 Dec: NIFTY's official close was 45.65 points above its last trade |
+| 1-minute volume against NSE's | 0.8 to 7.2% less (median 3.8%) |
+| India VIX year, refreshed to 22 Dec 2026 (254 sessions from 12 Dec 2025) | The seven new closes and the first two equal NSE's; the 247 sessions shared with the old file did not change |
+
+- **The official close is not the last trade.** NSE sets it after continuous trading ends (a closing auction), so it
+  can lie outside the day's 1-minute range and appears in no 1-minute candle. Anything measured from the last candle,
+  like a replay's or a backtest's previous close, is a little off the figure NSE publishes.
+- **The phone showed two different day changes; fixed in 0.10.1.** The stock and index tiles and cards measured the
+  change from the previous session's last 1-minute close; the drivers card from the exchange's previous close, which
+  the feed sends with every tick. On 14 Dec at 15:29 NIFTY's tile read −0.22% (from 25,941.95, the last trade of
+  11 Dec) while the drivers card counted −35.95 points (−0.14%, from NSE's close of 25,921.80); NSE's own change for
+  the day, once it had set the close, was +9.7 points (+0.04%). Tiles and cards now use the exchange's figure
+  whenever the feed sends one, as the broker apps do; replays and backtests have no ticks and keep the last 1-minute
+  close. Nothing that makes, grades or ranks an alert reads it, and the configuration hash is unchanged.
+- **Upstox's history is adjusted for splits and bonuses, not for demergers.** At the eight splits and bonuses in the
+  backtest data (KOTAKBANK 5:1, ANGELONE 10:1, BAJFINANCE, HDFCBANK, NESTLEIND, BSE, WIPRO, TECHM) the overnight move
+  was −0.5 to +2.4%. At the four demergers the full drop is there: TMPV −39.9% (14 Oct 2025), VEDL −62.6% (30 Apr
+  2026), ITC −5.9% (6 Jan 2025), HINDUNILVR −1.7% (5 Dec 2025). The warm-up cuts a stock's history at an overnight
+  jump of 20% or more and reports one from 8%; ITC's and HINDUNILVR's drops are below both, so only a calendar line
+  cuts there (`actions` writes it).
+- **No corporate action to enter now.** Asked on 23 Dec for ex-dates through June 2027, the connector lists no split,
+  bonus or demerger for the 47 stocks after TECHM's bonus on 30 Nov 2026. Whether it lists an announced ex-date
+  before the day is not known, so ask again each week. `actions` ignores the connector's adjustment factor: it reads
+  1.0 for VEDL's demerger, and 0.2 for TVSMOTOR's "bonus" of August 2025, which was preference shares (the share
+  price moved +0.6%).
+- **Four months of the backtest end on an auction print.** In Upstox's archive from 3 Aug to 4 Dec 2026, the 15:29
+  candle of nearly every stock is one flat print at NSE's official close (SBIN's carried 4.56 million shares on
+  30 Nov and none on 1 Dec). Before August and from 7 Dec that minute is ordinary trading, as in the 14 and 22 Dec
+  candles checked above. It is in 8,515 of the held-out year's stock-days (97% of those months) and in the design
+  stocks' data of the same months; the earlier year's samples do not have it. Rerun without those candles, the
+  held-out year's grade A went from **+0.121R ± 0.036 (1,433 trades) to +0.119R ± 0.037 (1,408)**: 40 grade-A
+  touches existed only because of them (20 on the auction print itself, scored 0R because trades square off at
+  15:25) and 15 appear only without them. By half-year grade A reads +0.111R and +0.131R (was +0.134R); against
+  random entries at the same minute its second half fell from +0.155R ± 0.060 to +0.104R ± 0.065. Grade B went from
+  +0.009 to +0.008R, grade C from +0.032 to +0.027R. The published figures stand within their errors; only the
+  2R-target run was repeated.
 
 ## What you see
 
@@ -287,7 +355,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.10.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.10.1. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -383,6 +451,10 @@ no login; instead it refuses requests with a foreign `Host` header and any POST 
 another website open in your browser can't change your settings.
 
 ## Does it work? Real backtest
+
+**Data note (0.10.1).** From August to 4 December 2026 Upstox's 1-minute archive ends each stock's day on NSE's
+closing-auction print, not on ordinary trading. Rerun without it, the held-out year's grade A moved from +0.121R to
++0.119R (*Checked against NSE's own record*); the figures below stand within their errors.
 
 `obscan evaluate` simulates the textbook trade on every **first touch** of a zone: entry at the proximal
 edge, stop just beyond the distal edge, a fixed R target, exit at 120 minutes or 15:25. It compares that
@@ -1198,6 +1270,7 @@ obscan/
                      board.js (Board tab), review.js (Research tab),
                      settings.js, fx.js (tweens, FLIP), transport.js (HTTP/WebSocket or Android bridge)
 scripts/             evidence_v08.py (every measured number), flow_study.py (the active flag), vix_history.py
+                     live_day.py (replay a session), nse_check.py (the app's data against NSE's record)
 tests/               pytest suite; tests/ui/smoke.cjs: browser smoke test (desktop and phone)
 docs/                forward-test protocol, audit pack, screenshots
 android/             Kotlin shell: foreground service, WebView, broker login screen, Keystore vault

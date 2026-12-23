@@ -82,6 +82,7 @@ class SymbolEngine:
         self.zones = ZoneBook(cfg)
         self.last_price: float | None = None
         self.last_ts: int | None = None
+        self._exchange_prev: tuple[int, float] | None = None  # (IST day, previous close) as the feed sent it
         self.session = SessionStats(cfg.session_open_min)
         self._or_high = float("-inf")
         self._or_low = float("inf")
@@ -95,6 +96,8 @@ class SymbolEngine:
         if self.last_ts is None or tick.ts >= self.last_ts:
             self.last_price = tick.price
             self.last_ts = tick.ts
+        if tick.prev_close:
+            self._exchange_prev = (ist_day(tick.ts), tick.prev_close)
         return events
 
     def on_bar_1m(self, bar: Bar) -> list[Event]:
@@ -134,6 +137,15 @@ class SymbolEngine:
 
     @property
     def prev_close(self) -> float | None:
+        """The previous session's close, the base of the day's change. Live, the exchange's figure as the
+        feed sends it on ticks (what NSE and the broker apps show); replays and backtests have no ticks, so
+        there it is the previous session's last 1-minute close. The two differ: NSE sets the official
+        close after the last trade, up to 54 basis points away on a stock on 22 Dec 2026 and 46 points
+        on NIFTY on 14 Dec (README, "Checked against NSE's own record"). Information only: no grade, tier
+        or plan reads it."""
+        if self._exchange_prev is not None and self.last_ts is not None \
+                and self._exchange_prev[0] == ist_day(self.last_ts):
+            return self._exchange_prev[1]
         return self.session.prev_close
 
     def change_pct(self) -> float | None:
