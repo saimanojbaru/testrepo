@@ -249,8 +249,8 @@ forward test registered on 13 Dec continues unchanged and still scores every gra
 1. A grade-A touch at or after the square-off (15:25; five minutes before a special session's own close) is **low**.
 2. A grade-A touch whose after-cost estimate for your instrument is zero or less is **medium**, below the phone's default
    level. On the held-out stocks' two years these were 2,079 of 2,722 grade-A alerts with futures (2,003 with cash).
-   They made +0.15R before costs like the others, and lost **−0.30R ± 0.04** a trade after futures costs
-   (cash −0.25R ± 0.04). The alert says so.
+   They made +0.15R before costs like the others, and lost **0.30R ± 0.04** a trade after futures costs
+   (cash 0.25R ± 0.04). The alert says so.
 3. A grade-A plan's broken zone buzzes only if its touch did.
 
 Replayed over the same two years at the default level: from 5.4 grade-A buzzes a day to about one, and from −0.24R a
