@@ -486,7 +486,8 @@ checked to do so. **Settings → News** turns the tab off or picks the sources.
   kept for seven days and the last three days are shown again with their first times.
 - The ruler is this device's clock: one that runs fast or slow shifts every gap by the same amount, so keep the
   phone's automatic time on.
-- NSE rewrites its feed about once a minute, so an NSE gap of 30-90 s is normal even when nothing is wrong.
+- NSE rewrites its feed about once a minute and the app reads it every 30 s, so an NSE gap of up to about 90 s is
+  normal even when nothing is wrong.
 - GDELT's time is its crawler's, in 15-minute batches, so a GDELT gap is mostly GDELT's own delay. GDELT could not
   be reached from the cloud machine this was built on: its reader is tested against the documented format only.
   The phone uses its own connection.
