@@ -32,7 +32,8 @@ class MobileHost:
     def __init__(self, files_dir: str, listener: Any) -> None:
         self.listener = listener
         sealer = listener if hasattr(listener, "seal") and hasattr(listener, "open") else None
-        self.controller = Controller(store=SettingsStore(Path(files_dir) / "settings.json", sealer=sealer))
+        self.controller = Controller(store=SettingsStore(Path(files_dir) / "settings.json", sealer=sealer),
+                                     news_mode="settings")
         self.controller.sinks.append(self._on_alert)
         self.loop = asyncio.new_event_loop()
         self._ready = threading.Event()

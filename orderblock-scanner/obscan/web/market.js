@@ -29,6 +29,28 @@ const SORTS = {
     || (GRADE_ORDER[a.setup.grade] - GRADE_ORDER[b.setup.grade]) || ((b.setup.rr || 0) - (a.setup.rr || 0)),
 };
 
+const calIcon = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+
+// ----- today's calendar: expiries and the events entered in Settings ---------------------------------
+/** The Market tab's calendar strip, painted into ``host`` (hidden when the day has nothing). */
+export function paintCalendar(host, cal) {
+  if (!cal) { host.hidden = true; return; }
+  const items = [];
+  if (cal.expiries.length) {
+    items.push(`<span class="cal-item expiry" title="options expiring today (holiday shifts aside)">${calIcon("clock")}`
+      + `Expiry: ${esc(cal.expiries.join(", "))}</span>`);
+  }
+  for (const e of cal.events) {
+    items.push(`<span class="cal-item event">${calIcon("calendar")}${e.time ? `${esc(e.time)} ` : ""}${esc(e.label)}</span>`);
+  }
+  for (const e of cal.upcoming.slice(0, 2)) {
+    items.push(`<span class="cal-item">${calIcon("calendar")}${esc(e.date.slice(5))} ${esc(e.label)}</span>`);
+  }
+  const html = items.join("");
+  if (host._h !== html) { host.innerHTML = html; host._h = html; }
+  host.hidden = !items.length;
+}
+
 export class MarketView {
   constructor(els, onSelect) {
     this.els = els;

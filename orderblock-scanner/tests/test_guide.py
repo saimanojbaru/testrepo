@@ -58,7 +58,7 @@ def test_with_plain_adds_the_line_to_a_copy_and_leaves_other_alerts_alone():
 def test_the_guide_names_every_screen_and_quotes_the_measured_numbers():
     g = guide_payload()
     assert [s["key"] for s in g["screens"]] == list(SCREEN_KEYS)
-    assert SCREEN_KEYS[:6] == ("market", "flow", "board", "chart", "side", "research")  # the six tabs
+    assert SCREEN_KEYS[:7] == ("market", "news", "flow", "board", "chart", "side", "research")  # the seven tabs
     assert all(s["title"] and s["text"].endswith(".") for s in g["screens"])
     words = {w["term"]: w["text"] for w in g["words"]}
     assert f"about {VOL_POINT_R_MEDIAN:.2f}R" in words["Implied volatility (IV)"]
@@ -72,7 +72,7 @@ def test_every_phone_tab_says_in_one_short_line_what_it_is_for():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     shown = dict(re.findall(r'data-view="(\w+)"[^>]*?data-purpose="([^"]+)"', html))
     assert shown == TAB_PURPOSE  # the bottom bar carries the guide's lines word for word
-    assert tuple(TAB_PURPOSE) == SCREEN_KEYS[:6]  # one for each of the six tabs, in the bar's order
+    assert tuple(TAB_PURPOSE) == SCREEN_KEYS[:7]  # one for each of the seven tabs, in the bar's order
     assert all(len(line) <= 46 and not line.endswith(".") for line in TAB_PURPOSE.values())  # one line at 320 px
     top = {b["label"] for b in guide_payload()["top_bar"]}
     assert {"Tab name (phone)", "Paper only"} <= top  # the guide explains the bar a phone shows

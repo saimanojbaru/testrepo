@@ -7,6 +7,7 @@
   <title>obscan · order blocks, liquidity and plans for F&amp;O stocks</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/phone.css">
+  <link rel="stylesheet" href="/static/news.css">
 </head>
 <body data-view="market" data-left="market">
   <svg class="sprite" aria-hidden="true" focusable="false">
@@ -29,6 +30,7 @@
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-flow" viewBox="0 0 24 24"><path d="M4 7h11M4 12h16M4 17h8"/><path d="m16.5 14.5 3 2.5-3 2.5"/></symbol>
     <symbol id="i-board" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="2"/><path d="M8 9h8M8 12.5h8M8 16h5"/></symbol>
+    <symbol id="i-news" viewBox="0 0 24 24"><path d="M4.5 5.5h11v13a1.5 1.5 0 0 0 1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M15.5 9h4v9.5a1.5 1.5 0 0 1-3 0"/><path d="M7.5 9h5M7.5 12.5h5M7.5 16h3"/></symbol>
     <symbol id="i-research" viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M7 16v-3.5M11 16V9M15 16v-5"/><circle cx="17.5" cy="6" r="2.5"/><path d="m19.3 7.8 1.7 1.7"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5l-5 8.6a1.6 1.6 0 0 0 1.4 2.4h10.2a1.6 1.6 0 0 0 1.4-2.4l-5-8.6V3.5"/><path d="M7.8 14h8.4"/></symbol>
   </svg>
@@ -39,6 +41,7 @@
     <p id="pagePurpose" class="page-purpose">The market and your watchlist, right now</p>
     <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
       <button type="button" data-left="market" class="on">Market</button>
+      <button type="button" data-left="news" title="NSE filings and market headlines, each with the source's time, the time the app recorded it and the gap: shown as it arrives, it changes no alert">News</button>
       <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
       <button type="button" data-left="board" title="stock setups in or near a zone, each with its option, after-costs verdict and clock: research rows, not trade calls">Board</button>
       <button type="button" data-left="research" title="how finished plan trades did, by factor, against random entries: for research, not for changing the forward test">Research</button>
@@ -113,6 +116,7 @@
       </div>
     </section>
 
+    <section class="panel news" id="news" aria-label="news"></section>
     <section class="panel flow" id="flow" aria-label="flow"></section>
     <section class="panel board" id="board" aria-label="board"></section>
     <section class="panel research" id="research" aria-label="research"></section>
@@ -155,6 +159,8 @@
   <nav id="tabs" aria-label="views">
     <button type="button" data-view="market" class="on"
       data-purpose="The market and your watchlist, right now"><svg class="ico"><use href="#i-grid"/></svg><span>Market</span></button>
+    <button type="button" data-view="news"
+      data-purpose="Filings and headlines, timed to the second"><svg class="ico"><use href="#i-news"/></svg><span>News</span><i id="newsDot" hidden aria-label="new items on your watchlist"></i></button>
     <button type="button" data-view="flow"
       data-purpose="Where today's money is going, not a signal"><svg class="ico"><use href="#i-flow"/></svg><span>Flow</span></button>
     <button type="button" data-view="board"
@@ -287,6 +293,21 @@
           <code>2027-02-01 11:00 Budget</code>. An event naming a stock warns on that stock's card and alerts; one naming
           none warns on all of them. Option expiries are added automatically.</p>
         <textarea id="setEvents" rows="4" spellcheck="false" placeholder="2026-12-18 TCS results"></textarea>
+      </fieldset>
+
+      <fieldset>
+        <legend>News</legend>
+        <p class="hint">The News tab reads these sources straight from this device and shows each item's own time,
+          the time the app recorded it and the gap. A feed that has not changed costs a few hundred bytes. It changes
+          no alert, grade or plan.</p>
+        <label class="check"><input id="newsEnabled" type="checkbox"> Show news</label>
+        <div id="newsSources" class="news-sources">
+          <label class="check"><input type="checkbox" value="nse"> NSE filings (every 30 s)</label>
+          <label class="check"><input type="checkbox" value="et"> ET Markets (every minute)</label>
+          <label class="check"><input type="checkbox" value="bs"> Business Standard (every 2 min)</label>
+          <label class="check"><input type="checkbox" value="gdelt"> GDELT, many outlets (every 5 min)</label>
+        </div>
+        <p class="hint">From 23:00 to 07:00 each source is read five times less often.</p>
       </fieldset>
 
       <fieldset>

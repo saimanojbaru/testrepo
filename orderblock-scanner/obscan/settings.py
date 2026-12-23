@@ -60,6 +60,21 @@ class TelegramSettings:
     enabled: bool = False
 
 
+# The News tab's sources (obscan.news): NSE filings, two outlets' market feeds, and GDELT.
+NEWS_SOURCES = ("nse", "et", "bs", "gdelt")
+
+
+@dataclass(frozen=True)
+class NewsSettings:
+    enabled: bool = True
+    sources: tuple[str, ...] = NEWS_SOURCES
+
+    def __post_init__(self) -> None:
+        unknown = [s for s in self.sources if s not in NEWS_SOURCES]
+        if unknown:
+            raise ValueError(f"news sources must be among {NEWS_SOURCES}, not {unknown}")
+
+
 NOTIFY_LEVELS = ("low", "medium", "high", "critical")
 INSTRUMENTS = ("options", "futures", "cash")
 DIGEST_CHOICES = (0, 15, 30, 60)
@@ -123,6 +138,7 @@ class Settings:
     telegram: TelegramSettings = field(default_factory=TelegramSettings)
     notify: NotifySettings = field(default_factory=NotifySettings)
     events: tuple[str, ...] = ()  # "2026-12-05 10:00 RBI policy": warnings on the day (see obscan.calendar)
+    news: NewsSettings = field(default_factory=NewsSettings)  # the News tab: display only, feeds no alert
 
     def __post_init__(self) -> None:
         if self.feed not in FEEDS:
@@ -170,6 +186,13 @@ def from_dict(data: dict[str, Any]) -> Settings:
 
         notify["windows"] = tuple(window_text(parse_windows(notify["windows"])))
     base["notify"] = NotifySettings(**notify)
+    news = _known(NewsSettings, data.get("news"))
+    if "enabled" in news:
+        news["enabled"] = _flag(news["enabled"])
+    if "sources" in news:
+        raw = news["sources"].split(",") if isinstance(news["sources"], str) else list(news["sources"] or ())
+        news["sources"] = tuple(dict.fromkeys(str(x).strip().lower() for x in raw if str(x).strip()))
+    base["news"] = NewsSettings(**news)
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])
         if base["symbols"] in _OLD_DEFAULTS:
@@ -240,7 +263,8 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
                        "digest_min": nt.digest_min, "risk_per_trade": nt.risk_per_trade,
                        "instrument": nt.instrument, "trade_value": nt.trade_value,
                        "max_spread_pct": nt.max_spread_pct, "profile": nt.profile},
-            "events": list(settings.events)}
+            "events": list(settings.events),
+            "news": {"enabled": settings.news.enabled, "sources": list(settings.news.sources)}}
 
 
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
@@ -249,7 +273,7 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days", "index_members", "events"):
         if key in update:
             data[key] = update[key]
-    for section in ("upstox", "kite", "telegram", "notify"):
+    for section in ("upstox", "kite", "telegram", "notify", "news"):
         changes = update.get(section)
         if not isinstance(changes, dict):
             continue

@@ -59,7 +59,9 @@ def cmd_serve(args: argparse.Namespace) -> None:
 
     factory = _feed_factory(args)
     cfg = ScannerConfig(timeframes=_timeframes(args.tf)) if args.tf else None
-    app = create_app(factory, cfg, alert_score=args.alert_score, store=SettingsStore())
+    # News: the saved feed reads it as Settings say; practice feeds show made-up samples, never the network.
+    news = args.news or ("settings" if args.feed == "saved" else "sample")
+    app = create_app(factory, cfg, alert_score=args.alert_score, store=SettingsStore(), news_mode=news)
     print(f"obscan: open http://{args.host}:{args.port}  (feed={args.feed})")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
@@ -264,7 +266,7 @@ def cmd_bot(_args: argparse.Namespace) -> None:
                          "telegram.enabled=true  (find the id with `obscan telegram-detect`)")
 
     async def run() -> None:
-        controller = Controller(store=store)
+        controller = Controller(store=store, news_mode="settings")  # /news reads the sources Settings ticks
         await controller.start()
         print(f"obscan bot running ({controller.runtime.feed.name}: {controller.runtime.status}). Ctrl-C to stop.")
         if controller.runtime.error:
@@ -328,6 +330,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--alert-score", type=int, help="default: from settings")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--news", choices=("settings", "live", "sample", "off"),
+                       help="the News tab: settings (saved feed default), live, sample (practice default) or off")
     serve.set_defaults(func=cmd_serve)
 
     ev = sub.add_parser("evaluate", help="measure zone first-touch results against random entries")

@@ -32,6 +32,8 @@ from .journal import SCHEMA_VERSION, Journal, changed_keys, day_name
 from .linkage import flip_map
 from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
+from .news import LIVE_SOURCES, SAMPLE
+from .newsdesk import NewsBook, NewsDesk, SourceState, off_message
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
 from .optwatch import OptionWatch
 from .priority import NotifyPrefs, Router, parse_windows
@@ -54,6 +56,7 @@ from .tradelog import TradeIndex
 log = logging.getLogger(__name__)
 MAX_CHART_BARS = 2000
 ALERTS_LIMIT = 300
+NEWS_MODES = ("settings", "live", "sample", "off")  # settings: live when Settings > News is on
 
 
 class ApiError(Exception):
@@ -84,7 +87,10 @@ class Controller:
         cfg: ScannerConfig | None = None,
         alert_score: int | None = None,
         http: Http | None = None,
+        news_mode: str = "off",
     ) -> None:
+        if news_mode not in NEWS_MODES:
+            raise ValueError(f"news mode must be one of {NEWS_MODES}")
         self.store = store
         self._feed_factory = feed_factory
         self._cfg = cfg
@@ -99,6 +105,14 @@ class Controller:
         # The journal sits next to the settings file (the app's private folder on Android).
         self.journal = Journal(store.path.parent / "journal") if store is not None else None
         self.trade_index = TradeIndex(self.journal) if self.journal is not None else None  # the Research tab
+        # The News tab: its record outlives restarts, so an item keeps the time it first arrived. Practice samples
+        # never touch the saved record.
+        self.news_mode = news_mode
+        started = int(time.time())
+        self._news_books = {"live": NewsBook(store.path.parent / "news" if store is not None else None, started),
+                            "sample": NewsBook(None, started)}
+        self._news_states: dict[str, dict[str, SourceState]] = {"live": {}, "sample": {}}  # kept across restarts
+        self.news: NewsDesk | None = None
 
     # ----- lifecycle -------------------------------------------------------------------------
     def settings(self) -> Settings:
@@ -149,17 +163,45 @@ class Controller:
         except ValueError as exc:
             log.warning("telegram disabled: %s", exc)
             return None
-        return TelegramBot(client, tg.chat_id, lambda: self.runtime)
+        return TelegramBot(client, tg.chat_id, lambda: self.runtime, news=self.news_message)
 
     async def start(self) -> None:
-        runtime = self._build(self.settings())
+        settings = self.settings()
+        runtime = self._build(settings)
         self.runtime = runtime
         self._tasks = [asyncio.create_task(runtime.pump())]
         if runtime.error is None:
             self._tasks.append(asyncio.create_task(runtime.run()))
         if self.bot is not None:
             self._tasks.append(asyncio.create_task(self.bot.run()))
+        self.news = self._news_desk(settings)
+        if self.news is not None:  # needs no broker: news runs even while the feed waits for a login
+            self._tasks.append(asyncio.create_task(self.news.run(self.hub.broadcast)))
         self.hub.broadcast(self.hello())
+
+    def _news_desk(self, settings: Settings) -> NewsDesk | None:
+        mode = self.news_mode
+        if mode == "settings":
+            mode = "live" if settings.news.enabled else "off"
+        if mode == "off":
+            return None
+        specs = (SAMPLE,) if mode == "sample" else tuple(s for s in LIVE_SOURCES if s.key in settings.news.sources)
+        return NewsDesk(self._news_books[mode], specs, mode, watch=self._watchlist,
+                        kept=self._news_states[mode]) if specs else None
+
+    def _watchlist(self) -> tuple[str, ...]:
+        if self.runtime is not None:
+            return tuple(self.runtime.scanner.symbols)
+        return tuple(display_symbol(s) for s in self.settings().symbols)
+
+    def news_message(self) -> dict[str, Any]:
+        """The News tab's list, newest first (display only: it feeds no alert, grade or plan)."""
+        if self.news is not None:
+            return self.news.message()
+        n = self.settings().news
+        none_ticked = self.news_mode in ("settings", "live") and n.enabled and not n.sources
+        return off_message(int(time.time()), "No source is ticked in Settings, News." if none_ticked
+                           else "News is off. Turn it on in Settings, News.")
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -218,6 +260,8 @@ class Controller:
     def _get(self, route: str, query: dict[str, str]) -> dict[str, Any]:
         if route == "/api/guide":  # needs no running scanner: the guide is readable while the feed starts
             return guide_payload()
+        if route == "/api/news":  # nor does the news, which needs no broker
+            return self.news_message()
         rt = self._rt()
         if route == "/api/meta":
             return rt.meta()

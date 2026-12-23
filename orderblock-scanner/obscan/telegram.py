@@ -29,6 +29,7 @@ from .indices import canonical_index
 from .journal import option_record_text, record_text
 from .linkage import flip_map, flip_text
 from .net import BrokerError, Http, UrllibHttp
+from .newsdesk import news_text
 from .options import NoPlan, option_inputs, option_text, price_inputs
 from .priority import LEVELS, RANK, digest
 from .profiles import PROFILE_KEYS, PROFILES, TESTED_EXIT_R
@@ -157,6 +158,8 @@ HELP = (
     "/board - stocks in or near a zone, each with its option, after-costs verdict and enter-by and exit-by "
     "times (research, not a signal)\n"
     "/review - research: how finished plan trades did, by grade and against random entries, and the latest ones\n"
+    "/news [SYMBOL] - the latest NSE filings and headlines, each with the source's time, when the app got it and "
+    "the gap (display only)\n"
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
     "/level [critical|high|medium|low] - which alerts reach this chat\n"
@@ -301,10 +304,12 @@ class TelegramBot:
         chat_id: str,
         runtime: Callable[[], Runtime | None],
         clock: Callable[[], float] = time.time,
+        news: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.client = client
         self.chat_id = str(chat_id).strip()
         self._runtime = runtime
+        self._news = news
         self._clock = clock
         self._pending: list[dict[str, Any]] = []
         self._offset = 0
@@ -352,7 +357,7 @@ class TelegramBot:
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
             "/events": self._events, "/flow": self._flow, "/board": self._board, "/profile": self._profile,
-            "/factors": self._factors,
+            "/factors": self._factors, "/news": self._news_cmd,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -583,6 +588,12 @@ class TelegramBot:
         if args and index is None:
             return f"Usage: /flow [{' | '.join(msg['indices']) or 'NIFTY'}]"
         return format_flow(msg, index or "NIFTY")
+
+    def _news_cmd(self, args: list[str]) -> str:
+        if self._news is None:
+            return "News is not available here."
+        symbol = args[0].upper() if args else None
+        return news_text(self._news(), canonical_index(symbol) or symbol if symbol else None)
 
     def _board(self, _args: list[str]) -> str:
         rt = self._runtime()

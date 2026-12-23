@@ -256,7 +256,7 @@ def test_the_research_screen_shows_the_registered_banner_word_for_word():
 
 def test_neither_new_screen_uses_a_trade_verb():
     words = re.compile(r"\b(buy|buying|bought|sell|selling|sold)\b", re.IGNORECASE)
-    for name in ("board.js", "review.js"):
+    for name in ("board.js", "review.js", "news.js"):  # the News tab's own words; headlines are the outlets'
         text = (WEB / name).read_text(encoding="utf-8")
         visible = re.sub(r"//[^\n]*", "", text)  # comments may name the rule they keep
         assert not words.search(visible), (name, words.search(visible))

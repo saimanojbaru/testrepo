@@ -1,8 +1,9 @@
 // UI smoke test: start the desktop server on the simulator, load the page at desktop and phone
 // sizes, and check the parts a trader relies on render without a console error: the fitness
-// statement, indices, tiles, a decision card with its after-cost table, the Flow tab, the Board and
-// Research tabs (the research banner, word for word, on every screen), an index's card (levels, never a
-// plan), and the evidence, health and settings dialogs. Run from the project folder:  node tests/ui/smoke.cjs
+// statement, indices, tiles, a decision card with its after-cost table, the News tab (three times on every
+// row, practice items labelled made-up), the Flow tab, the Board and Research tabs (the research banner, word
+// for word, on every screen), an index's card (levels, never a plan), and the evidence, health and settings
+// dialogs. Run from the project folder:  node tests/ui/smoke.cjs
 // Needs Playwright with Chromium (in CI: npm ci --prefix tests/ui && npx --prefix tests/ui playwright install chromium).
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -18,7 +19,8 @@ const WARM_TIMEOUT_MS = 45_000;
 
 function startServer() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "obscan-smoke-"));
-  const server = spawn(PYTHON, ["-m", "obscan", "serve", "--feed", "sim", "--port", String(PORT), "--speed", "60"], {
+  const server = spawn(PYTHON, ["-m", "obscan", "serve", "--feed", "sim", "--port", String(PORT), "--speed", "60",
+    "--news", "sample"], {  // made-up practice news: the test never reaches a news site
     cwd: path.resolve(__dirname, "..", ".."),
     env: { ...process.env, OBSCAN_HOME: home },
     stdio: ["ignore", "pipe", "pipe"],
@@ -83,6 +85,50 @@ async function checkFlow(page, name) {
 
 async function openTab(page, name, tab) {
   await page.click(name === "phone" ? `#tabs button[data-view="${tab}"]` : `#leftSeg button[data-left="${tab}"]`);
+}
+
+const HMS = /^\d\d:\d\d:\d\d$/;
+const GAP = /^−?(\d+ s|\d+ m \d\d s|\d+ h \d\d m|\d+ d|no time)$/;
+
+async function checkNews(page, name) {
+  await openTab(page, name, "news");
+  await page.waitForSelector("#news .nw-row", { timeout: 30_000 });
+  check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden on the News tab`);
+  const banner = await page.textContent("#news .nw-banner");
+  check(/Shown as it arrives\. It changes no alert, grade or plan\./.test(banner.replace(/\s+/g, " ")),
+    `${name}: the News tab does not say it changes no alert`);
+  check(/made-up sample items, not real news/.test(banner.replace(/\s+/g, " ")),
+    `${name}: practice news is not labelled made-up`);
+  const rows = await page.$$eval("#news .nw-row", (els) => els.map((el) => ({
+    title: el.querySelector(".nw-title b").textContent,
+    labels: [...el.querySelectorAll(".nw-times dt")].map((d) => d.textContent),
+    times: [...el.querySelectorAll(".nw-times dd")].map((d) => d.textContent),
+    links: [...el.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.rel, a.target]),
+  })));
+  for (const r of rows) {  // every row: the source's time, the app's time and the gap, to the second
+    check(r.title.startsWith("Practice sample:"), `${name}: a practice news row is not labelled: "${r.title}"`);
+    check(r.labels.length === 3 && r.labels[1] === "App recorded" && r.labels[2] === "Gap",
+      `${name}: a news row lacks its three times (${r.labels.join(", ")})`);
+    check(HMS.test(r.times[0]) && HMS.test(r.times[1]) && GAP.test(r.times[2]),
+      `${name}: a news row's times are not to the second (${r.times.join(", ")})`);
+    for (const [href, rel, target] of r.links) {
+      check(/^https?:\/\//.test(href) && /noopener/.test(rel) && target === "_blank", `${name}: unsafe news link ${href}`);
+    }
+  }
+  for (const k of ["filing", "headline", "mine", "all"]) {  // each chip counts the rows it lists
+    await page.click(`#news [data-nfilter="${k}"]`);
+    await page.waitForSelector(`#news [data-nfilter="${k}"].on`, { timeout: 5_000 });
+    const [chip, listed] = await page.evaluate((f) => [
+      Number(document.querySelector(`#news [data-nfilter="${f}"] small`).textContent),
+      document.querySelectorAll("#news .nw-row").length], k);
+    check(chip === listed, `${name}: the News ${k} chip says ${chip} but ${listed} rows are listed`);
+  }
+  const buttons = await page.$$eval("#news button", (b) => b.map((x) => x.textContent).join(" "));
+  check(!/\b(buy|sell)\b/i.test(buttons), `${name}: the News tab has a buy or sell button`);
+  check(/Practice samples[\s\S]*Reading/.test(await page.textContent("#news .nw-sources")),
+    `${name}: the News tab does not show its source reading`);
+  await openTab(page, name, "market");
+  await page.waitForSelector("#news", { state: "hidden", timeout: 5_000 });
 }
 
 async function checkBoard(page, name) {
@@ -286,7 +332,7 @@ async function run(browser, name, options) {
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
-    for (const view of ["chart", "side", "flow", "board", "research", "market"]) {  // statement and data line stay
+    for (const view of ["chart", "side", "news", "flow", "board", "research", "market"]) {  // statement, data line stay
       await page.click(`#tabs button[data-view="${view}"]`);
       check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
         `phone: the fitness banner or the data line is hidden on the ${view} screen`);
@@ -302,6 +348,7 @@ async function run(browser, name, options) {
       "phone: the data line does not start with the exchange clock");
   }
 
+  await checkNews(page, name);
   await checkFlow(page, name);
   await checkBoard(page, name);
   await checkResearch(page, name);

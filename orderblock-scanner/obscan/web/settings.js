@@ -72,6 +72,9 @@ function fill(view) {
   profileChoices = view.profile_choices || [];
   showProfileRecord();
   $("setEvents").value = view.events.join("\n");
+  const news = view.news || { enabled: false, sources: [] };
+  $("newsEnabled").checked = news.enabled;
+  $("newsSources").querySelectorAll("input").forEach((box) => { box.checked = news.sources.includes(box.value); });
   savedRules = RULE_FIELDS.map(ruleValue);
   showRuleWarning();
 }
@@ -134,6 +137,8 @@ function collect() {
       trade_value: Number($("ntTradeValue").value), max_spread_pct: Number($("ntSpread").value),
       profile: $("ntProfile").value },
     events: $("setEvents").value,
+    news: { enabled: $("newsEnabled").checked,
+      sources: [...$("newsSources").querySelectorAll("input:checked")].map((box) => box.value) },
   };
   return update;
 }

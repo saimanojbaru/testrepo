@@ -1,0 +1,432 @@
+"""The News tab's engine: reads each source on its own clock and records each new item with the moment it
+arrived. It keeps the day on disk, so a restart never re-times an item, and pushes new items to the screens.
+
+Display only, like ``obscan.news``: nothing here feeds an alert, a grade, a plan, a cost or the forward test.
+
+Recorded = the moment a source's reply reached the app (stamped in the reading thread, so a busy app does
+not delay it). Gap = recorded - the source's own time: the source's delay in listing the item, plus up to one
+read interval of this app. The phone's clock is the ruler: a phone clock that runs fast or slow shifts every
+gap by the same amount. Items already out before the app began reading a source (the app starting, the
+source switched on, or reading resuming after a break such as no network) are backlog: their gap says how
+long the app was not reading, not how late the news came, so the typical gap leaves them out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import http.client
+import io
+import json
+import logging
+import re
+import statistics
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import asdict, dataclass, field, replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from .news import (
+    ALL_SOURCES,
+    FILING,
+    HEADLINE,
+    MAX_FEED_BYTES,
+    SAMPLE,
+    NewsError,
+    NewsItem,
+    SourceSpec,
+    company_key,
+    find_symbols,
+    gap_text,
+    gdelt_url,
+    hms,
+    index_weights,
+    parse_gdelt,
+    parse_nse,
+    parse_rss,
+    safe_link,
+)
+from .timeutil import ist_day, ist_seconds_of_day
+
+log = logging.getLogger(__name__)
+
+USER_AGENT = "Mozilla/5.0 (compatible; news-reader/1.0)"
+FETCH_TIMEOUT_SEC = 20
+DAY_SECONDS = (7 * 3600, 23 * 3600)  # 07:00-23:00 Indian time: each source at its own pace
+NIGHT_FACTOR = 5                     # outside it, five times slower (results still come out in the evening)
+MAX_BACKOFF_SEC = 900
+MAX_ITEMS = 400                      # kept for the screens, newest first
+MAX_SEEN = 5000                      # keys remembered, so an item still in a feed is never recorded twice
+SHOWN = 150                          # rows sent to a screen
+KEEP_DAYS = 7                        # day files kept on disk
+LOAD_DAYS = 3                        # days read back at start: older items have left every feed
+PAUSE_READS = 2                      # a read more than two intervals (+1 min) after the last good one resumes
+PAUSE_GRACE_SEC = 60                 # reading after a break: what came out meanwhile is backlog
+TICK_SEC = 1.0
+_DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
+_HTTP_WORDS = {403: "refused the request", 404: "has no such feed", 429: "asked for fewer requests"}
+_VALIDATOR = re.compile(r"^[\x20-\x7e]{1,200}$")  # a header value sent back must be plain, short text
+
+
+def _validator(value: str | None) -> str:
+    return value if value and _VALIDATOR.match(value) else ""
+
+
+def fetch(url: str, validators: dict[str, str] | None = None, timeout: float = FETCH_TIMEOUT_SEC) -> bytes | None:
+    """One GET with no retry, because the desk paces the next try. It accepts gzip and caps the size.
+
+    ``validators`` holds the feed's last ETag and Last-Modified: they are sent back, so a feed that has not
+    changed answers 304 with no body (``None`` here), and they are updated from each full reply."""
+    host = urllib.parse.urlsplit(url).netloc
+    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip",
+               "Accept": "application/rss+xml, application/xml, application/json, text/xml;q=0.9, */*;q=0.5"}
+    if validators:
+        if validators.get("etag"):
+            headers["If-None-Match"] = validators["etag"]
+        if validators.get("last_modified"):
+            headers["If-Modified-Since"] = validators["last_modified"]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+            raw = resp.read(MAX_FEED_BYTES + 1)
+            zipped = resp.headers.get("Content-Encoding", "").lower() == "gzip"
+            if validators is not None:
+                validators["etag"] = _validator(resp.headers.get("ETag"))
+                validators["last_modified"] = _validator(resp.headers.get("Last-Modified"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 304:
+            return None  # unchanged since the last read
+        raise NewsError(f"{host} {_HTTP_WORDS.get(exc.code, 'answered')} (HTTP {exc.code})") from exc
+    except urllib.error.URLError as exc:
+        raise NewsError(f"cannot reach {host}: {exc.reason}") from exc
+    except (TimeoutError, OSError, http.client.HTTPException) as exc:
+        raise NewsError(f"{host} did not answer ({type(exc).__name__})") from exc
+    if zipped:
+        try:
+            raw = gzip.GzipFile(fileobj=io.BytesIO(raw)).read(MAX_FEED_BYTES + 1)
+        except (OSError, EOFError) as exc:
+            raise NewsError(f"{host} sent a broken reply") from exc
+    if len(raw) > MAX_FEED_BYTES:
+        raise NewsError(f"{host} sent more than a feed's worth of data")
+    return raw
+
+
+def read_interval(spec: SourceSpec, now: int) -> int:
+    if spec.parser == "sample" or DAY_SECONDS[0] <= ist_seconds_of_day(now) < DAY_SECONDS[1]:
+        return spec.poll_sec
+    return spec.poll_sec * NIGHT_FACTOR
+
+
+def pause_limit(spec: SourceSpec, last_ok: int) -> int:
+    """Seconds after a good read beyond which the next one counts as resuming after a break."""
+    return PAUSE_READS * read_interval(spec, last_ok) + PAUSE_GRACE_SEC
+
+
+def _sort_time(item: NewsItem) -> int:
+    """Fresh items in the order they arrived; backlog in the order the sources published it."""
+    return item.published if item.backlog and item.published is not None else item.recorded
+
+
+def _day_file(day: int) -> str:
+    return (date(1970, 1, 1) + timedelta(days=day)).isoformat() + ".jsonl"
+
+
+# ----- the record ----------------------------------------------------------------------------------------
+class NewsBook:
+    """Every item recorded, newest first. Each Indian day goes to a file, one JSON line per item."""
+
+    def __init__(self, folder: Path | None, started: int) -> None:
+        self.folder = folder
+        self.started = started
+        self.items: dict[str, NewsItem] = {}
+        self.seen: dict[str, None] = {}  # insertion-ordered set of keys, kept longer than the items
+        self.names: dict[str, str] = {}  # NSE company -> symbol, learnt from filings whose file name names it
+        self.loaded = folder is None
+
+    def load(self, now: int) -> None:
+        """The last few days' items, with the times they were first recorded."""
+        if self.loaded or self.folder is None:
+            return
+        self.loaded = True
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            _prune(self.folder, ist_day(now))
+            for day in range(ist_day(now) - LOAD_DAYS + 1, ist_day(now) + 1):
+                for item in _read_day(self.folder / _day_file(day)):
+                    self._keep(item)
+        except OSError:
+            log.exception("news: could not read the saved items")
+        self._trim()
+
+    def record(self, found: Iterable[NewsItem], now: int, reading_since: int,
+               watch: Sequence[str] = ()) -> list[NewsItem]:
+        """Keep what is new, stamped ``now``; return it. An item seen before keeps its first time.
+
+        ``reading_since``: when the app began reading this source without a break. What came out before it is
+        backlog; an item with no time of its own is backlog only on the read that began the stretch."""
+        found = list(found)
+        for item in found:  # learn every company's symbol first: a filing can be listed before its PDF
+            if item.kind == FILING and item.symbols:
+                self.names.setdefault(company_key(item.title), item.symbols[0])
+        new: list[NewsItem] = []
+        for item in found:
+            if item.key in self.seen:
+                continue
+            backlog = item.published < reading_since if item.published is not None else reading_since == now
+            kept = replace(item, symbols=self._symbols(item, watch), recorded=now, backlog=backlog)
+            self._keep(kept)
+            new.append(kept)
+        self._trim()
+        if new:
+            self._append(new, now)
+        return new
+
+    def rows(self) -> list[NewsItem]:
+        return sorted(self.items.values(), key=_sort_time, reverse=True)
+
+    def stats(self, now: int) -> dict[str, dict[str, int | None]]:
+        """Per source, today's typical (median) gap over items that arrived while the app ran."""
+        today = ist_day(now)
+        gaps: dict[str, list[int]] = {}
+        for item in self.items.values():
+            if not item.backlog and item.gap is not None and ist_day(item.recorded) == today:
+                gaps.setdefault(item.source, []).append(item.gap)
+        return {src: {"median_gap": int(statistics.median(g)), "gap_n": len(g)} for src, g in gaps.items()}
+
+    def _symbols(self, item: NewsItem, watch: Sequence[str]) -> tuple[str, ...]:
+        if item.symbols:
+            if item.kind == FILING:
+                self.names[company_key(item.title)] = item.symbols[0]
+            return item.symbols
+        if item.kind == FILING and company_key(item.title) in self.names:
+            return (self.names[company_key(item.title)],)
+        return find_symbols(item.title, watch)
+
+    def _keep(self, item: NewsItem) -> None:
+        self.items[item.key] = item
+        self.seen[item.key] = None
+        if item.kind == FILING and item.symbols:
+            self.names.setdefault(company_key(item.title), item.symbols[0])
+
+    def _trim(self) -> None:
+        if len(self.items) > MAX_ITEMS:
+            for item in self.rows()[MAX_ITEMS:]:
+                del self.items[item.key]
+        while len(self.seen) > MAX_SEEN:
+            self.seen.pop(next(iter(self.seen)))
+
+    def _append(self, new: list[NewsItem], now: int) -> None:
+        if self.folder is None:
+            return
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            with open(self.folder / _day_file(ist_day(now)), "a", encoding="utf-8") as fh:
+                for item in new:
+                    fh.write(json.dumps(asdict(item), ensure_ascii=False) + "\n")
+        except OSError:
+            log.exception("news: could not save new items")
+
+
+def _read_day(path: Path) -> list[NewsItem]:
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        item = _item_from(line)
+        if item is not None:
+            out.append(item)
+    return out
+
+
+def _item_from(line: str) -> NewsItem | None:
+    """One saved line back to an item; anything malformed is skipped, never trusted."""
+    try:
+        d = json.loads(line)
+        if not isinstance(d, dict) or d.get("source") not in ALL_SOURCES or d.get("kind") not in (FILING, HEADLINE):
+            return None
+        opt = {k: (int(d[k]) if d.get(k) is not None else None) for k in ("published", "filed")}
+        symbols = tuple(str(s)[:24] for s in d.get("symbols", [])[:8])
+        return NewsItem(str(d["key"]), d["source"], d["kind"], str(d["title"])[:300], str(d.get("text", ""))[:300],
+                        safe_link(d.get("link")), opt["published"], opt["filed"], symbols, int(d["recorded"]),
+                        bool(d.get("backlog")))
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def _prune(folder: Path, today: int) -> None:
+    oldest = date(1970, 1, 1) + timedelta(days=today - KEEP_DAYS + 1)
+    for path in folder.iterdir():
+        m = _DAY_FILE.match(path.name)
+        if m and date.fromisoformat(m[1]) < oldest:
+            path.unlink(missing_ok=True)
+
+
+# ----- reading the sources -----------------------------------------------------------------------------
+@dataclass
+class SourceState:
+    spec: SourceSpec
+    next_at: float = 0.0
+    failures: int = 0
+    reads: int = 0
+    last_try: int | None = None
+    last_ok: int | None = None
+    error: str | None = None
+    listed: int = 0  # items in the last good read
+    reading_since: int | None = None  # the start of the current unbroken stretch of good reads
+    validators: dict[str, str] = field(default_factory=dict)  # the feed's ETag and Last-Modified, sent back
+
+
+class NewsDesk:
+    """Reads each source when it is due, one at a time (GDELT asks for one request per 5 seconds)."""
+
+    def __init__(self, book: NewsBook, specs: Sequence[SourceSpec], mode: str, *,
+                 get: Callable[[str, dict[str, str]], bytes | None] = fetch, clock: Callable[[], float] = time.time,
+                 watch: Callable[[], Sequence[str]] = tuple, kept: dict[str, SourceState] | None = None) -> None:
+        self.book = book
+        self.mode = mode  # "live" or "sample"
+        # ``kept`` carries each source's state across a restart (a Settings save restarts the controller): a read
+        # that resumes within the break rule keeps its stretch, so items listed during the restart keep their gap.
+        kept = {} if kept is None else kept
+        self.states = [kept.setdefault(spec.key, SourceState(spec)) for spec in specs]
+        self.get = get
+        self.clock = clock
+        self.watch = watch
+
+    async def run(self, push: Callable[[dict[str, Any]], None]) -> None:
+        if not self.book.loaded:
+            await asyncio.to_thread(self.book.load, int(self.clock()))
+        while True:
+            for state in self.states:
+                if self.clock() >= state.next_at:
+                    push(await self.read(state))
+            await asyncio.sleep(TICK_SEC)
+
+    async def read(self, state: SourceState) -> dict[str, Any]:
+        state.last_try = int(self.clock())
+        try:
+            found, now = await asyncio.to_thread(self._fetch_parse, state)
+        except asyncio.CancelledError:
+            raise
+        except NewsError as exc:
+            return self._failed(state, str(exc))
+        except Exception as exc:  # a source is an add-on: it never stops the app
+            log.exception("news: reading %s failed", state.spec.key)
+            return self._failed(state, f"could not read it ({type(exc).__name__})")
+        if state.last_ok is None or state.reading_since is None or now - state.last_ok > pause_limit(state.spec,
+                                                                                                    state.last_ok):
+            state.reading_since = now  # the first good read, or the first after a break
+        state.reads += 1
+        state.failures, state.error, state.last_ok = 0, None, now
+        state.next_at = now + read_interval(state.spec, now)
+        if found is None:  # unchanged since the last read (HTTP 304)
+            return self.update([])
+        state.listed = len(found)
+        new = self.book.record(found, now, state.reading_since, watch=self.watch())
+        return self.update(new)
+
+    def _fetch_parse(self, state: SourceState) -> tuple[list[NewsItem] | None, int]:
+        """Runs in a worker thread: the reply's arrival is stamped here, before the app does anything else."""
+        spec = state.spec
+        if spec.parser == "sample":
+            now = int(self.clock())
+            return sample_items(state.reads + 1, now, state.reading_since), now
+        raw = self.get(gdelt_url() if spec.parser == "gdelt" else spec.url, state.validators)
+        now = int(self.clock())  # the moment the reply was in: this is when the app recorded it
+        if raw is None:
+            return None, now
+        if spec.parser == "gdelt":
+            return parse_gdelt(raw), now
+        return (parse_nse(raw) if spec.parser == "nse" else parse_rss(raw, spec.key)), now
+
+    def _failed(self, state: SourceState, error: str) -> dict[str, Any]:
+        now = int(self.clock())
+        state.failures += 1
+        state.error = error[:200]
+        state.next_at = now + min(read_interval(state.spec, now) * 2 ** state.failures, MAX_BACKOFF_SEC)
+        log.warning("news: %s: %s", state.spec.key, state.error)
+        return self.update([])
+
+    def sources(self, now: int) -> list[dict[str, Any]]:
+        stats = self.book.stats(now)
+        return [{"key": s.spec.key, "name": s.spec.name, "kind": s.spec.kind, "time_label": s.spec.time_label,
+                 "state": "error" if s.error else ("ok" if s.last_ok else "waiting"), "error": s.error,
+                 "last_ok": s.last_ok, "last_try": s.last_try, "next_at": int(s.next_at) if s.next_at else None,
+                 "every_sec": read_interval(s.spec, now), "listed": s.listed, "reading_since": s.reading_since,
+                 **stats.get(s.spec.key, {"median_gap": None, "gap_n": 0})} for s in self.states]
+
+    def update(self, new: list[NewsItem]) -> dict[str, Any]:
+        """What a read pushes to the screens: the new items and every source's state."""
+        now = int(self.clock())
+        watch = set(self.watch())
+        return {"type": "news", "partial": True, "mode": self.mode, "now": now, "started": self.book.started,
+                "sources": self.sources(now), "items": [item_row(i, watch) for i in new]}
+
+    def message(self) -> dict[str, Any]:
+        """The whole list, for a screen that opens the tab."""
+        msg = self.update(self.book.rows()[:SHOWN])
+        return {**msg, "partial": False}
+
+
+def off_message(now: int, note: str = "News is off. Turn it on in Settings, News.") -> dict[str, Any]:
+    return {"type": "news", "partial": False, "mode": "off", "now": now, "started": now, "sources": [], "items": [],
+            "note": note}
+
+
+def item_row(item: NewsItem, watch: set[str]) -> dict[str, Any]:
+    spec = ALL_SOURCES.get(item.source)
+    return {"key": item.key, "source": item.source, "source_name": spec.name if spec else item.source,
+            "kind": item.kind, "title": item.title, "text": item.text, "link": item.link,
+            "published": item.published, "filed": item.filed, "recorded": item.recorded, "gap": item.gap,
+            "backlog": item.backlog, "time_label": spec.time_label if spec else "Source time",
+            "symbols": list(item.symbols), "mine": bool(watch & set(item.symbols)),
+            "weights": index_weights(item.symbols)}
+
+
+# ----- practice samples (no network): made up, labelled as such on every row ----------------------------
+SAMPLE_ROWS: tuple[tuple[str, str, str, tuple[str, ...], int], ...] = (
+    (FILING, "Practice sample: Reliance Industries Limited", "Trading window closure (made-up example)",
+     ("RELIANCE",), 6),
+    (HEADLINE, "Practice sample: each row shows the source's time, when the app recorded it and the gap", "", (), 41),
+    (FILING, "Practice sample: HDFC Bank Limited", "Copy of newspaper publication (made-up example)",
+     ("HDFCBANK",), 12),
+    (HEADLINE, "Practice sample: a headline that names a watched stock, such as Infosys, gets its tag", "", (), 75),
+    (HEADLINE, "Practice sample: GDELT's time is when its crawler saw a story, in 15-minute batches", "", (), 300),
+    (FILING, "Practice sample: ICICI Bank Limited", "Compliance certificate (made-up example)", ("ICICIBANK",), 9),
+)
+_FIRST_READ = ((0, 3 * 3600), (1, 25 * 60), (2, 90))  # row, age in seconds: already out when practice starts
+
+
+def sample_items(read_no: int, now: int, reading_since: int | None = None) -> list[NewsItem]:
+    """Made-up rows for practice and tests: three already out at the first read, then one new row per read
+    (never older than the reading, so only the first three are backlog)."""
+    picks = _FIRST_READ if read_no == 1 else (((read_no + 1) % len(SAMPLE_ROWS), -1),)
+    out = []
+    for row, age in picks:
+        kind, title, text, symbols, lag = SAMPLE_ROWS[row]
+        published = now - age if age >= 0 else max(now - lag, reading_since if reading_since is not None else now)
+        out.append(NewsItem(f"sample:{read_no}:{row}", SAMPLE.key, kind, title, text, "", published,
+                            published - 25 if kind == FILING else None, symbols))
+    return out
+
+
+def news_text(msg: dict[str, Any], symbol: str | None = None, limit: int = 10) -> str:
+    """The latest items for Telegram ``/news [SYMBOL]``."""
+    if msg.get("mode") == "off":
+        return msg.get("note") or "News is off. Turn it on in Settings, News."
+    rows = [r for r in msg.get("items", []) if symbol is None or symbol in r["symbols"]][:limit]
+    head = (f"News{' for ' + symbol if symbol else ''}, newest first. Indian time; gap = when the app got it "
+            "minus the source's own time.")
+    if not rows:
+        return head + "\n\nNothing yet."
+    lines = [head, ""]
+    for r in rows:
+        tags = f" [{', '.join(r['symbols'][:3])}]" if r["symbols"] else ""
+        subject = f": {r['text']}" if r["kind"] == FILING and r["text"] else ""
+        late = " (already out when the app began reading)" if r["backlog"] else ""
+        lines.append(f"{hms(r['published'])} {r['source_name']}{tags} - {r['title']}{subject}\n"
+                     f"   got {hms(r['recorded'])}, gap {gap_text(r['gap'])}{late}")
+    return "\n".join([*lines, "", "Shown as it arrives. It changes no alert, grade or plan."])

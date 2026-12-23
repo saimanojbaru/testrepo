@@ -450,6 +450,62 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## News: filings and headlines, timed to the second (0.14.0)
+
+The **News** tab (second on the phone; *Market | News | …* above the left column on a computer) lists NSE company
+filings and market headlines as they arrive. Every row carries three times, Indian time, to the second:
+
+| On the row | What it is |
+|---|---|
+| **NSE published**, **Published** or **GDELT saw** | the source's own time: when NSE put the filing on its announcements feed, the outlet's own time on its feed, or when the GDELT project's crawler first saw the story |
+| **App recorded** | when the source's reply reached this app, stamped by this device's clock in the thread that read it, before the app did anything else with it |
+| **Gap** | recorded minus the source's time: the source's delay in listing the item plus up to one read of this app |
+
+An NSE filing also shows **Filed**: the time stamped in its attachment's file name (`SYMBOL_ddmmyyyyHHMMSS_…`), and
+how long before NSE's published time that was. On the feed read in the early hours of 24 Dec 2026, four filings
+were stamped 3 s, 25 s, 4 m 00 s and 4 m 47 s before NSE published them.
+
+| Source | Read from | Every | Its time |
+|---|---|---|---|
+| NSE filings | NSE's online-announcements RSS feed | 30 s | NSE published (Indian time, to the second) |
+| ET Markets | The Economic Times markets RSS feed | 1 min | Published (the outlet's own, to the second) |
+| Business Standard | Business Standard markets RSS feed | 2 min | Published |
+| GDELT | GDELT DOC API: Indian sources in English naming the Sensex, the Nifty, the stock market, SEBI or the Reserve Bank | 5 min | GDELT saw (in 15-minute batches, not the publisher's time) |
+
+From 23:00 to 07:00 each source is read five times less often. Each feed is read straight from the phone (or the
+computer running the server), with no account and no server of ours in between. A read sends back the feed's ETag
+and Last-Modified, so a feed that has not changed answers *304 Not Modified* with no body; the three RSS feeds were
+checked to do so. **Settings → News** turns the tab off or picks the sources.
+
+**What the gap measures, and what it does not**
+
+- Items already out when the app began reading a source (when the app started, when the source was switched on,
+  or after a break longer than two reads plus a minute, such as the phone losing its network) are marked *already
+  out when the app began reading*. Their gap is time the app was not reading, so each source's *typical gap* (the
+  median over today's other items) leaves them out. A restart never re-times an item already recorded: items are
+  kept for seven days and the last three days are shown again with their first times.
+- The ruler is this device's clock: one that runs fast or slow shifts every gap by the same amount, so keep the
+  phone's automatic time on.
+- NSE rewrites its feed about once a minute, so an NSE gap of 30-90 s is normal even when nothing is wrong.
+- GDELT's time is its crawler's, in 15-minute batches, so a GDELT gap is mostly GDELT's own delay. GDELT could not
+  be reached from the cloud machine this was built on: its reader is tested against the documented format only.
+  The phone uses its own connection.
+
+**Tags.** A row naming an index or a watched stock (by symbol or company name) is tagged, with the stock's estimated
+weight in each index. *Bank Nifty* is not tagged NIFTY, *Vedanta Aluminium* is not Vedanta, *SBI Life* is not SBI.
+*Watchlist* lists only those rows, and on the phone the tab shows a dot when a fresh one arrives while you are on
+another tab.
+
+**It changes nothing else.** No alert, grade, plan, cost or forward-test count reads the news: a test checks that
+none of the modules behind them imports the news code, even indirectly, and the tab says *Shown as it arrives. It
+changes no alert, grade or plan.* By the time news reaches any app the market has often moved: use it to see why
+something is moving, not as a signal.
+
+On the phone the tab reads the real sources whenever news is on in Settings, practice prices or not. `obscan serve`
+does the same with the saved feed; with `--feed sim` or `--feed replay` it shows made-up items instead, each titled
+*Practice sample:* under *Practice: made-up sample items, not real news.* `--news live|sample|off|settings` chooses
+explicitly. In Telegram, `/news` lists the latest ten and `/news SBIN` one symbol's.
+
 ## What you see
 
 **The top bar** shows the exchange time of the latest price and whether the market is open, the data source
@@ -466,6 +522,7 @@ app's screens do:
 | Tab | The line under its name |
 |---|---|
 | Market | The market and your watchlist, right now |
+| News | Filings and headlines, timed to the second |
 | Flow | Where today's money is going, not a signal |
 | Board | Setups near a zone, with option and costs |
 | Chart | Price chart with buyer and seller zones |
@@ -542,14 +599,17 @@ levels** (tap *Read levels*) show the walls, max pain, the straddle and on expir
 not a plan* and *not a tested signal on indices*: an index never gets an entry, a stop or a target, in any form
 (see *Flow*).
 
-**The Flow tab** (between Market and the chart on the phone; *Market | Flow* above the left column on the desktop)
+**The News tab** (after Market) lists NSE filings and market headlines as they arrive, each with the source's own
+time, the time the app recorded it and the gap between them, to the second; see *News*.
+
+**The Flow tab** (between News and the chart on the phone; *Market | News | Flow* above the left column on the desktop)
 says where today's money is going and what it does to each index: stocks by traded value with relative volume,
 delta and heavy minutes, each index's move split into its top five and the rest, the option levels around the
 money, India VIX against its past year, and a risk strip. All of it is description: see *Flow* for each number,
 how it was tested where it could be, and why none of it changes an alert.
 
-**The Board and Research tabs** (*Market | Flow | Board | Research* above the left column on the desktop; on the
-phone the tabs read Market · Flow · Board · Chart · Alerts · Research) are research instruments, not signals. The
+**The Board and Research tabs** (*Market | News | Flow | Board | Research* above the left column on the desktop; on
+the phone the tabs read Market · News · Flow · Board · Chart · Alerts · Research) are research instruments, not signals. The
 Board lists today's plan touches and the stocks near their zones, each with the option a plan would use, its
 after-costs verdict and the forward test's clock (*Enter by* one minute after the touch, *Exit by* the stop, the 2R
 target, 120 minutes or 15:25). Research takes every finished plan trade apart and slices the results by grade, stop
@@ -687,6 +747,7 @@ your chat id.
 | `/factors SBIN` | every factor behind the stock's last grade-A plan: what decides it, the tested context, what is not measured |
 | `/record` | how the app's plan alerts have actually done, by grade, and where the forward test stands |
 | `/events` | today's expiries and events, and the next week's events (enter events in Settings) |
+| `/news`, `/news SBIN` | the latest NSE filings and headlines, each with the source's time, when the app got it and the gap (display only) |
 | `/mute 30`, `/mute SBIN 60`, `/unmute` | pause everything, or one symbol |
 
 **Telegram without the app.** `obscan bot` runs the scanner headless with Telegram as the only

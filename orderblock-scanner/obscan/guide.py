@@ -82,6 +82,7 @@ TOP_BAR = (
 # (data-purpose); test_guide keeps the two the same.
 TAB_PURPOSE = {
     "market": "The market and your watchlist, right now",
+    "news": "Filings and headlines, timed to the second",
     "flow": "Where today's money is going, not a signal",
     "board": "Setups near a zone, with option and costs",
     "chart": "Price chart with buyer and seller zones",
@@ -94,6 +95,11 @@ SCREENS = (
      "stocks are up today and how many down. Each stock shows its price, today's change and whether it sits in or "
      "near a zone. Tap one for its card: the plan in plain words, the levels, the option and the reasons. Tap an "
      "index to see which sectors and stocks are moving it."),
+    ("news", "News", "NSE filings and market headlines as they arrive. Each row shows three times to the second, "
+     "Indian time: the source's own (when NSE or the outlet published it, or when GDELT saw it), when this app "
+     "recorded it, and the gap between the two. A row that names a stock or an index you watch is tagged, with the "
+     "stock's weight in an index. It is context: by the time news reaches any app the market has often moved, and "
+     "nothing on this tab changes an alert, a grade or a plan."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
     ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "
@@ -111,7 +117,7 @@ SCREENS = (
     ("health", "Data health", "Whether the prices on screen can be trusted: late or missing minutes, stocks with stale "
      "prices, and corporate actions (splits, dividends) that cut a chart."),
     ("settings", "Settings", "Data feed and broker login, watchlist, how you trade the setups, notifications, "
-     "calendar and Telegram. Fields marked tested rule decide what the forward test measures: the test does not "
+     "calendar, news and Telegram. Fields marked tested rule decide what the forward test measures: the test does not "
      "separate trades made before and after a change, so changing one means the test has to start again."),
 )
 SCREEN_KEYS = tuple(key for key, _title, _text in SCREENS)
@@ -120,6 +126,10 @@ WORDS = (
     ("Zone (demand, supply)", "A price band where a strong move started, so big buyers or sellers acted there "
      "before. Demand (green) sits below the price: buyers may step in again. Supply (red) sits above: sellers "
      "may. The score (0-100) says how strong the zone looked when it formed; fresh means not touched since."),
+    ("News gap", "On the News tab: the time this app recorded an item minus the source's own time (when NSE or "
+     "the outlet published it, or when GDELT saw it), to the second. It is the source's delay in listing the item "
+     "plus up to one read of this app. Items already out when the app began reading are marked and left out of "
+     "the typical gap. By the time news reaches any app the market has often moved."),
     ("Touch", "The price trading back into a zone. The first touch of a fresh zone is what the alerts and the tests "
      "are about."),
     ("Reaction candle", "A candle that shows the zone holding: for a buy, one that dips into demand and closes back "

@@ -5,7 +5,8 @@ import { paintHead, setClock, setConnection, setDataLine, wireChrome } from "./c
 import { FlowView } from "./flow.js";
 import { wireGuide } from "./guide.js";
 import { tweenNumber } from "./fx.js";
-import { MarketView, esc, fmtPx, fmtR, rTone } from "./market.js";
+import { MarketView, esc, fmtPx, fmtR, paintCalendar, rTone } from "./market.js";
+import { NewsView } from "./news.js";
 import { ReviewView } from "./review.js";
 import { wireSettings } from "./settings.js";
 import { SinceChart } from "./since.js";
@@ -71,11 +72,14 @@ const board = new BoardView($("board"), {
   onEvidence: () => openEvidence(),
   canPick: (symbol) => Boolean(state.tiles[symbol]),
 });
+// News reads only: filings and headlines with their times; nothing on it reaches an alert.
+const news = new NewsView($("news"), $("newsDot"));
 let lastRecord = null;   // /api/record: the Alerts screen's record and the Research tab's gate
 const research = new ReviewView($("research"), { record: () => lastRecord });
-/** Flow, Board and Research are phone tabs, and on a wider screen each takes the left column's place. */
+/** News, Flow, Board and Research are phone tabs, and on a wider screen each takes the left column's place. */
 const shown = (tab) => (PHONE.matches ? document.body.dataset.view === tab : document.body.dataset.left === tab);
 function paintTabs() {
+  news.setVisible(shown("news"));
   flow.setVisible(shown("flow"));
   board.setVisible(shown("board"));
   research.setVisible(shown("research"));
@@ -409,7 +413,7 @@ function onPulse(msg) {
   state.count = msg.breadth.n;
   state.instrument = msg.instrument || "options";
   setContext({ breadth: msg.breadth, instrument: state.instrument });
-  paintCalendar(msg.calendar);
+  paintCalendar($("calendar"), msg.calendar);
   document.body.classList.toggle("warming", msg.status !== "live" && msg.status !== "ended");
   setBadge(state.meta, msg.status, msg.error, msg.feed_error, msg.stale || 0);
   if (msg.ts) { setClock(istClock(msg.ts)); state.lastTs = msg.ts; }
@@ -433,6 +437,7 @@ function handle(msg) {
       renderAlerts();
       loadRecord();
       if (state.selected) loadChart();
+      if (shown("news")) news.refresh();  // a Settings save restarts the engine: news may be off or read other sources
       break;
     case "outcome":
     case "option_outcome":
@@ -463,29 +468,12 @@ function handle(msg) {
     case "alert":
       onAlert(msg.alert);
       break;
+    case "news":
+      news.onPush(msg);
+      break;
     default:
       break;
   }
-}
-
-// ----- today's calendar: expiries and the events entered in Settings ---------------------------------
-function paintCalendar(cal) {
-  const host = $("calendar");
-  if (!cal) { host.hidden = true; return; }
-  const items = [];
-  if (cal.expiries.length) {
-    items.push(`<span class="cal-item expiry" title="options expiring today (holiday shifts aside)">${icon("clock")}`
-      + `Expiry: ${esc(cal.expiries.join(", "))}</span>`);
-  }
-  for (const e of cal.events) {
-    items.push(`<span class="cal-item event">${icon("calendar")}${e.time ? `${esc(e.time)} ` : ""}${esc(e.label)}</span>`);
-  }
-  for (const e of cal.upcoming.slice(0, 2)) {
-    items.push(`<span class="cal-item">${icon("calendar")}${esc(e.date.slice(5))} ${esc(e.label)}</span>`);
-  }
-  const html = items.join("");
-  if (host._h !== html) { host.innerHTML = html; host._h = html; }
-  host.hidden = !items.length;
 }
 
 // ----- evidence: what the backtest measured, and where the forward test stands ---------------------

@@ -52,9 +52,11 @@ def create_app(
     alert_score: int | None = None,
     store: SettingsStore | None = None,
     extra_hosts: set[str] | None = None,
+    news_mode: str = "off",
 ) -> FastAPI:
     """With ``feed_factory`` the feed is fixed (sim/replay); otherwise it follows saved settings."""
-    controller = Controller(store=store, feed_factory=feed_factory, cfg=cfg, alert_score=alert_score)
+    controller = Controller(store=store, feed_factory=feed_factory, cfg=cfg, alert_score=alert_score,
+                            news_mode=news_mode)
     allowed_hosts = LOCAL_HOSTS | (extra_hosts or set())
 
     @asynccontextmanager
