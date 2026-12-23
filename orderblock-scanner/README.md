@@ -457,14 +457,35 @@ rule changes. It does not change the counting, because that would change the reg
 when the feed fails), market breadth, a **data-health** chip (*Data OK*, *2 gaps*, *Clock skew*, *Feed error*:
 tap it for the feed, exchange-clock offset, stale prices, gaps, corporate-action jumps found in the warm-up,
 the warm-up cache, the option watch, the configuration hash, the index-weights version and the journal schema),
-**Evidence**, **Settings** and **?** (the guide). On the phone a **data line** under the top bar says the chip's
-news in words at all times (*Data OK · 0 gaps in 30 min · 0 corporate-action cuts today*, plus large gaps to check
-and stale prices), so the chip itself is left off; tap the line for the details. Below 375 px wide the breadth
-counts give way, so the PRACTICE or LIVE label is never cut. Anything with a hover hint shows it on a phone too:
-press and hold it.
+**Evidence**, **Settings** and **?** (the guide). Anything with a hover hint shows it on a phone too: press and hold
+it.
+
+**On a phone** (0.13.0) the top bar names the tab you are on and says in one line what it is for, as a broker
+app's screens do:
+
+| Tab | The line under its name |
+|---|---|
+| Market | The market and your watchlist, right now |
+| Flow | Where today's money is going, not a signal |
+| Board | Setups near a zone, with option and costs |
+| Chart | Price chart with buyer and seller zones |
+| Alerts | Today's alerts and how the plans did |
+| Research | How finished plan trades turned out |
+
+Next to the name are the PRACTICE or LIVE pill, **Settings** and **?** (the guide, open at the tab you are on). The
+pill is never cut: on a narrow phone the icons narrow first. Under the bar, at all times, a **data line** starts
+with the exchange clock and says the data-health chip's news in words (*10:41:07 · Data OK · 0 gaps in 30 min · 0
+corporate-action cuts today*, plus large gaps to check and stale prices); tap it for the details. When it does not
+fit on one line it wraps between its parts, never inside one, so a warning at its end is never cut. Breadth heads
+the Market tab (*Stocks up vs down today*, with its bar), and the Flow, Board and Research tabs drop the heading the
+bar already shows. Cards sit on the page colour without outlines, and the watchlist and the setups are lists, one
+row per stock: name and state on the left, the day's line in the middle, price and change on the right (below 375 px
+the day's line steps aside so the names fit). The guide's *Start here* explains each part of the bar. The layout is
+the phone's own; the tabs, their names and everything they show are as before.
 
 **The fitness banner** under it is always there and cannot be closed, on every screen: *Paper only: negative after
-costs (estimate)* and the statement above. *Evidence* opens the numbers: edge by grade with two-way standard
+costs (estimate)*, and on a computer the statement above. A phone keeps the verdict on one line; **Why** opens the
+statement and the *Evidence* link under it. *Evidence* opens the numbers: edge by grade with two-way standard
 errors, grade A sample by sample, grade A after costs at three spreads, the option sensitivity grid and the
 random-volatility means, the card's level against the tested 2R, grade A by half-year, and the forward test: its
 rules, what it can and cannot show, and where it stands.
@@ -487,11 +508,11 @@ rules, what it can and cannot show, and where it stands.
   stop and the 2R target, and on the right **what is left after the costs of the instrument you trade** (an
   estimate; amber only above the margin of error, +0.03R, and even then unproven). Options show *not priced* until the
   option watch has a quote.
-- **Tiles** for every stock, sortable by strongest, best setup or weakest: price, % change, sparkline, grade,
-  state (*in zone*, *near zone*, *extended*, *caution*...) and the room to the next level in R (grade A needs
-  2R; the plan itself exits at 2R). Tiles glide to
-  their new place when the ranking changes but stay put while you touch or scroll. A tile with no price for two
-  minutes in market hours fades and says how old its price is.
+- **Tiles** for every stock (rows of one list on a phone), sortable by strongest, best setup or weakest: price,
+  % change, sparkline, grade, state (*in zone*, *near zone*, *extended*, *caution*...) and the room to the next
+  level in R (grade A needs 2R; the plan itself exits at 2R). Tiles glide to their new place when the ranking
+  changes but stay put while you touch or scroll. A tile with no price for two minutes in market hours fades and
+  says how old its price is.
 
 **The decision card** (tap any stock; on a phone it slides up from the bottom):
 
@@ -1413,7 +1434,7 @@ alert). Practice rows are marked and kept apart from real ones.
   public market data only and is not encrypted; gzip's checksum catches the damage); splits, bonuses and
   demergers you enter in the calendar cut the warm-up on their ex-date whatever the size of the move; overnight
   gaps of 8% or more that were not cut are listed for you to check; each stock carries a liquidity flag
-  (information only); the phone shows the data line at all times.
+  (information only); the phone shows the data line, which starts with the exchange clock, at all times.
 - **Calendar**: option expiries are known (holiday shifts aside); results and policy days you enter in Settings
   show on the cards and alerts of the stocks they name (or all of them).
 - **Not done**: missing bars after a reconnect are not backfilled (the gap is shown instead); there is no F&O ban

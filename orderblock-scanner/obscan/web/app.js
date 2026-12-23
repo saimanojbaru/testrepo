@@ -1,6 +1,7 @@
 import { ZoneChart, IST_OFFSET } from "./chart.js";
 import { BoardView } from "./board.js";
 import { renderCard, setContext, setWatched } from "./card.js";
+import { paintHead, setClock, setConnection, setDataLine, wireChrome } from "./chrome.js";
 import { FlowView } from "./flow.js";
 import { wireGuide } from "./guide.js";
 import { tweenNumber } from "./fx.js";
@@ -155,6 +156,7 @@ window.__obscanBack = () => {
 function showView(view) {
   document.body.dataset.view = view;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  paintHead(view);
   if (view === "side") { state.unseen = 0; paintAlertBadge(); }
   if (view === "chart" && !state.frames) loadChart();
   paintTabs();
@@ -410,7 +412,7 @@ function onPulse(msg) {
   paintCalendar(msg.calendar);
   document.body.classList.toggle("warming", msg.status !== "live" && msg.status !== "ended");
   setBadge(state.meta, msg.status, msg.error, msg.feed_error, msg.stale || 0);
-  if (msg.ts) { $("clock").textContent = istClock(msg.ts); state.lastTs = msg.ts; }
+  if (msg.ts) { setClock(istClock(msg.ts)); state.lastTs = msg.ts; }
   $("sessionLabel").textContent = sessionText(msg.ts || state.lastTs, msg.status, msg.practice);
   market.update(msg);
   if (msg.paths) since.paths = msg.paths;
@@ -670,19 +672,18 @@ async function loadHealth() {
   btn.className = `status-chip health ${level}`;
   $("healthText").textContent = text;
   btn.title = problems.length ? problems.map((p) => p[1]).join(" · ") : "Feed, clock and prices look fine";
-  $("dataLine").className = `data-line ${level}`;
-  $("dataLineText").textContent = dataLine(health, level === "ok" ? "Data OK" : text);
+  setDataLine(level, dataLine(health, level === "ok" ? "Data OK" : text));
   if ($("health").open) $("hlBody").innerHTML = healthHtml(health);
 }
 
-/** The phone's one-line data-quality summary: always on screen, under the top bar. */
+/** The phone's data-quality summary, in parts (setDataLine joins them): always on screen, under the top bar. */
 function dataLine(h, head) {
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const parts = [head, `${plural(h.gaps_last_30m || 0, "gap")} in 30 min`,
     `${plural(h.cuts_today || 0, "corporate-action cut")} today`];
   if (h.large_gaps?.length) parts.push(`${plural(h.large_gaps.length, "large gap")} to check`);
   if (h.stale?.length) parts.push(`${h.stale.length} stale`);
-  return parts.join(" · ");
+  return parts;
 }
 
 function healthHtml(h) {
@@ -772,6 +773,7 @@ function wireControls() {
 
 async function init() {
   document.body.classList.add("warming");
+  wireChrome();  // the phone's bar first: the tab's name and the breadth's place do not wait for the engine
   let res = await api("GET", "/api/meta");
   while (!res.ok) {  // the engine may still be starting (app launch)
     $("feedBadge").textContent = "STARTING…";
@@ -789,7 +791,7 @@ async function init() {
   loadEvidence();
   loadHealth();
   setInterval(loadHealth, HEALTH_POLL_MS);
-  subscribe(handle, (up) => $("connDot").classList.toggle("ok", up));
+  subscribe(handle, setConnection);
 }
 
 init();

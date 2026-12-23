@@ -1,0 +1,185 @@
+/* obscan on a phone (900 px wide or less): one tab at a time, a bottom bar, the decision card in a sheet.
+   The top bar names the tab and says in one line what it is for. Under it, always, sit the data line (the exchange
+   clock, and whether the prices can be trusted) and the paper-only line (the verdict, with its reason one tap away).
+   Content sits on the page colour in cards without outlines, as a broker app's screens do: hairlines split the rows
+   inside a card. Loaded after styles.css, whose tokens it uses; a computer never reads it. */
+
+@media (max-width: 900px) {
+  /* ----- the frame ----- */
+  body { grid-template-rows: auto auto auto 1fr; }
+  footer, .brand, .left-seg, .session, #healthBtn, #evidenceBtn, #cardDesk, .appbar .breadth { display: none; }
+  main { display: block; background: var(--page); overflow: hidden; }
+  main > .panel { height: 100%; display: none; background: var(--page); }
+  main > .chart-panel { background: var(--s1); }  /* the chart paints its own surface */
+  body[data-view="market"] .market, body[data-view="chart"] .chart-panel, body[data-view="side"] .side,
+  body[data-view="flow"] .flow, body[data-view="board"] .board, body[data-view="research"] .research { display: flex; }
+  .market, .flow, .board, .research { padding: 14px 16px 84px; gap: 22px; }
+  .side { padding-bottom: 72px; }
+  .block { gap: 10px; }
+
+  /* ----- the top bar: which tab this is and what it is for; the PRACTICE or LIVE pill is never cut ----- */
+  .appbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 4px;
+    grid-template-areas: "title badge actions" "purpose purpose purpose";
+    height: auto; padding: calc(2px + env(safe-area-inset-top)) 4px 10px 16px; box-sizing: border-box; }
+  .page-title { grid-area: title; display: block; min-width: 0; font-size: 21px; font-weight: 700; line-height: 44px;
+    letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-purpose { grid-area: purpose; display: block; margin: -4px 0 0; padding-right: 12px; font-size: 12.5px;
+    line-height: 1.35; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #feedBadge { grid-area: badge; margin-right: 2px; }
+  .bar-actions { grid-area: actions; gap: 0; margin-left: 0; }
+  .icon-btn { width: 44px; height: 44px; }  /* WCAG 2.5.5: 44 px targets */
+  .status-chip { max-width: 34vw; font-size: 10.5px; padding: 0 8px; }
+  .status-chip .long { display: none; } .status-chip .short { display: inline; }
+
+  /* ----- the data line: the clock first, then whether the prices can be trusted (tap for details) ----- */
+  .data-line { display: flex; align-items: flex-start; gap: 7px; height: auto; min-height: 30px; padding: 5px 16px;
+    font-size: 12px; line-height: 1.4; white-space: normal; border-bottom: 0; }  /* a button: grows to its lines */
+  .data-line .ico { margin-top: 2px; }
+  #dataLineText { min-width: 0; overflow: visible; }
+  #dataLineText span { display: inline-block; max-width: 100%; overflow: visible; }  /* wraps whole, between parts */
+  .line-clock { flex: none; color: var(--ink); font-weight: 650; }
+  .line-clock::after { content: "·"; margin-left: 7px; color: var(--ink-3); font-weight: 400; }
+  .data-line.offline .line-clock { color: var(--down-ink); }
+  .data-line.offline .line-clock::before { content: "offline "; }
+
+  /* ----- the paper-only line: the verdict always; Why opens the reason and the Evidence link ----- */
+  .fitness { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px;
+    padding: 2px 6px 2px 16px; font-size: 12.5px; }
+  .f-badge { white-space: normal; line-height: 1.3; }
+  .f-why { display: inline-flex; gap: 7px; padding: 0 10px; font-size: 12.5px; }
+  .f-why::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.6px 1.6px 0;
+    transform: translateY(-2px) rotate(45deg); transition: transform .2s var(--ease); }
+  .fitness.open .f-why::after { transform: translateY(1px) rotate(-135deg); }
+  .f-text, #fitnessMore { display: none; }
+  .fitness.open .f-text { display: block; grid-column: 1 / -1; padding: 0 10px 2px 0; line-height: 1.5; }
+  .fitness.open #fitnessMore { display: inline-flex; grid-column: 1 / -1; justify-self: start; margin-bottom: 2px; }
+
+  /* ----- the bottom bar: the tab you are on sits in a pill ----- */
+  #tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: rgba(18, 21, 27, .97);
+    backdrop-filter: blur(10px); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  #tabs button { flex: 1; min-width: 0; border: none; background: transparent; border-radius: 0; height: 62px; padding: 0;
+    color: var(--ink-3); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-size: 11px; font-weight: 600; position: relative; }
+  #tabs button:hover { background: transparent; }
+  #tabs button::before { content: ""; position: absolute; top: 6px; left: 50%; width: 48px; height: 30px;
+    margin-left: -24px; border-radius: 15px; background: transparent; transition: background .2s var(--ease); }
+  #tabs button.on::before { background: rgba(61, 139, 253, .16); }
+  #tabs button .ico, #tabs button span { position: relative; }
+  #tabs button .ico { width: 22px; height: 22px; }
+  #tabs button.on { color: var(--accent-ink); }
+  #alertBadge { position: absolute; top: 5px; left: calc(50% + 6px); z-index: 1; font-style: normal; font-size: 10px;
+    min-width: 16px; height: 16px; border-radius: 8px; background: var(--down); color: #fff; display: grid;
+    place-items: center; padding: 0 4px; }
+  #alertBadge[hidden] { display: none; }
+
+  /* ----- surfaces: cards on the page colour, no outlines; hairlines split the rows inside a card ----- */
+  .idx, .since, .record, .fx, .fs, .f-vol, .oc, .oc-sum, .rv-slices, .rv-trades, .bd-idxs, .block > .rv-slice,
+  .alert, .bd-row, .cal-item, .chip, .seg, .search, .risk { border-color: transparent; }
+  .idx, .since, .record, .fx, .fs, .f-vol, .oc, .oc-sum, .rv-slices, .rv-trades, .bd-idxs, .block > .rv-slice {
+    border-radius: var(--r3); }
+  .chip, .risk { background: var(--s2); }
+  .chip { height: 32px; padding: 0 13px; border-radius: 16px; }
+  .chip.on { background: rgba(61, 139, 253, .16); border-color: var(--accent); }
+  .risk:disabled:hover { background: var(--s2); }
+  .cal-item.expiry { background: var(--warn-bg); }
+  .seg { background: var(--s2); border-radius: 10px; padding: 3px; }
+  .seg button { height: 32px; border-radius: 7px; }
+  .seg button.on { background: var(--s4); color: var(--ink); }
+  .search { height: 36px; background: var(--s2); border-radius: 10px; }
+
+  /* ----- Market: breadth first, the indices as cards, the setups and the watchlist as lists ----- */
+  .breadth-slot { display: block; padding: 12px 14px; border-radius: var(--r3); background: var(--s2); }
+  .breadth-slot .breadth { flex-wrap: wrap; row-gap: 9px; column-gap: 10px; max-width: none; min-width: 0;
+    font-size: 13px; }
+  .breadth-slot .b-label { display: block; flex: 1 0 100%; color: var(--ink-2); font-weight: 500; }
+  .indices { gap: 8px; }
+  .idx { padding: 10px 12px 9px; }
+  #sinceCanvas { height: 168px; }
+  .picks { gap: 0; border-radius: var(--r3); background: var(--s2); overflow: hidden; }
+  .picks:empty { background: transparent; }
+  .pick { gap: 10px; padding: 11px 14px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+    background: transparent; }
+  .pick:last-child { border-bottom: 0; }
+  .p-name b { font-size: 14px; }
+  .tiles { grid-template-columns: 1fr; gap: 0; border-radius: var(--r3); background: var(--s2); overflow: hidden; }
+  .tile { display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(80px, auto); align-items: center;
+    grid-template-areas: "top spark mid" "foot spark mid"; column-gap: 12px; row-gap: 3px; padding: 11px 14px;
+    border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+  .tile:last-child { border-bottom: 0; }
+  .tile.sel { box-shadow: inset 3px 0 0 var(--accent); }
+  .tile.hot { box-shadow: inset 3px 0 0 var(--warn); }
+  .tile .t-top { grid-area: top; min-width: 0; }
+  .tile .t-name { flex: 0 1 auto; }  /* the side arrow and the grade follow the name */
+  .tile .t-mid { grid-area: mid; flex-direction: column; align-items: flex-end; justify-content: center; gap: 2px; }
+  .tile .t-spark { grid-area: spark; width: 52px; height: 26px; margin: 0; }
+  .tile .t-foot { grid-area: foot; justify-content: flex-start; gap: 8px; min-width: 0; font-size: 12px; }
+  .t-name, .t-price { font-size: 14.5px; }
+  .t-chg { font-size: 12.5px; }
+
+  /* ----- Flow, Board, Research: the bar names the tab, so their own heading steps back ----- */
+  .flow > .flow-head { display: none; }  /* the bar's line says what Flow is */
+  .board > .flow-head h2, .research > .flow-head h2 { display: none; }  /* the status line under it stays */
+  .fs-row { gap: 4px; padding: 9px 10px; font-size: 12px; }
+  .fx-sec { grid-template-columns: 74px minmax(28px, 1fr) 46px 42px 44px; gap: 4px; }
+  .bd-row { padding: 13px 14px; gap: 10px; }
+  .rv-banner { top: -14px; box-shadow: 0 -14px 0 var(--page), 0 8px 14px -6px var(--page); }
+  .rv-dl { grid-template-columns: 1fr; gap: 2px; }
+  .rv-dl dd { margin-bottom: 6px; }
+
+  /* ----- Alerts: Priority or All across the top, the record, then the list ----- */
+  .feed-head { border-top: none; padding: 14px 16px 10px; }
+  .feed-head h2 { display: none; }
+  .feed-head .seg { flex: 1; margin-left: 0; }
+  .feed-head .seg button { flex: 1; }
+  .record { margin: 0 16px 10px; }
+  .alerts { gap: 8px; }
+  .alert { padding: 11px 12px; }
+  .a-text, .a-plain { font-size: 14px; }
+  .a-plan { font-size: 13px; }
+  .a-why, .a-prof { font-size: 12.5px; }
+  .a-act button { height: 36px; font-size: 13px; padding: 0 12px; }
+  .a-check summary { padding: 7px 0; }  /* padding, not display: a summary keeps its open/closed marker */
+
+  /* ----- Chart ----- */
+  .chart-head .back { display: inline-grid; margin-left: -6px; }
+  .chart-head { gap: 8px; padding: 0 8px; }
+
+  /* ----- the card's sheet and the dialogs ----- */
+  .c-close { display: inline-grid; }
+  .sheet { display: block; position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+  .sheet-backdrop { position: absolute; inset: 0; background: rgba(4, 6, 9, .6); opacity: 0; transition: opacity .3s; }
+  .sheet-body { position: absolute; left: 0; right: 0; bottom: 0; max-height: 90vh; overflow-y: auto; background: var(--s1);
+    border-radius: 16px 16px 0 0; border-top: 1px solid var(--line-2); transform: translateY(105%);
+    transition: transform .38s var(--ease); padding-bottom: env(safe-area-inset-bottom); overscroll-behavior: contain; }
+  .sheet.open { pointer-events: auto; }
+  .sheet.open .sheet-backdrop { opacity: 1; }
+  .sheet.open .sheet-body { transform: translateY(0); }
+  .grab { width: 100%; height: 24px; display: grid; place-items: center; cursor: grab; touch-action: none; }
+  .grab::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--s4); }
+  .card-host { padding: 4px 16px 6px; }
+  dialog.dlg, dialog.dlg.wide { width: 100vw; max-width: 100vw; height: 100%; max-height: 100%; border-radius: 0; border: none; }
+
+  /* ----- touch ----- */
+  [title], [data-hint] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  button.link { min-height: 32px; display: inline-flex; align-items: center; }  /* tap targets: 24 px is the floor */
+  input[type="radio"], input[type="checkbox"] { width: 20px; height: 20px; flex: none; }  /* and its whole label row */
+}
+
+@media (max-width: 380px) {
+  .pick .p-t1 { display: none; }
+  .indices { gap: 6px; }
+  .idx { padding: 8px 9px 7px; }
+}
+
+/* Narrow phones: the PRACTICE or LIVE pill says whether the prices are real, so it never gets cut; the icons give way
+   first, then the pill's padding. */
+@media (max-width: 410px) {
+  .icon-btn { width: 40px; }
+}
+@media (max-width: 374px) {
+  .status-chip { padding: 0 6px; }
+  .page-title { font-size: 19px; }
+  /* the watchlist's names keep their room: the day's line steps aside */
+  .tile { grid-template-columns: minmax(0, 1fr) minmax(80px, auto); grid-template-areas: "top mid" "foot mid"; }
+  .tile .t-spark { display: none; }
+}

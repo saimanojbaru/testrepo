@@ -290,7 +290,16 @@ async function run(browser, name, options) {
       await page.click(`#tabs button[data-view="${view}"]`);
       check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
         `phone: the fitness banner or the data line is hidden on the ${view} screen`);
+      const [title, purpose, label, line] = await page.evaluate((v) => {  // the bar names the tab and its purpose
+        const tab = document.querySelector(`#tabs button[data-view="${v}"]`);
+        return [document.querySelector("#pageTitle").textContent, document.querySelector("#pagePurpose").textContent,
+          tab.querySelector("span").textContent, tab.dataset.purpose];
+      }, view);
+      check(title === label && purpose === line && line && await page.isVisible("#pagePurpose"),
+        `phone: the ${view} tab does not say its name and what it is for ("${title}", "${purpose}")`);
     }
+    check(/^\d\d:\d\d:\d\d$/.test((await page.textContent("#lineClock")).trim()),
+      "phone: the data line does not start with the exchange clock");
   }
 
   await checkFlow(page, name);
@@ -298,7 +307,12 @@ async function run(browser, name, options) {
   await checkResearch(page, name);
   await checkIndexCard(page, name);
 
-  await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table",
+  if (name === "phone") {  // the verdict stays on one line; Why opens the reason and the Evidence link under it
+    check(await page.isHidden("#fitnessText"), "phone: the paper-only line opens already expanded");
+    await page.click("#fitnessWhy");
+    check(await page.isVisible("#fitnessText") && await page.isVisible("#fitnessMore"), "phone: Why does not open the reason");
+  }
+  await openDialog(page, name === "phone" ? "#fitnessMore" : "#evidenceBtn", "#evidence", ".ev-table",
     ["negative option expectancy", "Every other alert, tested", "Index options: what buyers paid",
       "Option levels against what followed",
       "Risk profiles: three ways to trade the same plans", "Every factor tested", "None is told apart"]);

@@ -146,9 +146,12 @@ async function tab(page, view) {
     server.kill("SIGCONT");
     await page.waitForTimeout(800);
 
-    // The three dialogs behind the header icons.
+    // The three dialogs: Evidence from the paper-only line (0.13.0: Why opens it), health from the data line, and
+    // Settings behind the sliders.
     await tab(page, "market");
-    await page.click("#evidenceBtn");
+    await page.click("#fitnessWhy");
+    await grab(page, "12a-paper-only-why", "body");
+    await page.click("#fitnessMore");
     await page.waitForSelector("#evidence[open] .ev-table", { timeout: 20000 });
     await grab(page, "13-evidence", "#evidence", "#evidence");
     await page.keyboard.press("Escape");

@@ -67,19 +67,33 @@ START = (
 )
 
 TOP_BAR = (
-    ("Clock", "Exchange time (IST) of the latest price."),
+    ("Tab name (phone)", "The tab you are on, and under it one line on what the tab is for."),
     ("PRACTICE or LIVE", "Which prices you are seeing: simulated practice prices, or your broker's live feed."),
-    ("▲ n  n ▼", "How many stocks are up and how many down today: the market's breadth."),
-    ("Data line (pulse button on a computer)", "Whether the prices can be trusted right now; tap for details."),
-    ("Flask", "Evidence: what the tests measured, and the forward test's rules."),
+    ("Data line (pulse button on a computer)", "It starts with the exchange time (IST) of the latest price, then says "
+     "whether the prices can be trusted right now; tap for details. On a computer the clock is in the top bar."),
+    ("Paper only", "The app's verdict on its own alerts, on every screen. On a phone, Why opens the reason in plain "
+     "words and the Evidence link."),
+    ("Flask (computer)", "Evidence: what the tests measured, and the forward test's rules."),
     ("Sliders", "Settings: data feed, broker login, watchlist, notifications, Telegram."),
-    ("?", "This guide."),
+    ("?", "This guide, open at the screen you are on."),
 )
 
+# The one line under each phone tab's name: what the tab is for. index.html carries them on the bottom bar's buttons
+# (data-purpose); test_guide keeps the two the same.
+TAB_PURPOSE = {
+    "market": "The market and your watchlist, right now",
+    "flow": "Where today's money is going, not a signal",
+    "board": "Setups near a zone, with option and costs",
+    "chart": "Price chart with buyer and seller zones",
+    "side": "Today's alerts and how the plans did",
+    "research": "How finished plan trades turned out",
+}
+
 SCREENS = (
-    ("market", "Market", "Your watchlist and the indices at a glance. Each tile is a stock: its price, today's change "
-     "and whether it sits in or near a zone. Tap a tile for its card: the plan in plain words, the levels, the "
-     "option and the reasons. Tap an index to see which sectors and stocks are moving it."),
+    ("market", "Market", "Your watchlist and the indices at a glance. On a phone it opens with the breadth: how many "
+     "stocks are up today and how many down. Each stock shows its price, today's change and whether it sits in or "
+     "near a zone. Tap one for its card: the plan in plain words, the levels, the option and the reasons. Tap an "
+     "index to see which sectors and stocks are moving it."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
     ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "

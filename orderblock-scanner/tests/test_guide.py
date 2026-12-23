@@ -8,7 +8,7 @@ from pathlib import Path
 from obscan.config import ScannerConfig
 from obscan.controller import Controller, config_hash
 from obscan.evidence import GRADE_EDGE_R, VOL_POINT_R_MEDIAN
-from obscan.guide import SCREEN_KEYS, guide_payload, plain_plan, start_text, with_plain, words_text
+from obscan.guide import SCREEN_KEYS, TAB_PURPOSE, guide_payload, plain_plan, start_text, with_plain, words_text
 from obscan.journal import Journal
 from obscan.live import scanner_config
 from obscan.protocol import LOOKS
@@ -66,6 +66,16 @@ def test_the_guide_names_every_screen_and_quotes_the_measured_numbers():
     assert f"after {LOOKS[0]} grade-A trades" in words["Forward test"] and "13 Dec 2026" in words["Forward test"]
     assert len(words) >= 25 and all(text.endswith(".") for text in words.values())
     assert any("Press and hold" in line for line in g["start"])  # how to reach the hints on a phone
+
+
+def test_every_phone_tab_says_in_one_short_line_what_it_is_for():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    shown = dict(re.findall(r'data-view="(\w+)"[^>]*?data-purpose="([^"]+)"', html))
+    assert shown == TAB_PURPOSE  # the bottom bar carries the guide's lines word for word
+    assert tuple(TAB_PURPOSE) == SCREEN_KEYS[:6]  # one for each of the six tabs, in the bar's order
+    assert all(len(line) <= 46 and not line.endswith(".") for line in TAB_PURPOSE.values())  # one line at 320 px
+    top = {b["label"] for b in guide_payload()["top_bar"]}
+    assert {"Tab name (phone)", "Paper only"} <= top  # the guide explains the bar a phone shows
 
 
 def test_every_term_the_phone_screens_use_has_a_plain_meaning():

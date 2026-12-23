@@ -238,7 +238,7 @@ export class BoardView {
     const groups = ["actionable", "watch", "context", "expired"].map((cls) => {
       const rows = stocks.filter((r) => r.class === cls);
       if (!rows.length) return "";
-      return `<div class="bd-group"><div class="bd-gh"><span class="bd-class c-${cls}">${esc(d.labels[cls])}</span>`
+      return `<div class="bd-group"><div class="bd-gh"><h3>${esc(d.labels[cls])}</h3>`
         + `<small>${rows.length}</small></div>${rows.map((r) => stockRow(r, d)).join("")}</div>`;
     }).join("");
     const empty = d.session === "open"
@@ -268,7 +268,7 @@ export class BoardView {
 
 const SHELL = `
   <div class="flow-head"><h2>Board</h2><small data-k="sub"></small></div>
-  <div class="bd-banner notice warn"><svg class="ico"><use href="#i-alert"/></svg><span>Research rows, not trade calls.
+  <div class="bd-banner notice info"><svg class="ico"><use href="#i-info"/></svg><span>Research rows, not trade calls.
     Not a tested signal. Paper only.</span></div>
   <div class="seg bd-filter" data-k="filter" role="tablist" aria-label="class"></div>
   <div class="bd-rows" data-k="rows"></div>
