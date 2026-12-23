@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .controller import ApiError, Controller
+from .guide import with_plain
 from .settings import SettingsStore
 from .telegram import routed_to
 
@@ -130,8 +131,8 @@ class MobileHost:
             return  # the priority router held it back; the app's list still shows it, with the reason
         if alert.get("practice"):
             alert = {**alert, "text": f"[Practice] {alert['text']}"}
-        try:
-            self.listener.onAlert(json.dumps(alert))
+        try:  # the notification leads with the plan in plain words (Buy idea / Sell idea)
+            self.listener.onAlert(json.dumps(with_plain(alert)))
         except Exception:
             log.exception("notification failed")
 

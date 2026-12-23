@@ -773,6 +773,40 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
 .hl dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 /* ----- phone ----- */
+/* ----- plain words, the guide and press-and-hold hints (0.12.0) ----- */
+.a-plain { font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--ink); padding-left: 8px;
+  border-left: 3px solid var(--line-2); }
+.a-plain.up { border-left-color: var(--up); } .a-plain.down { border-left-color: var(--down); }
+.c-plain { margin: 8px 0 0; padding: 9px 11px; border-radius: var(--r2); background: var(--s2); border-left: 3px solid var(--line-2);
+  font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+.card.bull .c-plain { border-left-color: var(--up); } .card.bear .c-plain { border-left-color: var(--down); }
+.c-plain:empty, .c-from:empty { display: none; }
+.c-from { margin: 8px 0 0; padding: 9px 11px; border-radius: var(--r2); border: 1px dashed var(--line-2); font-size: 12.5px;
+  line-height: 1.45; color: var(--ink-2); }
+.c-from b { color: var(--ink); font-weight: 600; }
+.c-from small { display: block; margin-top: 4px; color: var(--ink-3); font-size: 11.5px; }
+.rule-tag { display: inline-block; padding: 0 6px; border-radius: 8px; background: var(--warn-bg); color: var(--warn);
+  font-size: 10.5px; font-weight: 650; letter-spacing: .02em; text-transform: none; }
+.dlg-foot { flex-wrap: wrap; }
+.rule-warn { flex-basis: 100%; margin: 0; padding: 8px 10px; border-radius: var(--r2); background: var(--warn-bg); color: var(--warn);
+  font-size: 12.5px; line-height: 1.45; }
+.rule-warn[hidden] { display: none; }
+.g-tabs { padding: 10px 20px 4px; }
+.g-tabs .seg button { height: 32px; padding: 0 14px; font-size: 13px; }
+.g-start { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 10px; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.g-start .g-verdict { color: var(--warn); font-weight: 600; }
+.g-h { margin: 20px 0 2px; font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.g-dl { margin: 0; }
+.g-dl dt { margin-top: 12px; font-size: 14px; font-weight: 650; color: var(--ink); }
+.g-dl dd { margin: 2px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.g-dl dt.g-here { color: var(--accent-ink); }
+.g-dl dt.g-here::after { content: " · this screen"; color: var(--ink-3); font-weight: 500; font-size: 12px; }
+.g-find { width: 100%; height: 40px; margin: 8px 0 2px; font-size: 14px; }
+.hint-toast { position: fixed; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 60;
+  max-width: 520px; margin: 0 auto; padding: 11px 13px; border-radius: 10px; background: var(--s4); border: 1px solid var(--line-2);
+  color: var(--ink); font-size: 14px; line-height: 1.45; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.hint-toast[hidden] { display: none; }
+
 @media (max-width: 900px) {
   body { grid-template-rows: auto auto auto 1fr; }
   .data-line { display: flex; }
@@ -783,9 +817,8 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
   .status-chip .long { display: none; } .status-chip .short { display: inline; }
   .breadth { flex: none; min-width: 0; max-width: none; gap: 6px; font-size: 11.5px; }
   button.status-chip.health { padding: 0; width: 32px; justify-content: center; }
-  .icon-btn { width: 34px; height: 34px; }
   .fitness { padding: 7px 12px; gap: 8px; font-size: 12px; flex-wrap: wrap; }
-  .f-text { flex-basis: 100%; order: 3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .f-text { flex-basis: 100%; order: 3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .fitness .link { margin-left: auto; }
   main { display: block; background: var(--s1); overflow: hidden; }
   main > .panel { height: 100%; display: none; }
@@ -830,6 +863,17 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
   .grab::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--s4); }
   .card-host { padding: 4px 16px 6px; }
   dialog.dlg, dialog.dlg.wide { width: 100vw; max-width: 100vw; height: 100%; max-height: 100%; border-radius: 0; border: none; }
+  [title], [data-hint] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  #healthBtn { display: none; }  /* the Data line under the bar says the same, in words, and opens the same screen */
+  .icon-btn { width: 44px; height: 44px; }  /* WCAG 2.5.5: 44 px targets */
+  .a-text, .a-plain { font-size: 14px; }
+  .a-plan { font-size: 13px; }
+  .a-why, .a-prof { font-size: 12.5px; }
+  .a-act button { height: 36px; font-size: 13px; padding: 0 12px; }
+  button.link { min-height: 32px; display: inline-flex; align-items: center; }  /* tap targets: 24 px is the floor */
+  input[type="radio"], input[type="checkbox"] { width: 20px; height: 20px; flex: none; }  /* and its whole label row */
+  .a-check summary { padding: 7px 0; }  /* padding, not display: a summary keeps its open/closed marker */
+  .seg button { height: 32px; }
 }
 @media (max-width: 380px) {
   .pick .p-t1 { display: none; }
@@ -842,6 +886,17 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
   main { grid-template-columns: minmax(380px, 420px) minmax(0, 1fr); grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr); }
   .market, .flow, .board, .research { grid-row: 1 / span 2; }
   .side { grid-column: 2; }
+}
+
+/* Narrow phones: the PRACTICE or LIVE pill says whether the prices are real, so it never gets cut. Below 411 px the
+   bar tightens; below 375 px the breadth counts give way (each card and the Flow tab still show them). */
+@media (max-width: 410px) {
+  .appbar { gap: 6px; }
+  .icon-btn { width: 40px; }
+}
+@media (max-width: 374px) {
+  #breadth { display: none; }
+  .status-chip { padding: 0 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

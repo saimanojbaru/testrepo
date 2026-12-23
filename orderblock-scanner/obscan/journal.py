@@ -38,6 +38,7 @@ from .timeutil import IST_OFFSET_SEC, ist_day, session_close_ts
 log = logging.getLogger(__name__)
 FILE_MODE = 0o600
 KEEP_DAYS = 365
+MIN_DAYS_FOR_MARGIN = 2  # a day-clustered standard error needs at least two days (evaluate.clustered_se)
 SCHEMA_VERSION = 2
 
 
@@ -305,6 +306,14 @@ def record(outcomes: list[dict[str, Any]], cost_bps: float = 0.0) -> dict[str, A
                         lambda r: ist_day(r["alert_ts"]), lambda r: r["outcome"] == "win")
 
 
+def margin_text(stats: dict[str, Any]) -> str:
+    """The margin of error of a record row. Clustered by day, it cannot be measured from one day of trades: the
+    standard error then comes out as zero, which would read as certainty, so it says so instead."""
+    if stats.get("days", 0) < MIN_DAYS_FOR_MARGIN:
+        return "(margin of error needs trades from 2+ days)"
+    return f"±{stats['se']:.2f}"
+
+
 def option_record_text(rec: dict[str, Any], practice: int = 0) -> str:
     note = f" ({practice} practice result(s) left out)" if practice else ""
     if not rec:
@@ -314,7 +323,7 @@ def option_record_text(rec: dict[str, Any], practice: int = 0) -> str:
     if a is None:
         return f"{head}: no grade-A trade yet{note}."
     return (f"{head}: grade A n={a['n']} over {a['days']} day(s), win {a['win'] * 100:.0f}%, "
-            f"avg {a['avg_r']:+.2f}R ±{a['se']:.2f}{note}")
+            f"avg {a['avg_r']:+.2f}R {margin_text(a)}{note}")
 
 
 def record_text(rec: dict[str, Any], practice: bool = False) -> str:
@@ -327,7 +336,7 @@ def record_text(rec: dict[str, Any], practice: bool = False) -> str:
         if g:
             label = "All" if grade == "all" else f"Grade {grade}"
             lines.append(f"{label}: n={g['n']} over {g['days']} day(s), win {g['win'] * 100:.0f}%, "
-                         f"avg {g['avg_r']:+.2f}R ±{g['se']:.2f}")
+                         f"avg {g['avg_r']:+.2f}R {margin_text(g)}")
     if rec["all"]["n"] < 30:
         lines.append("Too few trades to judge yet: wait for 30+ before trusting the average.")
     return "\n".join(lines)

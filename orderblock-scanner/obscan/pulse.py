@@ -10,6 +10,7 @@ from statistics import fmean
 from typing import Any
 
 from .engine import Scanner, SymbolEngine
+from .guide import plain_plan
 from .indices import BY_SYMBOL, INDEX_SYMBOLS
 from .insights import INDEX_NOTE, Setup
 from .models import Zone
@@ -47,6 +48,8 @@ def setup_dict(s: Setup) -> dict[str, Any]:
     }
     if s.state == "index":
         out.update(support=_zone_dict(s.support), resistance=_zone_dict(s.resistance), note=INDEX_NOTE)
+    else:  # the plan in plain words; away from the zone it waits for the price to come back
+        out["plain"] = plain_plan(s.bias, s.entry, s.stop, s.target, waits=(s.distance_pct or 0) > 0)
     return out
 
 

@@ -2,6 +2,7 @@ import { ZoneChart, IST_OFFSET } from "./chart.js";
 import { BoardView } from "./board.js";
 import { renderCard, setContext, setWatched } from "./card.js";
 import { FlowView } from "./flow.js";
+import { wireGuide } from "./guide.js";
 import { tweenNumber } from "./fx.js";
 import { MarketView, esc, fmtPx, fmtR, rTone } from "./market.js";
 import { ReviewView } from "./review.js";
@@ -204,7 +205,7 @@ function routeText(a) {
   const parts = [];
   for (const [channel, d] of Object.entries(a.route || {})) {
     const name = channel === "phone" ? (isNative ? "phone" : "desktop") : channel;
-    parts.push(d.send ? `${name}: sent` : `${name}: held (${d.reason})`);
+    parts.push(d.send ? `buzzed on ${name}` : `no buzz on ${name}: ${d.reason}`);
   }
   return parts.join(" · ");
 }
@@ -269,11 +270,12 @@ function alertRow(a, fresh) {
   const loud = LOUD.has(tier);
   return `
     <div class="alert tier-${esc(tier)}${seen ? " seen" : ""}${enter}">
-      <button class="a-main" type="button" data-symbol="${esc(a.symbol)}">
+      <button class="a-main" type="button" data-symbol="${esc(a.symbol)}" data-key="${esc(key)}">
         <span class="a-top">${label}<b class="${dirClass(a)}">${esc(a.symbol)}</b>
           ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}${a.practice ? '<span class="tag">practice</span>' : ""}
           <span class="t">${esc(a.time)}</span></span>
-        <span class="a-text">${esc(a.text)}</span>${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
+        <span class="a-text">${esc(a.text)}</span>${a.plain ? `<span class="a-plain ${dirClass(a)}">${esc(a.plain)}</span>` : ""}
+        ${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
         ${a.profile && a.grade === "A" && profileText(a.profile) ? `<span class="a-prof ${a.profile.takes ? "take" : "skip"}">${esc(minus(profileText(a.profile)))}</span>` : ""}
         <span class="a-why">${esc(a.why || "")}${a.route ? ` · ${esc(routeText(a))}` : ""}</span>
       </button>
@@ -311,7 +313,7 @@ function notifyDesktop(a) {
   if (isNative || !("Notification" in window) || Notification.permission !== "granted") return;
   if (!a.route?.phone?.send) return;
   const title = a.kind === "digest" ? a.title : `${a.practice ? "[Practice] " : ""}${TIER_LABEL[a.tier] || ""} ${a.symbol}`;
-  const body = [a.text, a.plan, a.why].filter(Boolean).join("\n");
+  const body = [a.plain, a.text, a.plan, a.why].filter(Boolean).join("\n");  // the plain plan first
   const note = new Notification(title, { body, tag: alertKey(a) });
   note.onclick = () => { window.focus(); if (a.symbol) select(a.symbol, true); };
 }
@@ -353,7 +355,8 @@ function paintRecord() {
     const r = rec[g];
     return `<span>${g === "all" ? "All" : `<span class="grade g${g}">${g}</span>`}</span><span>${r.n} · ${Math.round(r.win * 100)}% win</span>`
       + `<b class="${rTone(r.avg_r) === "down" ? "down" : rTone(r.avg_r) ? "up" : ""}">${fmtR(r.avg_r)}</b>`
-      + `<span class="muted">±${r.se.toFixed(2)}</span>`;
+      + (r.days < 2 ? '<span class="muted" title="The margin of error needs trades from two or more days">±—</span>'
+        : `<span class="muted">±${r.se.toFixed(2)}</span>`);
   }).join("");
   const n = rec.all?.n || 0;
   const verdict = n === 0 ? "No plan alert has finished yet; this fills in as the app runs in market hours."
@@ -491,7 +494,7 @@ async function loadEvidence() {
   evidence = res.body;
   setContext({ evidence });
   market.margin = evidence.margin_r ?? market.margin;
-  $("fitnessText").textContent = minus(evidence.fitness);
+  $("fitnessText").textContent = minus(evidence.fitness_plain || evidence.fitness);  // the exact one is in Evidence
   $("fitnessBadge").textContent = evidence.badge;
   renderCards();
   renderAlerts();  // the plan checklists name their factors from the evidence's inventory
@@ -745,6 +748,10 @@ function wireControls() {
     if (seen) { state.seen.add(seen); saveSeen(); renderAlerts(); return; }
     const sn = e.target.closest("[data-snooze]");
     if (sn) { snooze(sn.dataset.snooze, sn.dataset.min === "today" ? minutesToClose() : Number(sn.dataset.min)); return; }
+    const key = e.target.closest("[data-key]")?.dataset.key;
+    const alert = key ? state.alerts.find((a) => alertKey(a) === key) : null;
+    // The card re-plans from the price now; it also shows this alert's own plan, the one the record scores.
+    setContext({ fromAlert: alert?.plain ? { symbol: alert.symbol, time: alert.time, plain: alert.plain } : null });
     select(e.target.closest("[data-symbol]")?.dataset.symbol, true);
   });
   $("alertSeg").addEventListener("click", (e) => {
@@ -775,6 +782,7 @@ async function init() {
   applyMeta(res.body);
   wireControls();
   wireSettings();
+  wireGuide();  // opens itself the first time the app runs
   document.body.classList.toggle("native", isNative);
   renderAlerts();
   paintRecord();

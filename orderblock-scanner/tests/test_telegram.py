@@ -5,6 +5,7 @@ import pytest
 
 from obscan.calendar import parse_events
 from obscan.config import ScannerConfig
+from obscan.evidence import FITNESS_PLAIN
 from obscan.feeds.simulator import SimulatedFeed
 from obscan.net import BrokerError
 from obscan.priority import NotifyPrefs, Router
@@ -107,8 +108,8 @@ def test_commands():
     bot, _clock = make_bot(runtime)
     assert "/zones SYMBOL" in bot.handle_update(message("/help"))
     start = bot.handle_update(message("/start@my_bot"))
-    assert start.startswith("Stock-zone context with a negative option expectancy, estimated")
-    assert "obscan commands:" in start
+    assert start.startswith(f"Start here\n\n{FITNESS_PLAIN}") and "/help for every command" in start
+    assert bot.handle_update(message("/help")).startswith("Stock-zone context with a negative option expectancy")
     status = bot.handle_update(message("/status"))
     assert "Feed: idle" in status and "Symbols: 2" in status
     zones = bot.handle_update(message("/zones aaa"))

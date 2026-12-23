@@ -205,12 +205,17 @@ FITNESS = ("Stock-zone context with a negative option expectancy, estimated from
            "On an index nothing it detects is a tested signal, and over two years NIFTY moved less than its options "
            f"priced ({VIX_REALISED_RATIO:.2f} of the daily move India VIX implied).")
 
+# The same verdict in plain words, for the places a newcomer meets first (the phone's banner, the Telegram /start);
+# the exact statement above stays one tap away (Evidence, /help, README, audit pack).
+FITNESS_PLAIN = ("Not a tip service. In two years of tests the alerts made nothing you could count on after trading "
+                 "costs, so practise with them on paper until the forward test decides.")
+
 
 def evidence_payload() -> dict[str, object]:
     """The measured numbers, shaped for a screen: every figure with its standard error and sample."""
     return {
-        "fitness": FITNESS, "badge": FITNESS_BADGE, "source": EDGE_SOURCE, "plan_rr": PLAN_RR,
-        "margin_r": EDGE_MARGIN_R,
+        "fitness": FITNESS, "fitness_plain": FITNESS_PLAIN, "badge": FITNESS_BADGE, "source": EDGE_SOURCE,
+        "plan_rr": PLAN_RR, "margin_r": EDGE_MARGIN_R,
         "grades": [{"grade": g, "edge_r": GRADE_EDGE_R[g], "se": GRADE_EDGE_SE[g], "n": GRADE_N[g]} for g in "ABC"],
         "samples": [{"label": lab, "edge_r": m, "se": se, "n": n} for lab, m, se, n in GRADE_A_SAMPLES],
         "halves": [{"period": p, "edge_r": r} for p, r in GRADE_A_HALVES],

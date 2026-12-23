@@ -1,3 +1,3 @@
 """obscan: causal order-block and liquidity detection for NSE F&O underlyings."""
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"

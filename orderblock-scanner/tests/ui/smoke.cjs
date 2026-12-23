@@ -151,6 +151,50 @@ async function openDialog(page, button, dialog, ready, texts = []) {
   await page.waitForSelector(`${dialog}:not([open])`, { state: "attached", timeout: 5_000 });
 }
 
+// The guide (0.12.0): it opens by itself the first time, leads with the verdict in plain words, and has every screen
+// and the words. Closed once, it stays closed.
+async function checkFirstRunGuide(page, name) {
+  await page.waitForSelector("#guide[open] .g-start li", { timeout: 15_000 });
+  const lead = await page.textContent("#guide .g-start li");
+  check(/^Not a tip service/.test(lead), `${name}: the guide does not lead with the verdict ("${lead}")`);
+  await page.click('#guideTabs [data-gtab="screens"]');
+  for (const screen of ["Market", "Flow", "Board", "Chart", "Alerts", "Research", "Settings"]) {
+    check(await page.isVisible(`#guideBody dt:text-is("${screen}")`), `${name}: the guide has no "${screen}" screen`);
+  }
+  await page.click('#guideTabs [data-gtab="words"]');
+  await page.fill("#guideFind", "vwap");
+  const words = await page.textContent("#guideWords");
+  check(/^VWAP/.test(words.trim()) && /average traded price/.test(words), `${name}: the guide cannot find VWAP`);
+  await page.click("#guideClose");
+  await page.waitForSelector("#guide:not([open])", { state: "attached", timeout: 5_000 });
+}
+
+// On a phone a hover hint never shows: pressing and holding anything with one shows it instead.
+async function checkHoldHint(page) {
+  const box = await page.locator("#breadth").boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  const at = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at });
+  await page.waitForTimeout(700);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  check(await page.isVisible("#hint") && /advancing vs declining/.test(await page.textContent("#hint")),
+    "phone: pressing and holding the breadth shows no hint");
+}
+
+// Settings marks the tested rules and says what changing one does to the forward test, before saving.
+async function checkRuleWarning(page, name) {
+  check(await page.isHidden("#ruleWarn") && (await page.textContent("#setSave")).trim() === "Save",
+    `${name}: Settings warns before anything changed`);
+  const before = await page.inputValue("#setTimeframes");
+  await page.fill("#setTimeframes", "5");
+  const warn = await page.textContent("#ruleWarn");
+  check(await page.isVisible("#ruleWarn") && /tested rule: timeframes/.test(warn) && /13 Dec 2026/.test(warn),
+    `${name}: changing the timeframes gives no warning ("${warn}")`);
+  check(/change tested rules/.test(await page.textContent("#setSave")), `${name}: Save does not say it changes rules`);
+  await page.fill("#setTimeframes", before);
+  check(await page.isHidden("#ruleWarn"), `${name}: the warning stays after the change was undone`);
+}
+
 // Choosing a risk profile in Settings shows its own measured record, how often it lost first, before saving.
 async function checkProfileChoice(page, name) {
   await page.click("#settingsBtn");
@@ -159,6 +203,7 @@ async function checkProfileChoice(page, name) {
   const record = await page.textContent("#ntProfileRecord");
   check(record.startsWith("Careful: ") && record.includes("of its trades lost money after costs"),
     `${name}: Settings shows "${record}" for Careful`);
+  await checkRuleWarning(page, name);
   await page.keyboard.press("Escape");
   await page.waitForSelector("#settings:not([open])", { state: "attached", timeout: 5_000 });
 }
@@ -172,8 +217,13 @@ async function checkPlanAlert(browser) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#guide[open]", { timeout: 15_000 });  // first run: the guide comes first
+  await page.click("#guideClose");
   await page.click('#alertSeg button[data-filter="all"]');
   await page.waitForSelector("#alerts .a-check", { state: "attached", timeout: PLAN_TIMEOUT_MS });
+  const plain = (await page.textContent("#alerts .a-plain")).trim();
+  check(/^(Buy|Sell) idea: get in near ₹[\d,.]+, get out at ₹[\d,.]+ if wrong/.test(plain) && /Paper only/.test(plain),
+    `a plan alert's plain line reads "${plain}"`);
   const opened = await page.evaluate(() => {
     const box = document.querySelector("#alerts .a-check");
     box.open = true;
@@ -203,10 +253,13 @@ async function run(browser, name, options) {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await checkFirstRunGuide(page, name);
 
   await page.waitForSelector(".tile", { timeout: WARM_TIMEOUT_MS });
+  await page.waitForFunction(() => /^Not a tip service/.test(document.querySelector("#fitnessText")?.textContent.trim()),
+    null, { timeout: 10_000 });
   const fitness = await page.textContent("#fitnessText");
-  check(/negative option expectancy/i.test(fitness), `${name}: the fitness statement is missing (${fitness})`);
+  check(/paper until the forward test decides/.test(fitness), `${name}: the plain verdict is missing (${fitness})`);
   check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden`);
   check(!(await page.$("#fitness [data-close], #fitness .close")), `${name}: the fitness banner can be dismissed`);
   if (name === "phone") {
@@ -218,6 +271,7 @@ async function run(browser, name, options) {
   }
   check((await page.$$("#indices .idx")).length >= 1, `${name}: no index tiles`);
   check(/PRACTICE/.test(await page.textContent("#feedBadge")), `${name}: simulated data is not labelled practice`);
+  if (name === "phone") await checkHoldHint(page);
 
   await page.click(".tile");
   const card = name === "phone" ? "#cardSheet" : "#cardDesk";
@@ -245,9 +299,10 @@ async function run(browser, name, options) {
   await checkIndexCard(page, name);
 
   await openDialog(page, "#evidenceBtn", "#evidence", ".ev-table",
-    ["Every other alert, tested", "Index options: what buyers paid", "Option levels against what followed",
+    ["negative option expectancy", "Every other alert, tested", "Index options: what buyers paid",
+      "Option levels against what followed",
       "Risk profiles: three ways to trade the same plans", "Every factor tested", "None is told apart"]);
-  await openDialog(page, "#healthBtn", "#health", "dl.hl");
+  await openDialog(page, name === "phone" ? "#dataLine" : "#healthBtn", "#health", "dl.hl");  // phone: no pulse button
   await checkProfileChoice(page, name);
 
   check(errors.length === 0, `${name}: console errors:\n  ${errors.join("\n  ")}`);

@@ -25,6 +25,7 @@ from .costs import after_costs
 from .evidence import GRADE_EDGE_R, evidence_payload
 from .factors import inventory_payload
 from .feeds.base import Feed
+from .guide import guide_payload, with_plain
 from .index_members import FITTED
 from .indices import canonical_index
 from .journal import SCHEMA_VERSION, Journal, changed_keys, day_name
@@ -35,6 +36,7 @@ from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
 from .optwatch import OptionWatch
 from .priority import NotifyPrefs, Router, parse_windows
 from .profiles import describe
+from .protocol import REGISTERED
 from .review import TRADES_MAX, TRADES_SHOWN, export
 from .runtime import AlertSink, Hub, IdleFeed, Runtime
 from .serialize import chart_payload
@@ -179,7 +181,7 @@ class Controller:
 
     def hello(self) -> dict[str, Any]:
         rt = self._rt()
-        return {"type": "hello", "meta": rt.meta(), "alerts": list(rt.alerts)[-50:]}
+        return {"type": "hello", "meta": rt.meta(), "alerts": [with_plain(a) for a in list(rt.alerts)[-50:]]}
 
     def _rt(self) -> Runtime:
         if self.runtime is None:
@@ -214,6 +216,8 @@ class Controller:
         raise ApiError(405, f"{method} not allowed")
 
     def _get(self, route: str, query: dict[str, str]) -> dict[str, Any]:
+        if route == "/api/guide":  # needs no running scanner: the guide is readable while the feed starts
+            return guide_payload()
         rt = self._rt()
         if route == "/api/meta":
             return rt.meta()
@@ -228,7 +232,7 @@ class Controller:
         if route == "/api/board":
             return rt.board_message()
         if route == "/api/alerts":
-            return {"alerts": list(rt.alerts)[-_int(query, "limit", 100, 1, ALERTS_LIMIT):]}
+            return {"alerts": [with_plain(a) for a in list(rt.alerts)[-_int(query, "limit", 100, 1, ALERTS_LIMIT):]]}
         if route == "/api/record":
             return rt.record()
         if route == "/api/health":
@@ -399,7 +403,8 @@ def settings_view(settings: Settings) -> dict[str, Any]:
     """Settings as the screen shows them, with each risk profile's measured record for the instrument chosen there,
     so the choice is made seeing how often each one lost."""
     n = settings.notify
-    return {**public_view(settings, time.time()), "profile_choices": describe(n.instrument, n.risk_per_trade)}
+    return {**public_view(settings, time.time()), "profile_choices": describe(n.instrument, n.risk_per_trade),
+            "registered": REGISTERED}
 
 
 def _desk(settings: Settings, feed_name: str, http: Http, practice_clock: Callable[[], float]) -> OptionDesk:

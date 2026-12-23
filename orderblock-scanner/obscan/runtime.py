@@ -29,6 +29,7 @@ from .factors import ContextBook, checklist
 from .feeds.base import Feed, FeedEvent
 from .flow import ACTIVE_TEST, RVOL_TEST, FlowBook, index_flow, risk_items, stock_rows
 from .flow import NOTE as FLOW_NOTE
+from .guide import with_plain
 from .indices import VIX
 from .insights import Setup, build_setup
 from .journal import Journal, PlanTracker, day_name, option_record, option_result, record
@@ -318,7 +319,7 @@ class Runtime:
         if self.journal is not None:
             self.journal.write("alert", alert["ts"], alert)
         self.alerts.append(alert)
-        self.hub.broadcast({"type": "alert", "alert": alert})
+        self.hub.broadcast({"type": "alert", "alert": with_plain(alert)})
         for sink in self.sinks:
             try:
                 sink(alert)

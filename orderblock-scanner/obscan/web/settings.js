@@ -6,6 +6,13 @@ const BROKERS = ["upstox", "kite"];
 const LEVELS = [["critical", "Critical only"], ["high", "High and up"], ["medium", "Medium and up"], ["low", "Everything"]];
 let current = null;
 let profileChoices = [];  // each risk profile's measured record, for the instrument saved in Settings
+// The settings the forward test's rules depend on (controller.config_hash). The test counts every real grade-A trade
+// since its registration and does not separate trades made under different rules, so changing one of these mixes two
+// sets of rules into one verdict: the screen says so before saving. tests/test_guide.py keeps this list in step.
+const RULE_FIELDS = ["setTimeframes", "setAlertScore", "ntInstrument", "ntTradeValue", "ntSpread"];
+const RULE_NAMES = { setTimeframes: "timeframes", setAlertScore: "strong-zone score", ntInstrument: "instrument",
+  ntTradeValue: "position size", ntSpread: "thin-option spread" };
+let savedRules = [];
 
 const minus = (text) => text.replace(/(^|[\s(])-(?=\d)/g, "$1\u2212");  // typographic minus before numbers
 const inr = (n) => `${n < 0 ? "\u2212" : ""}\u20b9${Math.abs(n).toLocaleString("en-IN")}`;
@@ -65,6 +72,30 @@ function fill(view) {
   profileChoices = view.profile_choices || [];
   showProfileRecord();
   $("setEvents").value = view.events.join("\n");
+  savedRules = RULE_FIELDS.map(ruleValue);
+  showRuleWarning();
+}
+
+/** A tested rule's value as the engine reads it, so "5, 15" and "5,15" are the same rule. */
+function ruleValue(id) {
+  const raw = $(id).value.trim();
+  if (id === "setTimeframes") return raw.split(/[\s,]+/).filter(Boolean).map(Number).join(",");
+  return $(id).type === "number" ? String(Number(raw)) : raw;
+}
+
+const dayText = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB",
+  { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "its start");
+
+/** Before saving: say which tested rule changed and what that does to the forward test. */
+function showRuleWarning() {
+  const changed = RULE_FIELDS.filter((id, i) => savedRules.length && ruleValue(id) !== savedRules[i]);
+  const warn = $("ruleWarn");
+  warn.hidden = !changed.length;
+  warn.textContent = changed.length ? `You changed a tested rule: ${changed.map((id) => RULE_NAMES[id]).join(", ")}. `
+    + `The forward test that started on ${dayText(current?.registered)} judges the alerts made under its rules and `
+    + "does not separate trades made after a change, so saving mixes two sets of rules into one verdict and the test "
+    + "would have to start again." : "";
+  $("setSave").textContent = changed.length ? "Save and change tested rules" : "Save";
 }
 
 /** Under the profile choice: how that profile did on the two held-out years, how often it lost first, and what its
@@ -201,6 +232,10 @@ export function wireSettings() {
   $("setClose").addEventListener("click", () => $("settings").close());
   $("setSave").addEventListener("click", () => save());
   $("ntProfile").addEventListener("change", showProfileRecord);
+  for (const id of RULE_FIELDS) {
+    $(id).addEventListener("input", showRuleWarning);
+    $(id).addEventListener("change", showRuleWarning);
+  }
   for (const b of BROKERS) {
     $(`${b}Login`).addEventListener("click", () => login(b));
     $(`${b}Complete`).addEventListener("click", () => completeLogin(b, $(`${b}PasteInput`).value));

@@ -375,6 +375,81 @@ first chosen mid-session takes up its day from the journal.
 the app's Bold takes only *critical* and *high*, a change made after the replay. Its +0.06R is therefore optimistic.
 The share of trades that lost the whole stop was added to the report after the first run.
 
+## Can a newcomer use it? (0.12.0)
+
+A new user's first session, measured rather than judged: a Pixel 7 (412 × 839), the practice feed, every screen
+opened in turn, and its words, numbers, font sizes and tappable things counted by a script
+(`node scripts/ux_capture.cjs <dir>`, then `python scripts/ux_score.py <dir>/screens.json`; jargon is a fixed list
+of 74 trading and statistics terms).
+
+**Before 0.12.0 a basic trader could read the market screens but could not act on the buzz.**
+
+- The alert said *Price in fresh 5m supply 1,310.25-1,315.60*: no buy or sell, no rupees at risk, no word about
+  which option. The direction showed only as red text.
+- One trade, two plans: the alert's (entry 1,310.25, target 1,297.75) and the card's, planned again from the price
+  when it was opened (1,311.05, 1,300.15), with nothing saying why they differ.
+- A bullish card could show its target below today's price (a plan that waits for a pullback), unexplained.
+- Every explanation was a hover hint, and a phone has no hover; one screen even said *hover or tap*.
+- The first thing on screen was a paragraph of statistics (*negative option expectancy, estimated from real price
+  paths at an assumed volatility and spread*).
+- Changing the timeframes, the alert score, the instrument, the trade value or the maximum spread in Settings
+  changes the rules the forward test judges, and nothing said so.
+- With one day of trades the record showed *±0.00*, which reads as certainty, not as *cannot be measured yet*.
+- Telegram's /start listed 22 commands.
+- 62 different trading or statistics terms appeared across the screens, with no glossary.
+
+**What 0.12.0 changes.** None of it touches an alert, a tier, the grade, the plan, the costs or the forward test:
+the help layer only reads them.
+
+- **Every plan alert leads with one plain line**, on the phone's notification, the alert list, the desktop
+  notification and Telegram: *Buy idea: get in near ₹1,511.85, get out at ₹1,505.56 if wrong (-₹6.29 a share), take
+  profit at ₹1,524.44 (+₹12.59 a share). In options: buy a call (CE) and exit it when the stock reaches these
+  prices. Paper only for now.* A bearish plan says *Sell idea* and a put (PE). A card whose plan waits for a pullback
+  says so: *Buy idea, only if the price comes back to ₹1,512.35: …*
+- **A card opened from an alert shows that alert's plan** above its own: *The Practice record scores that plan. The
+  lines below plan again from the price now.*
+- **A guide behind the ? button**, which opens by itself the first time. *Start here* has six lines: the verdict,
+  what the app does, what to do when it buzzes, how to tell it is working, what must happen before real money, and
+  how to get help. *Screens* says what each of the nine screens is for; after the first time, ? opens it at the screen you are on. *Words* has
+  50 terms, searchable, with the app's own numbers (implied volatility: *about 0.66R of a grade-A plan, more than its
+  average gain*). Telegram has the same text: /start, /guide and /words with a term. The text lives in one place
+  (`obscan/guide.py`) and takes its numbers from the evidence constants, so it cannot drift from them.
+- **Press and hold** anything with a hint to read it on a phone. Holding does not press the button.
+- **The banner speaks plainly**: *Not a tip service. In two years of tests the alerts made nothing you could count
+  on after trading costs, so practise with them on paper until the forward test decides.* The exact statement is
+  still in Evidence and /help.
+- **Settings marks the five tested rules.** Change one and, before you save, it says the forward test does not
+  separate trades made before and after the change, so the test would have to start again. *Save* becomes *Save
+  and change tested rules*.
+- **The margin of error waits for two days of trades**: until then the record shows *±—* and says why.
+- **Bigger where it is read and tapped**: alert text 13-14 px; header buttons 44 px (40 px below 411 px wide); alert
+  buttons 36 px; links 32 px and the *Every factor* toggle 31 px. The PRACTICE or LIVE label is never cut, down to 320 px.
+  The routing note says *no buzz on phone: …* instead of *held*.
+
+Measured again the same way (the stock on the first tile differs between runs, so its card is left out):
+
+| Screen | Words | Jargon terms | Text under 12 px | Taps under 24 px |
+|---|---|---|---|---|
+| First screen, before | 183 | 15 | 29 of 58 | 1 of 37 |
+| First screen, 0.12.0 (behind the guide) | 106 | 8 | 22 of 51 | 0 of 37 |
+| Guide, *Start here* (new) | 276 | 6 | 0 of 15 | 0 of 4 |
+| Alerts, Priority, before | 46 | 8 | 46 of 69 | 2 of 18 |
+| Alerts, Priority, 0.12.0 (with the plain lines) | 83 | 9 | 28 of 57 | 0 of 18 |
+| Settings, before | 568 | 21 | 5 of 24 | 4 of 13 |
+| Settings, 0.12.0 | 578 | 21 | 7 of 25 | 4 of 13 (20 px boxes in full-row labels) |
+
+Every term the screens use is now in *Words*: 51 of the 62 by name and the other 11 inside a definition (1R and
+3R under R, strike under ATM).
+
+**Still hard, said plainly.** Flow, Board, Research and Evidence stay dense (759, 727, 492 and 1,403 words). They
+are for checking the app, not for deciding a trade, and the guide says so. The jargon is explained, not removed.
+Some labels on the Market tiles are still under 12 px. The Research banner keeps its registered wording, including
+the path to `docs/forward-test-protocol.md`, which a phone cannot open.
+
+**Needs your decision.** The forward test counts every grade-A trade since 13 Dec 2026, whatever the settings were.
+The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
+rule changes. It does not change the counting, because that would change the registered test.
+
 ## What you see
 
 **The top bar** shows the exchange time of the latest price and whether the market is open, the data source
@@ -382,9 +457,11 @@ The share of trades that lost the whole stop was added to the report after the f
 when the feed fails), market breadth, a **data-health** chip (*Data OK*, *2 gaps*, *Clock skew*, *Feed error*:
 tap it for the feed, exchange-clock offset, stale prices, gaps, corporate-action jumps found in the warm-up,
 the warm-up cache, the option watch, the configuration hash, the index-weights version and the journal schema),
-**Evidence** and **Settings**. On the phone, where the chip is only an icon, a **data line** under the top bar
-says it in words at all times (*Data OK · 0 gaps in 30 min · 0 corporate-action cuts today*, plus large gaps to
-check and stale prices); tap it for the details.
+**Evidence**, **Settings** and **?** (the guide). On the phone a **data line** under the top bar says the chip's
+news in words at all times (*Data OK · 0 gaps in 30 min · 0 corporate-action cuts today*, plus large gaps to check
+and stale prices), so the chip itself is left off; tap the line for the details. Below 375 px wide the breadth
+counts give way, so the PRACTICE or LIVE label is never cut. Anything with a hover hint shows it on a phone too:
+press and hold it.
 
 **The fitness banner** under it is always there and cannot be closed, on every screen: *Paper only: negative after
 costs (estimate)* and the statement above. *Evidence* opens the numbers: edge by grade with two-way standard

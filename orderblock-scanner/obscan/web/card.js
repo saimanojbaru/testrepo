@@ -22,11 +22,12 @@ const BREADTH_LEAN = 0.6;  // a side is "most of the market" from 60% of the wat
 
 const optState = new Map(); // symbol -> { data, error, loading }: a stock's plan in option terms
 const lvState = new Map();  // index -> { data, error, loading }: its option levels
-const ctx = { watched: new Set(), breadth: null, instrument: "options", evidence: null };
+const ctx = { watched: new Set(), breadth: null, instrument: "options", evidence: null, fromAlert: null };
 let drvWin = "day"; // the index card's drivers window: "day" (vs previous close) or "15m"
 
 export function setWatched(symbols) { ctx.watched = new Set(symbols); }
-export function setContext({ breadth, instrument, evidence }) {
+export function setContext({ breadth, instrument, evidence, fromAlert }) {
+  if (fromAlert !== undefined) ctx.fromAlert = fromAlert;  // the alert the card was opened from, if any
   if (breadth !== undefined) ctx.breadth = breadth;
   if (instrument !== undefined) ctx.instrument = instrument;
   if (evidence !== undefined) ctx.evidence = evidence;
@@ -98,6 +99,8 @@ function shell(t, animate) {
         ${s.grade !== "-" ? `<span class="grade g${s.grade}" title="grade ${s.grade}">${s.grade}</span>` : ""}
         <span class="tag s-${s.state}">${esc(STATE_TEXT[s.state] || "")}</span></div>
       <div class="c-meta" data-k="meta"></div>
+      ${hasPlan ? '<p class="c-plain" data-k="plain"></p>' : ""}
+      <div class="c-from" data-k="from"></div>
       <p class="c-action" data-k="action"></p>
       <div class="notices" data-k="notices"></div>
       ${hasPlan ? '<div data-k="xp"></div>' : ""}
@@ -399,6 +402,14 @@ function checks(s) {
     <small class="note" data-k="gnote"></small></div>`;
 }
 
+/** Opened from an alert: that alert's own plan, the one the record scores, above the card's plan from the price now. */
+function fromAlertHtml(t) {
+  const a = ctx.fromAlert;
+  if (!a || a.symbol !== t.symbol) return "";
+  return `<b>The alert at ${esc(a.time)} planned:</b> ${esc(a.plain)}
+    <small>The Practice record scores that plan. The lines below plan again from the price now.</small>`;
+}
+
 function fill(host, t, count) {
   const s = t.setup;
   const set = (k, html) => { const el = host.querySelector(`[data-k="${k}"]`); if (el && el._h !== html) { el.innerHTML = html; el._h = html; } };
@@ -409,6 +420,8 @@ function fill(host, t, count) {
   set("move", t.move == null ? "" : `${fmtPct(t.move)} from the open`);
   set("meta", metaText(t, count));
   set("action", esc(s.action));
+  set("plain", s.plain ? esc(s.plain) : "");
+  set("from", fromAlertHtml(t));
   set("notices", noticesHtml(t));
   set("xp", expectancyHtml(t));
   set("gnote", gradeNote(s));

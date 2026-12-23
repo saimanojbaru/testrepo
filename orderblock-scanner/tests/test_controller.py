@@ -282,6 +282,9 @@ def test_mobile_host_forwards_alerts_and_survives_listener_errors(tmp_path):
     host._on_alert({**touch, "practice": True})
     assert good.alerts[0] == touch and len(good.alerts) == 2
     assert good.alerts[1]["text"] == "[Practice] y"
+    plan = {**touch, "direction": "bull", "entry": 100.0, "stop": 99.0, "target": 102.0, "plan": "Grade A"}
+    host._on_alert(plan)  # the notification gets the plan in plain words to lead with
+    assert good.alerts[2]["plain"].startswith("Buy idea: get in near ₹100.00") and "plain" not in plan
     assert host.status_line() == "starting"
     host.stop()  # never started: no error
 

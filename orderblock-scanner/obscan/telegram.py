@@ -24,6 +24,7 @@ from .chain import chain_text, chain_view
 from .evidence import FITNESS
 from .factors import checklist_text
 from .flow import ACTIVE_DELTA, ACTIVE_RVOL
+from .guide import guide_text, start_text, with_plain, words_text
 from .indices import canonical_index
 from .journal import option_record_text, record_text
 from .linkage import flip_map, flip_text
@@ -142,6 +143,8 @@ def format_flow(msg: dict[str, Any], index: str = "NIFTY") -> str:
 HELP = (
     f"{FITNESS}\n\n"
     "obscan commands:\n"
+    "/guide - what each part of the app is for, in plain words\n"
+    "/words [term] - what a word on the screens means (e.g. /words vwap)\n"
     "/status - feed and scanner state\n"
     "/picks - the indices, then the best stock setups with entry, stop and target\n"
     "/drivers [INDEX] [15m] - what is moving an index: points by stock and sector (default NIFTY, today)\n"
@@ -164,6 +167,9 @@ HELP = (
     "/mute [minutes] or /mute SYMBOL [minutes] - pause everything, or one symbol (default 60)\n"
     "/unmute - resume alerts"
 )
+
+# The first message: what the app is, in plain words, then where to go next. The commands stay on /help.
+START = f"{start_text()}\n\nSend /guide for what each part is for, /words for the words, /help for every command."
 
 
 class TelegramClient:
@@ -213,6 +219,8 @@ def format_alert(alert: dict[str, Any]) -> str:
             f"{alert['symbol']}: {alert['text']}")
     if not alert.get("plan"):
         return line
+    plain = with_plain(alert).get("plain")
+    line = f"{line}\n{plain}" if plain else line
     text = f"{line}\n{alert['plan']}\n{alert['why']}" if alert.get("why") else f"{line}\n{alert['plan']}"
     verdict = alert.get("profile")
     extra = profile_line(verdict) if isinstance(verdict, dict) and alert.get("grade") == "A" else ""
@@ -338,7 +346,8 @@ class TelegramBot:
         if command == "/review":
             return self._review(args)
         handlers: dict[str, Callable[[list[str]], str]] = {
-            "/start": lambda _a: HELP, "/help": lambda _a: HELP, "/status": self._status, "/picks": self._picks,
+            "/start": lambda _a: START, "/help": lambda _a: HELP, "/guide": lambda _a: guide_text(),
+            "/words": lambda a: words_text(" ".join(a)), "/status": self._status, "/picks": self._picks,
             "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,

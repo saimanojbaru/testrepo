@@ -1,0 +1,265 @@
+"""Plain words for a newcomer: what the app is for, what each screen does, what each term means, and an alert's plan
+said as a buy or sell idea in rupees a share. One source for the phone, the desktop and the Telegram bot.
+
+Nothing here changes an alert, its tier, grade, plan or costs, or the forward test: it says the same things in other
+words. Every number quoted comes from ``obscan.evidence`` or ``obscan.protocol``, so the guide cannot drift from
+what was measured.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Any
+
+from .evidence import FITNESS_PLAIN, GRADE_EDGE_R, PLAN_RR, VIX_REALISED_RATIO, VOL_POINT_R_MEDIAN
+from .protocol import LOOKS, REGISTERED
+
+# The measurement says no way of trading the alerts is above zero after costs (evidence.FITNESS), so every plain
+# plan ends by saying so. Change this only together with evidence.FITNESS, after the forward test decides.
+PAPER = "Paper only for now."
+SIDES = {"bull": ("Buy", "buy a call (CE)"), "bear": ("Sell", "buy a put (PE)")}
+_REG = date.fromisoformat(REGISTERED)
+REGISTERED_TEXT = f"{_REG.day} {_REG:%b %Y}"
+TESTED_RULES = "timeframes, the strong-zone score, the instrument, the position size and the thin-option spread"
+
+
+def _rs(value: float) -> str:
+    return f"₹{value:,.2f}"
+
+
+def plain_plan(direction: str | None, entry: float | None, stop: float | None, target: float | None = None,
+               waits: bool = False) -> str | None:
+    """A plan as a newcomer reads it: buy or sell, where to get in, where to get out if wrong, where to take profit,
+    each with what it means a share. ``waits`` when the price is away from the zone and the plan needs it back."""
+    if direction not in SIDES or entry is None or stop is None:
+        return None
+    word, option = SIDES[direction]
+    exit_ = f"get out at {_rs(stop)} if wrong (-{_rs(abs(entry - stop))} a share)"
+    profit = f", take profit at {_rs(target)} (+{_rs(abs(target - entry))} a share)" if target is not None else ""
+    head = (f"{word} idea, only if the price comes back to {_rs(entry)}: " if waits
+            else f"{word} idea: get in near {_rs(entry)}, ")
+    return (f"{head}{exit_}{profit}. In options: {option} and exit it when the stock reaches these prices. "
+            f"{PAPER}")
+
+
+def with_plain(alert: dict[str, Any]) -> dict[str, Any]:
+    """The alert with its plan in plain words, as a copy: the stored alert and the journal keep the original."""
+    if "plain" in alert or alert.get("entry") is None or alert.get("stop") is None:
+        return alert
+    line = plain_plan(alert.get("direction"), alert.get("entry"), alert.get("stop"), alert.get("target"))
+    return alert if line is None else {**alert, "plain": line}
+
+
+START = (
+    FITNESS_PLAIN,  # the verdict first, as on every first screen
+    "What it does: watches your NSE stocks and the main indices, finds price zones where big buyers or sellers "
+    "acted before, and buzzes when the price comes back to one.",
+    "When the phone buzzes: the first line says Buy idea or Sell idea, where to get in, where to get out if wrong "
+    "and where to take profit. Write it down; don't place it.",
+    "Is it working? The Data line under the top bar turns amber or red when prices are late, missing or jump. A "
+    "PRACTICE pill means the prices are simulated, not the market.",
+    "Before any real money: the Practice record on the Alerts tab and the forward test below it must show a profit "
+    f"after costs. The forward test started on {REGISTERED_TEXT} and is first judged after {LOOKS[0]} grade-A "
+    "trades.",
+    "Press and hold any label, number or button to see what it means. The ? button at the top opens this guide "
+    "and the list of words.",
+)
+
+TOP_BAR = (
+    ("Clock", "Exchange time (IST) of the latest price."),
+    ("PRACTICE or LIVE", "Which prices you are seeing: simulated practice prices, or your broker's live feed."),
+    ("▲ n  n ▼", "How many stocks are up and how many down today: the market's breadth."),
+    ("Data line (pulse button on a computer)", "Whether the prices can be trusted right now; tap for details."),
+    ("Flask", "Evidence: what the tests measured, and the forward test's rules."),
+    ("Sliders", "Settings: data feed, broker login, watchlist, notifications, Telegram."),
+    ("?", "This guide."),
+)
+
+SCREENS = (
+    ("market", "Market", "Your watchlist and the indices at a glance. Each tile is a stock: its price, today's change "
+     "and whether it sits in or near a zone. Tap a tile for its card: the plan in plain words, the levels, the "
+     "option and the reasons. Tap an index to see which sectors and stocks are moving it."),
+    ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
+     "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
+    ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "
+     "the time left to enter and exit. Research rows, not trade calls: it shows what the app is watching."),
+    ("chart", "Chart", "The price chart of the stock you picked, with its zones drawn on it: green boxes are demand "
+     "(buyers), red boxes are supply (sellers), faint ones are broken. Pick a stock on Market first."),
+    ("side", "Alerts", "Every buzz of the day. Priority shows the critical and high ones; All shows everything. Each "
+     "plan alert starts with its plain line (Buy idea or Sell idea). Seen, Snooze 1h and Mute today quiet it. "
+     "Below the list, the Practice record counts how the plan alerts would have done, and the forward test bar "
+     "shows how far it has got."),
+    ("research", "Research", "How finished plan trades did, split by factor (time, grade, trend and more) and set "
+     "against random entries. For learning what works; it never changes the alerts or the forward test."),
+    ("evidence", "Evidence", "What two years of backtests measured, with the margin of error on every number, and the "
+     "rules of the forward test. The first paragraph is the verdict."),
+    ("health", "Data health", "Whether the prices on screen can be trusted: late or missing minutes, stocks with stale "
+     "prices, and corporate actions (splits, dividends) that cut a chart."),
+    ("settings", "Settings", "Data feed and broker login, watchlist, how you trade the setups, notifications, "
+     "calendar and Telegram. Fields marked tested rule decide what the forward test measures: the test does not "
+     "separate trades made before and after a change, so changing one means the test has to start again."),
+)
+SCREEN_KEYS = tuple(key for key, _title, _text in SCREENS)
+
+WORDS = (
+    ("Zone (demand, supply)", "A price band where a strong move started, so big buyers or sellers acted there "
+     "before. Demand (green) sits below the price: buyers may step in again. Supply (red) sits above: sellers "
+     "may. The score (0-100) says how strong the zone looked when it formed; fresh means not touched since."),
+    ("Touch", "The price trading back into a zone. The first touch of a fresh zone is what the alerts and the tests "
+     "are about."),
+    ("Reaction candle", "A candle that shows the zone holding: for a buy, one that dips into demand and closes back "
+     "up; for a sell, one that pokes into supply and closes back down. The plans say to wait for one."),
+    ("Timeframe (5m, 15m)", "The candle size a zone was found on: 5m means five-minute candles. A zone on a bigger "
+     "timeframe covers a longer move."),
+    ("Long, short", "Long: you gain if the price rises (buy first). Short: you gain if it falls (sell first, or buy "
+     "a put)."),
+    ("Bullish, bearish", "The side a setup leans to: bullish looks for a rise (a buy idea), bearish for a fall (a "
+     "sell idea)."),
+    ("Entry, stop, target", "Entry: the price to get in at. Stop: the price that says the idea was wrong; get out "
+     f"there and the loss is 1R. Target: the price to take profit, here {PLAN_RR:g}R, {PLAN_RR:g} times the risk."),
+    ("R", "The risk of one trade: the distance from the entry to the stop. A trade stopped out loses 1R; one that "
+     "reaches a 2R target makes twice what it risked. Results are in R so a ₹100 stock and a ₹5,000 stock compare "
+     "fairly."),
+    ("2R, as tested", f"The plan's target sits {PLAN_RR:g} times the risk from the entry because that exit is what "
+     "the backtest measured. The next level is shown too; exiting there instead made no measurable difference."),
+    ("1:x (next level)", "How far the next price level is, in multiples of the risk: 1:0.8 means it is 0.8 times as "
+     "far as the stop, so the price may stall there before the 2R target."),
+    ("Grade A, B, C", "The setup's quality grade, A best, from rules calibrated on two years of past data. Before "
+     "costs, grade A made "
+     f"+{GRADE_EDGE_R['A']:.2f}R a trade on average, B +{GRADE_EDGE_R['B']:.2f}R and C "
+     f"+{GRADE_EDGE_R['C']:.2f}R; after costs none of them made money."),
+    ("Critical, high, medium, low", "How loudly an alert reaches you. Your notification setting decides which "
+     "tiers buzz (high and above unless you change it); the rest wait in the Alerts list. The tier comes from the "
+     "grade and whether the stop is wide enough to cover costs."),
+    ("Risk profile", "How you want plans handled: Careful (critical plans only, two a day, stop moved to the entry "
+     "after +1R), Tested (the plan exactly as tested) or Bold (held for 3R, up to six a day). It changes which "
+     "alerts buzz, never the alerts themselves or the forward test."),
+    ("Sweep", "The price pokes past a recent high or low, where many stop orders sit, and comes back inside within "
+     "minutes."),
+    ("BOS, CHoCH", "Break of structure (BOS): a candle closes beyond the last swing high or low in the trend's "
+     "direction, so the trend continues. Change of character (CHoCH): one closes beyond a swing against the trend, "
+     "so the trend may be turning."),
+    ("PDH, PDL, ORH, ORL", "Yesterday's high and low (previous day high, low) and the high and low of the first "
+     "minutes of today (opening range). Levels many traders watch."),
+    ("BSL, SSL", "Buy-side liquidity (BSL) sits above a high, where short sellers' stops are; sell-side liquidity "
+     "(SSL) sits below a low, where buyers' stops are."),
+    ("VWAP", "The day's average traded price, weighted by volume. Above it, today's buyers are in profit on average; "
+     "below it, they are not."),
+    ("Breadth", "How many stocks are up against how many are down today (▲ up, ▼ down). Mostly up is a broad rally; "
+     "mostly down is broad selling."),
+    ("Relative volume", "Today's volume so far against a usual day's by the same time: 2.0× means twice as busy as "
+     "usual."),
+    ("Index drivers", "Which member stocks and sectors are pushing an index up or down today: each one's weight in "
+     "the index times its move."),
+    ("Call (CE), put (PE)", "A call (CE) gains when the stock rises; a put (PE) gains when it falls. Buying one risks "
+     "only what you pay for it (the premium)."),
+    ("ATM (at the money)", "A strike is the price an option contract is written at; ATM is the strike nearest the "
+     "current price. The app prices the ATM call or put for each plan."),
+    ("Lot", "Options trade in lots: a fixed number of shares per contract, set by the exchange. Your risk per trade "
+     "setting decides how many lots a plan suggests."),
+    ("Expiry", "The day an option contract ends. A stock option still held at the close of expiry day is settled by "
+     "delivery: you may have to buy or sell the shares themselves. Close it before then."),
+    ("Implied volatility (IV)", "How much movement an option's price already expects. When IV falls, the option "
+     "loses value even if the stock moves your way: one point of IV is worth about "
+     f"{VOL_POINT_R_MEDIAN:.2f}R of a grade-A plan, more than its average gain."),
+    ("India VIX", "The NIFTY move the option market expects over the next 30 days, in % a year. Divide by about 16 "
+     "for a day: VIX 13 is about 0.8% a day. Over two years NIFTY moved about "
+     f"{VIX_REALISED_RATIO:.2f} of what VIX priced."),
+    ("Open interest (OI), walls", "How many option contracts are open at each strike. A strike with far more open "
+     "contracts than its neighbours is a wall: sellers there may defend that price. Descriptive, never tested as a "
+     "signal."),
+    ("Max pain, straddle", "Max pain: the expiry price at which option buyers as a whole would lose most. Straddle: "
+     "the price of the ATM call plus put, the move the market expects by expiry. Both describe positioning; neither "
+     "was tested as a signal."),
+    ("Delta, gamma", "Delta: how much an option's price moves for a ₹1 move in the stock; an ATM option's is about "
+     "0.5. Gamma: how fast delta itself changes, shown per 1% move in the stock. On the Flow tab, order-flow delta "
+     "is something else: buying minus selling volume today as a share of all of it, an estimate."),
+    ("Pin", "On expiry day, the strike near the price with the most open interest, where the price is said to be "
+     "pulled. Over two years of NIFTY and BANKNIFTY expiries, closes were no nearer the pin than the ATM strike of "
+     "the evening before: a description, not a forecast."),
+    ("Spread, bps", "The spread is the gap between the price you can buy at (ask) and sell at (bid); you pay it on "
+     "every trade. bps are hundredths of a percent: 10 bps is 0.1%."),
+    ("Tick, fill", "A tick is the smallest step a price can move on the exchange. A fill is the price your order "
+     "actually trades at; the futures estimates assume each fill is one tick worse than the price on screen."),
+    ("After costs", "What is left after brokerage, exchange and SEBI charges, GST, stamp duty, STT and the spread. On "
+     "a small intraday move costs can eat the whole gain; every after-costs number here is an estimate."),
+    ("Edge", "The average gain a trade, in R, over many trades. A small edge before costs can turn negative once "
+     "costs are paid, which is what the tests found here."),
+    ("Expectancy", "The average result of a trade, wins and losses together. A negative expectancy loses money "
+     "over many trades even though some of them win."),
+    ("± (margin of error)", "How far the true average could be from the one shown, from luck alone (SE, the "
+     "standard error, is the same thing). +0.10R ± 0.05 "
+     "means the truth is likely between 0.00R and +0.20R (twice the margin either side). With trades from one day "
+     "only it cannot be measured, and the app shows a dash."),
+    ("|z|", "How many margins of error a result is from zero. Below about 2 it could be luck; the Evidence and "
+     "Research screens use it before calling a difference real."),
+    ("Clustered", "Trades on the same day, or in the same stock, tend to win or lose together, so the margin of "
+     "error counts them as fewer independent pieces of evidence. It makes the ± wider, and more honest."),
+    ("Correlation", "How closely two things move together: from −1 (opposite ways) through 0 (unrelated) to +1 "
+     "(in step)."),
+    ("Held-out", "Tested on stocks or years the rules were not designed on, so a result is not just the rules "
+     "fitting old data."),
+    ("Design year", "The year of data the rules were built on. Results there flatter the rules, so the app also "
+     "reports held-out stocks and years."),
+    ("Forward test", f"The app's test on live prices from {REGISTERED_TEXT}: every grade-A alert is scored after "
+     "costs as if you had traded it, with no money at risk. It is judged after "
+     f"{LOOKS[0]} grade-A trades, then at {', '.join(str(n) for n in LOOKS[1:-1])} and {LOOKS[-1]}, and stops "
+     "early only when it is clearly losing or clearly winning. Changing a tested rule in Settings spoils it: trades "
+     "made under the old and the new rule would be counted together."),
+    ("Protocol, registration", f"The forward test's written rules, fixed on {REGISTERED_TEXT} before any result "
+     "was seen, so the verdict cannot be fitted afterwards. Acting on a Research finding means writing a new "
+     "registration and starting a new test."),
+    ("Practice", "Simulated prices (the Simulator feed) or practice option quotes. The PRACTICE pill shows it; "
+     "practice results never count in the forward test."),
+    ("Paper trading", "Writing a trade down instead of placing it, then checking how it would have done. The "
+     "Practice record does this for every plan alert."),
+    ("Stale", "A price that has not updated for a while. Don't act on a plan whose price is stale."),
+    ("Gaps, corporate actions", "A gap is a stretch of minutes with no price from the feed for a stock. A "
+     "corporate action (a split, bonus or demerger) changes a stock's price overnight; the app cuts the stock's "
+     "history at such a jump, so old zones are not compared with the new price."),
+    ("Cooldown, digest", "After a stock buzzes, the cooldown keeps it quiet for a few minutes (5 unless you change "
+     "it). Alerts held back by the cooldown or the hourly cap go into the digest, sent at the interval you choose in "
+     "Settings or only when you ask for it."),
+    ("Measured, estimate", "Measured: counted on real prices, such as how the stock moved after each alert. "
+     "Estimate: worked out with assumed costs, fills or volatility, because past intraday option prices are not "
+     "available. Every option and after-costs figure here is an estimate."),
+)
+
+
+def guide_payload() -> dict[str, Any]:
+    """The guide as the screens show it."""
+    return {
+        "start": list(START),
+        "top_bar": [{"label": label, "text": text} for label, text in TOP_BAR],
+        "screens": [{"key": key, "title": title, "text": text} for key, title, text in SCREENS],
+        "words": [{"term": term, "text": text} for term, text in WORDS],
+        "registered": REGISTERED, "tested_rules": TESTED_RULES,
+    }
+
+
+def start_text() -> str:
+    """The first message a newcomer reads (Telegram /start)."""
+    return "Start here\n\n" + "\n\n".join(START)
+
+
+def guide_text() -> str:
+    """What each screen of the app is for (Telegram /guide)."""
+    return "What each screen is for\n\n" + "\n\n".join(f"{title}: {text}" for _key, title, text in SCREENS)
+
+
+def _tokens(term: str) -> set[str]:
+    return {t for t in re.split(r"[^0-9a-z±]+", term.lower()) if t}
+
+
+def words_text(query: str | None = None) -> str:
+    """One term's meaning, or the list of terms (Telegram /words)."""
+    if not query:
+        names = "\n".join(f"- {term}" for term, _text in WORDS)
+        return f"Words the app uses (send /words and a word, e.g. /words vwap):\n{names}"
+    q = query.strip().lower()
+    hits = ([w for w in WORDS if q in _tokens(w[0])] or [w for w in WORDS if w[0].lower().startswith(q)]
+            or [w for w in WORDS if q in w[0].lower()])
+    if not hits:
+        return f"No term matches {query!r}. Send /words for the list."
+    return "\n\n".join(f"{term}: {text}" for term, text in hits[:3])
