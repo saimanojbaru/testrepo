@@ -151,6 +151,18 @@ async function openDialog(page, button, dialog, ready, texts = []) {
   await page.waitForSelector(`${dialog}:not([open])`, { state: "attached", timeout: 5_000 });
 }
 
+// Choosing a risk profile in Settings shows its own measured record, how often it lost first, before saving.
+async function checkProfileChoice(page, name) {
+  await page.click("#settingsBtn");
+  await page.waitForSelector("#settings[open] #ntProfile", { timeout: 10_000 });
+  await page.selectOption("#ntProfile", "careful");
+  const record = await page.textContent("#ntProfileRecord");
+  check(record.startsWith("Careful: ") && record.includes("of its trades lost money after costs"),
+    `${name}: Settings shows "${record}" for Careful`);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#settings:not([open])", { state: "attached", timeout: 5_000 });
+}
+
 // Risk profiles (0.11.0): a grade-A plan alert opens every factor behind it in place, and stays open while new
 // alerts arrive. The practice session reaches 13:00, when grade A becomes possible, about four minutes in.
 const PLAN_TIMEOUT_MS = 7 * 60_000;
@@ -236,7 +248,7 @@ async function run(browser, name, options) {
     ["Every other alert, tested", "Index options: what buyers paid", "Option levels against what followed",
       "Risk profiles: three ways to trade the same plans", "Every factor tested", "None is told apart"]);
   await openDialog(page, "#healthBtn", "#health", "dl.hl");
-  await openDialog(page, "#settingsBtn", "#settings", "#ntProfile");
+  await checkProfileChoice(page, name);
 
   check(errors.length === 0, `${name}: console errors:\n  ${errors.join("\n  ")}`);
   await context.close();

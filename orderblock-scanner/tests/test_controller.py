@@ -92,6 +92,26 @@ def test_dispatch_read_routes():
                            "/api/alerts?limit=0": 400, "/api/nope": 404, "PUT": 405, "/api/settings": 404}
 
 
+def test_settings_show_each_profiles_record_for_the_instrument_chosen(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+
+    async def body():
+        controller = Controller(store=store, http=FakeHttp({}))
+        await controller.start()
+        view = await controller.dispatch("GET", "/api/settings")
+        choices = {c["key"]: c for c in view["profile_choices"]}
+        assert set(choices) == {"careful", "tested", "bold"}
+        assert choices["careful"]["basis"] == "futures" and choices["careful"]["rupees"] is None  # options: futures
+        assert "lost money after costs" in choices["careful"]["record"]
+        view = await controller.dispatch("POST", "/api/settings",
+                                         {"notify": {"instrument": "cash", "risk_per_trade": 1000}})
+        careful = next(c for c in view["profile_choices"] if c["key"] == "careful")
+        assert careful["basis"] == "cash" and careful["rupees"]["day_limit"] == -2000
+        await controller.stop()
+
+    run(body())
+
+
 def test_settings_login_and_telegram_routes(tmp_path):
     store = SettingsStore(tmp_path / "settings.json")
     http = FakeHttp({

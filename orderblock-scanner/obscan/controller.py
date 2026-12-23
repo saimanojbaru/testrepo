@@ -244,7 +244,7 @@ class Controller:
         if route.startswith("/api/chart/"):
             return self._chart(rt, urllib.parse.unquote(route[len("/api/chart/"):]), query)
         if route == "/api/settings":
-            return public_view(self._store().load(), time.time())
+            return settings_view(self._store().load())
         raise ApiError(404, f"no route {route}")
 
     async def _option(self, symbol: str) -> dict[str, Any]:
@@ -340,7 +340,7 @@ class Controller:
             if self.journal is not None:
                 self.journal.write("settings", time.time(), changed=changed_keys(body))
             await self.restart()
-            return public_view(updated, time.time())
+            return settings_view(updated)
         if route == "/api/login/url":
             return {"url": login_url(store.load(), _broker(body))}
         if route == "/api/login/complete":
@@ -349,7 +349,7 @@ class Controller:
                                               str(body.get("redirect", "")), self.http)
             store.save(_switch_feed(updated, broker))
             await self.restart()
-            return public_view(store.load(), time.time())
+            return settings_view(store.load())
         if route == "/api/notify/snooze":
             return self._snooze(body)
         if route == "/api/telegram/test":
@@ -393,6 +393,13 @@ def config_hash(cfg: ScannerConfig, settings: Settings, alert_score: int) -> str
     body = {"scanner": repr(cfg), "alert_score": alert_score, "instrument": n.instrument,
             "trade_value": n.trade_value, "max_spread_pct": n.max_spread_pct, "edges": GRADE_EDGE_R}
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def settings_view(settings: Settings) -> dict[str, Any]:
+    """Settings as the screen shows them, with each risk profile's measured record for the instrument chosen there,
+    so the choice is made seeing how often each one lost."""
+    n = settings.notify
+    return {**public_view(settings, time.time()), "profile_choices": describe(n.instrument, n.risk_per_trade)}
 
 
 def _desk(settings: Settings, feed_name: str, http: Http, practice_clock: Callable[[], float]) -> OptionDesk:

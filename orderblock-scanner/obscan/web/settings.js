@@ -5,6 +5,10 @@ const $ = (id) => document.getElementById(id);
 const BROKERS = ["upstox", "kite"];
 const LEVELS = [["critical", "Critical only"], ["high", "High and up"], ["medium", "Medium and up"], ["low", "Everything"]];
 let current = null;
+let profileChoices = [];  // each risk profile's measured record, for the instrument saved in Settings
+
+const minus = (text) => text.replace(/(^|[\s(])-(?=\d)/g, "$1\u2212");  // typographic minus before numbers
+const inr = (n) => `${n < 0 ? "\u2212" : ""}\u20b9${Math.abs(n).toLocaleString("en-IN")}`;
 
 function say(id, text, ok = true) {
   const el = $(id);
@@ -58,7 +62,26 @@ function fill(view) {
   $("ntTradeValue").value = nt.trade_value;
   $("ntSpread").value = nt.max_spread_pct;
   $("ntProfile").value = nt.profile || "tested";
+  profileChoices = view.profile_choices || [];
+  showProfileRecord();
   $("setEvents").value = view.events.join("\n");
+}
+
+/** Under the profile choice: how that profile did on the two held-out years, how often it lost first, and what its
+ * worst day and run would have been at the saved risk per trade. Shown before anything is saved. */
+function showProfileRecord() {
+  const el = $("ntProfileRecord");
+  const p = profileChoices.find((c) => c.key === $("ntProfile").value);
+  if (!p) {
+    el.replaceChildren();
+    return;
+  }
+  const label = document.createElement("b");
+  label.textContent = `${p.label}: `;
+  const r = p.rupees;
+  const money = r ? ` At your saved risk per trade: worst day ${inr(r.worst_day)}, worst run ${inr(r.worst_run)}`
+    + `${r.day_limit === null ? "" : `, and it stops for the day at ${inr(r.day_limit)}`}.` : "";
+  el.replaceChildren(label, minus(p.record) + money);
 }
 
 function collect() {
@@ -177,6 +200,7 @@ export function wireSettings() {
   $("settingsBtn").addEventListener("click", openSettings);
   $("setClose").addEventListener("click", () => $("settings").close());
   $("setSave").addEventListener("click", () => save());
+  $("ntProfile").addEventListener("change", showProfileRecord);
   for (const b of BROKERS) {
     $(`${b}Login`).addEventListener("click", () => login(b));
     $(`${b}Complete`).addEventListener("click", () => completeLogin(b, $(`${b}PasteInput`).value));

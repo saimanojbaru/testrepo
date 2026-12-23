@@ -86,11 +86,12 @@ def record_text(key: str, instrument: str) -> str:
     """The profile's measured record, in one sentence."""
     rows = PROFILE_RECORD[key]
     basis = instrument if instrument in rows else "futures"
-    n, per_day, mean, se, design, earlier, full, drawdown, worst_day, _ = rows[basis]
+    n, per_day, mean, se, design, earlier, full, drawdown, worst_day, _, lost = rows[basis]
     note = "" if basis == instrument else " (options: no price history to replay it on, futures shown)"
     return (f"Two held-out years after {basis} costs{note}: {mean:+.2f}R ± {se:.2f} a trade ({design:+.2f} and "
-            f"{earlier:+.2f} by year) over {n} trades, {per_day:.1f} a day; {full:.0%} lost the whole stop; worst day "
-            f"{worst_day:+.1f}R, worst run {drawdown:+.1f}R. Not told apart from zero.")
+            f"{earlier:+.2f} by year) over {n} trades, {per_day:.1f} a day; {lost:.0%} of its trades lost money "
+            f"after costs, {full:.0%} the whole stop; worst day {worst_day:+.1f}R, worst run {drawdown:+.1f}R. "
+            "Not told apart from zero.")
 
 
 def describe(instrument: str, risk_per_trade: float = 0.0) -> list[dict[str, Any]]:

@@ -127,14 +127,16 @@ FACTOR_TESTS: dict[str, tuple[float, float, float, float, float, float]] = {
 LIQUID_TURNOVER_CR = 223.0
 # Each profile on the two held-out years pooled, as the app runs it (its tiers, caps and exit), per instrument:
 # (trades, trades a day, mean R after costs, SE (day and stock), design year's mean, the year before's mean,
-#  share that lost the whole stop, worst drawdown in R, worst day in R, longest run of trades lost after costs).
-PROFILE_RECORD: dict[str, dict[str, tuple[int, float, float, float, float, float, float, float, float, int]]] = {
-    "careful": {"futures": (198, 0.39, 0.104, 0.086, 0.107, 0.101, 0.33, -12.9, -2.2, 13),
-                "cash": (202, 0.40, 0.017, 0.074, 0.002, 0.034, 0.36, -11.3, -2.2, 13)},
-    "tested": {"futures": (491, 0.97, 0.054, 0.051, 0.070, 0.037, 0.35, -13.8, -3.7, 8),
-               "cash": (567, 1.12, 0.049, 0.049, 0.080, 0.012, 0.36, -15.9, -4.7, 12)},
-    "bold": {"futures": (474, 0.94, 0.064, 0.057, 0.116, 0.002, 0.37, -17.5, -3.7, 8),
-             "cash": (543, 1.08, 0.048, 0.054, 0.103, -0.017, 0.38, -21.5, -4.7, 12)},
+#  share that lost the whole stop, worst drawdown in R, worst day in R, longest run of trades lost after costs,
+#  share of trades that lost money after costs: a trade closed at its entry loses the costs).
+ProfileRow = tuple[int, float, float, float, float, float, float, float, float, int, float]
+PROFILE_RECORD: dict[str, dict[str, ProfileRow]] = {
+    "careful": {"futures": (198, 0.39, 0.104, 0.086, 0.107, 0.101, 0.33, -12.9, -2.2, 13, 0.58),
+                "cash": (202, 0.40, 0.017, 0.074, 0.002, 0.034, 0.36, -11.3, -2.2, 13, 0.59)},
+    "tested": {"futures": (491, 0.97, 0.054, 0.051, 0.070, 0.037, 0.35, -13.8, -3.7, 8, 0.54),
+               "cash": (567, 1.12, 0.049, 0.049, 0.080, 0.012, 0.36, -15.9, -4.7, 12, 0.54)},
+    "bold": {"futures": (474, 0.94, 0.064, 0.057, 0.116, 0.002, 0.37, -17.5, -3.7, 8, 0.56),
+             "cash": (543, 1.08, 0.048, 0.054, 0.103, -0.017, 0.38, -21.5, -4.7, 12, 0.55)},
 }
 # Bold as first planned also took the plans whose costs exceed their edge (the medium tier): (trades, a day, mean R
 # after costs, SE, worst day R, worst drawdown R). Why the app's Bold takes only the plans Tested takes.
@@ -228,7 +230,8 @@ def evidence_payload() -> dict[str, object]:
         "chain_tests": [{"symbol": sym, **{k: list(v) if isinstance(v, tuple) else v for k, v in row.items()}}
                         for sym, row in CHAIN_TESTS.items()],
         "profiles": {key: {inst: dict(zip(("trades", "per_day", "mean_r", "se", "design_r", "earlier_r",
-                                           "full_stop_share", "max_drawdown_r", "worst_day_r", "worst_streak"),
+                                           "full_stop_share", "max_drawdown_r", "worst_day_r", "worst_streak",
+                                           "losing_share"),
                                           row, strict=True)) for inst, row in rows.items()}
                      for key, rows in PROFILE_RECORD.items()},
         "bold_as_planned": {inst: dict(zip(("trades", "per_day", "mean_r", "se", "worst_day_r", "max_drawdown_r"),

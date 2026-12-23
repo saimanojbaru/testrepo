@@ -275,7 +275,10 @@ alerts lost money*; errors clustered by day and by stock).
 
 **The finding first.** A profile changes how often you trade and how a bad day looks. It does not change the edge: after
 costs no profile is told apart from zero, or from another. *Safe bets* in the sense of a high win rate do not exist in
-these alerts: Careful still loses 58% of its trades after costs, and a third of all its trades lose the whole stop.
+these alerts: Careful still loses money on 58% of its trades after costs, about as often as Tested (54%, a gap well
+inside the noise), and a third of all its trades lose the whole stop. A trade that reaches +1R and comes back closes at
+the entry, and after costs that is a loss. What Careful makes smaller is the bad day, by its limits: worst day −2.2R
+against Tested's −3.7R. Settings shows the chosen profile's record, how often it lost first, before you save it.
 A *high-risk* set that takes more plans has to take the ones whose costs exceed their edge, and those lose: −0.22R a
 trade after futures costs, worst day −39R.
 
@@ -288,12 +291,12 @@ trade after futures costs, worst day −39R.
 Measured on the two held-out years (the held-out stocks in the design year and the same stocks the year before),
 futures costs, each profile's own exit and limits:
 
-| Profile | Trades a day | After costs, a trade | Design year / year before | Lost the whole stop | Reached the target | Worst day | Worst run | Losing streak |
-|---|---|---|---|---|---|---|---|---|
-| Careful | 0.4 | **+0.10R ± 0.09** | +0.11 / +0.10 | 33% | 17% | −2.2R | −12.9R | 13 |
-| Tested | 1.0 | **+0.05R ± 0.05** | +0.07 / +0.04 | 35% | 17% | −3.7R | −13.8R | 8 |
-| Bold | 0.9 | **+0.06R ± 0.06** | +0.12 / +0.00 | 37% | 8% | −3.7R | −17.5R | 8 |
-| Bold as first written (also the *medium* tier) | 3.9 | **−0.22R ± 0.05** | −0.26 / −0.17 | 54% | 17% | −39.4R | −456R | 20 |
+| Profile | Trades a day | After costs, a trade | Design year / year before | Lost money after costs | Lost the whole stop | Reached the target | Worst day | Worst run | Losing streak |
+|---|---|---|---|---|---|---|---|---|---|
+| Careful | 0.4 | **+0.10R ± 0.09** | +0.11 / +0.10 | 58% | 33% | 17% | −2.2R | −12.9R | 13 |
+| Tested | 1.0 | **+0.05R ± 0.05** | +0.07 / +0.04 | 54% | 35% | 17% | −3.7R | −13.8R | 8 |
+| Bold | 0.9 | **+0.06R ± 0.06** | +0.12 / +0.00 | 56% | 37% | 8% | −3.7R | −17.5R | 8 |
+| Bold as first written (also the *medium* tier) | 3.9 | **−0.22R ± 0.05** | −0.26 / −0.17 | 63% | 54% | 17% | −39.4R | −456R | 20 |
 
 With cash costs: Careful +0.02R ± 0.07, Tested +0.05R ± 0.05, Bold +0.05R ± 0.05, Bold as first written −0.17R ± 0.04.
 Options cannot be replayed this way (no historical option quotes); the app shows the futures figures for them, labelled.

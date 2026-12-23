@@ -236,6 +236,14 @@ def test_descriptions_quote_the_measured_record_and_rupees_at_your_risk():
     assert "no price history" in record_text("bold", "options")
 
 
+def test_every_record_says_how_many_of_its_trades_lost_money_after_costs():
+    # A careful profile is careful about the size of its bad day, not about how often it loses: the record says both.
+    assert "58% of its trades lost money after costs, 33% the whole stop" in record_text("careful", "futures")
+    assert "54% of its trades lost money after costs" in record_text("tested", "futures")
+    assert "59% of its trades lost money after costs" in record_text("careful", "cash")
+    assert "58% of its trades lost money after costs" in record_text("careful", "options")  # futures shown
+
+
 # ----- the checklist -------------------------------------------------------------------------------------------
 def test_checklist_covers_every_factor_in_three_groups():
     rows = expand(checklist(plan(13, 30), {"crowd": 2, "heavy": True, "vix_pct": 0.8, "rvol": 1.7}, "futures"))

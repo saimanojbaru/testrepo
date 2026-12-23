@@ -579,7 +579,8 @@ function profilesHtml(ev) {
     const r = ev.profiles[p.key][basis];
     return `<tr class="${p.key === now ? "em" : ""}"><td>${esc(p.label)}${p.key === now ? " (yours)" : ""}</td>`
       + `<td>${r.per_day.toFixed(1)}</td><td>${fmtR(r.mean_r)} <span class="muted">${seCell(r.se)}</span></td>`
-      + `<td>${pct(r.full_stop_share)}</td><td>${fmtR(r.worst_day_r)}</td><td>${fmtR(r.max_drawdown_r)}</td></tr>`;
+      + `<td>${pct(r.losing_share)}</td><td>${pct(r.full_stop_share)}</td>`
+      + `<td>${fmtR(r.worst_day_r)}</td><td>${fmtR(r.max_drawdown_r)}</td></tr>`;
   }).join("");
   const rules = choices.map((p) => `<li><b>${esc(p.label)}.</b> ${esc(minus(p.blurb))}</li>`).join("");
   const asPlanned = ev.bold_as_planned?.[basis];
@@ -588,11 +589,13 @@ function profilesHtml(ev) {
   const tests = (ev.factor_tests || []).map((t) => `<tr><td>${esc(names.get(t.key) || t.key)}</td>`
     + `<td>${zCell(t.design)}</td><td>${zCell(t.earlier)}</td></tr>`).join("");
   return `<h3>Risk profiles: three ways to trade the same plans</h3><ul class="ev-list">${rules}</ul>
-    ${table(["Profile", "A day", "After costs, a trade", "Whole stop lost", "Worst day", "Worst run"], rows)}
+    ${table(["Profile", "A day", "After costs, a trade", "Lost money", "Whole stop lost", "Worst day", "Worst run"],
+      rows)}
     <p>The two held-out years, ${basis === "cash" ? "cash intraday" : "futures"} costs${ev.instrument === "options"
       ? " (options have no price history to replay a profile on; futures shown)" : ""}, each profile's own exit and
       limits. None is told apart from zero or from the others: a profile changes how often you trade and how a bad
-      day looks, not the edge. Careful is not a high win rate: most of its trades still lose after costs.
+      day looks, not the edge. Careful is not a high win rate: more than half its trades still lose after costs, about
+      as often as Tested's (a trade closed at its entry loses the costs). What its limits make smaller is the bad day.
       ${asPlanned ? `Bold as first planned also took plans whose costs exceed their edge: ${fmtR(asPlanned.mean_r)}
       a trade, worst day ${fmtR(asPlanned.worst_day_r)}. The app's Bold never takes those.` : ""}</p>
     ${tests ? `<h3>Every factor tested: the grade-A edge with it against without it, before costs</h3>
