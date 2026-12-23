@@ -82,6 +82,23 @@ PLAN_RR = 2.0
 # Grade-A alerts from this IST minute on lasted a median 6 minutes before the square-off time-out.
 LATE_MIN = 15 * 60
 
+# What made the grade-A alerts lose, measured on the held-out stocks' two years (Dec 2024 - Dec 2026, 2,722
+# grade-A alerts, 504 trading days; the factor study of 23 Dec 2026, README "Why the grade-A alerts lost money").
+# Alerts at or after the 15:25 square-off: the plan closes as it opens, so every one made 0R before costs.
+SQUARE_OFF_ALERTS = (152, 2722)
+# Alerts before 15:25 whose after-cost estimate at the touch (``costs.after_costs``, the app's own, Rs 5 lakh) was
+# zero or less: (mean R after costs, SE, alerts) by instrument. Their edge before costs was the same as the rest's
+# (+0.15R): their stops were narrow, so the fixed costs were a large share of R.
+COST_NEGATIVE_A = {"futures": (-0.301, 0.042, 2079), "cash": (-0.253, 0.039, 2003)}
+# The grade-A alerts that still reach the phone at its default level (high) under both rules, same sample:
+# (mean R after costs, SE, alerts). About one a trading day; not shown to be above zero.
+LOUD_AFTER_RULES = {"futures": (0.055, 0.051, 491), "cash": (0.049, 0.049, 567)}
+# A late entry, grade A, the three samples pooled (2,857 alerts): bought or sold at the close of the bar d minutes
+# after the alert's bar, the plan's stop and target unchanged, skipped (0R) if either was reached first.
+# (minutes late, mean R before costs, SE, change from entering on time, SE of the change; paired, by day).
+LATE_ENTRY_A = ((0, 0.146, 0.026, 0.0, 0.0), (1, 0.090, 0.024, -0.055, 0.009), (2, 0.072, 0.023, -0.074, 0.012),
+                (3, 0.060, 0.022, -0.086, 0.013), (5, 0.059, 0.021, -0.086, 0.015))
+
 # Trades a forward test needs to tell +0.12R from zero (80% power, two-sided 5%, SD of R 1.25).
 TRADES_TO_CONFIRM_A = 853
 # The registered protocol run on option results drawn like the replay's (IV 25%, spread 1%, volatility

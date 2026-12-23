@@ -13,19 +13,25 @@ does not rank trades: see the README's backtest section):
   money and the break-even sat near 25% at that spread (time decay grows with volatility, and the
   cost row does not price it). Grade A is the only grade whose edge before costs is clearly above
   the others on data it was not designed on.
-* high - a grade-A plan touch whose costs eat the edge or leave less than the margin (the usual
-  case: the alert says by how much), whose option is thin or above the volatility ceiling, or that
-  fires after 15:00 (those trades lasted a median 6 minutes before the square-off);
-  the zone behind a grade-A plan broke (that plan is stopped out). Nothing else: every other alert
-  kind was tested and none moved the price its way by more than a fraction of any round trip
-  (``evidence.ALERT_TESTS``).
-* medium - a PDH/PDL breakout on an index, or on a stock that weighs at least ``HEAVY_SHARE`` of
+* high - a grade-A plan touch whose estimate after costs is above zero but inside the margin, whose
+  costs are not priced (an option without a quote), whose option is thin or above the volatility
+  ceiling, or that fires from 15:00 to the square-off (those trades lasted a median 6 minutes);
+  the zone behind a grade-A plan broke when that plan's touch was high or critical (the plan is
+  stopped out). Nothing else: every other alert kind was tested and none moved the price its way by
+  more than a fraction of any round trip (``evidence.ALERT_TESTS``).
+* medium - a grade-A plan touch whose estimate after costs is zero or less. Costs are a fixed number
+  of basis points, so with a narrow stop they take more R than the edge gives. On the held-out stocks'
+  two years such alerts made the same +0.15R before costs as the other grade-A alerts and lost about
+  0.3R a trade after costs (``evidence.COST_NEGATIVE_A``), so they stay off the phone at its default
+  level. Also a PDH/PDL breakout on an index, or on a stock that weighs at least ``HEAVY_SHARE`` of
   an index: the index went the breakout's way by 1 to 2 bp in the next 30 minutes in both years
   tested, short of significance and far short of option costs. Context for index options.
-* low - everything else the list shows: grade-B and grade-C plan touches (about +0.05R before
-  costs, a fraction of any instrument's costs), touches the card is not trading, new zones, BOS,
-  every sweep (no reversal edge on indices; on stocks the price more often kept going), changes of
-  character, and any zone event on an index (zone trades lost money there).
+* low - everything else the list shows: a grade-A plan touch at or after the plan's square-off
+  (15:25 on a normal day: the trade closes as it opens, and all 152 such alerts in the backtest made
+  0R before costs); grade-B and grade-C plan touches (about +0.05R before costs, a fraction of any
+  instrument's costs), touches the card is not trading, new zones, BOS, every sweep (no reversal edge
+  on indices; on stocks the price more often kept going), changes of character, and any zone event on
+  an index (zone trades lost money there).
 
 Every channel (phone or desktop notifications, Telegram) has its own ``Router`` with the user's
 level (optionally different in set time windows), core and muted symbols, a per-symbol cooldown,
@@ -42,8 +48,17 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .config import NSE_CLOSE_MIN
 from .drivers import weights_of
-from .evidence import ALERT_TEST_HORIZON_MIN, ALERT_TESTS, EDGE_MARGIN_R, LATE_MIN
+from .evaluate import EvalConfig
+from .evidence import (
+    ALERT_TEST_HORIZON_MIN,
+    ALERT_TESTS,
+    COST_NEGATIVE_A,
+    EDGE_MARGIN_R,
+    LATE_MIN,
+    SQUARE_OFF_ALERTS,
+)
 from .sectors import is_index
 from .timeutil import ist_seconds_of_day
 
@@ -55,6 +70,7 @@ HEAVY_SHARE = 0.05       # a stock at 5%+ of any index moves it enough to matter
 # card's after-costs badge uses).
 CRITICAL_MARGIN_R = EDGE_MARGIN_R
 OPTION_IV_CEILING = 25.0  # implied volatility, %: at or above it no option plan is critical
+_EVAL = EvalConfig()      # the backtest's exits: the plan squares off exit_before_close_min before the close
 MAJOR_SOURCES = ("PDH", "PDL", "EQH", "EQL", "ORH", "ORL")
 DEDUPE_SEC = 300
 # A sweep seen on the 5m chart is seen again when the 15m bar closes, up to 10 minutes later, often of a
@@ -83,18 +99,32 @@ class Classifier:
     """Adds ``tier`` and ``why`` to an alert. Remembers which zones carried a plan today, so a
     later break of one of them is reported as a stopped-out plan."""
 
-    def __init__(self, instrument: str = "options") -> None:
+    def __init__(self, instrument: str = "options", close_min: int = NSE_CLOSE_MIN) -> None:
         self.instrument = instrument
-        self._planned: dict[str, str] = {}  # zone id -> grade of the plan it carried
+        # The plan's square-off, as the backtest and the forward test close it: minutes before the session close.
+        self.square_off_min = close_min - _EVAL.exit_before_close_min
+        self._planned: dict[str, tuple[str, str]] = {}  # zone id -> (grade, tier) of the plan's touch
 
     def tag(self, alert: dict[str, Any]) -> dict[str, Any]:
         tier, why = self._rule(alert)
         if alert.get("plan") and alert.get("zone_id"):
-            self._planned[str(alert["zone_id"])] = str(alert.get("grade", ""))
+            self._planned[str(alert["zone_id"])] = (str(alert.get("grade", "")), tier)
         return {**alert, "tier": tier, "why": why}
 
     def _grade_a(self, alert: dict[str, Any]) -> tuple[str, str]:
-        if ist_seconds_of_day(int(alert.get("ts", 0))) // 60 >= LATE_MIN:
+        minute = ist_seconds_of_day(int(alert.get("ts", 0))) // 60
+        if minute >= self.square_off_min:
+            return "low", (f"grade A plan touched its zone at or after the {_clock(self.square_off_min)} square-off: "
+                           f"the trade closes as it opens (all {SQUARE_OFF_ALERTS[0]} such alerts in the backtest "
+                           "made 0R)")
+        row = ((alert.get("costs") or {}).get("rows") or {}).get(self.instrument)
+        if row is not None and float(row["net_r"]) <= 0:
+            measured = self.instrument if self.instrument in COST_NEGATIVE_A else "futures"
+            mean, se, _ = COST_NEGATIVE_A[measured]
+            return "medium", (f"grade A plan touched its zone, but {self.instrument} costs exceed its edge here "
+                              f"(est. {float(row['net_r']):+.2f}R after costs; such alerts lost "
+                              f"{-mean:.2f}R ± {se:.2f} a trade after {measured} costs in the backtest)")
+        if minute >= LATE_MIN:
             return "high", ("grade A plan touched its zone after 15:00: such trades lasted a median "
                             "6 minutes before the square-off")
         option = alert.get("option") or {}
@@ -105,19 +135,15 @@ class Classifier:
             if iv is not None and float(iv) >= OPTION_IV_CEILING:
                 return "high", (f"grade A plan touched its zone, but its option's implied volatility is "
                                 f"{float(iv):.0f}% (in the replay, {OPTION_IV_CEILING:.0f}% and up broke even at best)")
-        row = ((alert.get("costs") or {}).get("rows") or {}).get(self.instrument)
         if row is None:
             return "high", (f"grade A plan touched its zone; {self.instrument} costs not priced "
                             "(they usually exceed the edge)")
-        net = float(row["net_r"])
+        net = float(row["net_r"])  # above zero: the rule above took the rest
         if net > CRITICAL_MARGIN_R:
             return "critical", (f"grade A plan touched its zone with a stop wide enough to cover {self.instrument} "
                                 f"costs (est. {net:+.2f}R after costs, unproven)")
-        if net > 0:
-            return "high", (f"grade A plan touched its zone; est. {net:+.2f}R after {self.instrument} costs is within "
-                            f"the margin of error (critical needs more than {CRITICAL_MARGIN_R:+.2f}R)")
-        return "high", (f"grade A plan touched its zone, but {self.instrument} costs exceed its edge here "
-                        f"(est. {net:+.2f}R after costs)")
+        return "high", (f"grade A plan touched its zone; est. {net:+.2f}R after {self.instrument} costs is within "
+                        f"the margin of error (critical needs more than {CRITICAL_MARGIN_R:+.2f}R)")
 
     def _rule(self, alert: dict[str, Any]) -> tuple[str, str]:
         kind = str(alert.get("kind", ""))
@@ -133,10 +159,15 @@ class Classifier:
                 return "low", PLAN_WHY[grade]
             return "low", "a zone the card is not trading"
         if kind == "zone_broken":
-            grade = self._planned.pop(str(alert.get("zone_id", "")), None)
-            if grade is not None:
-                tier = "high" if grade == "A" else "low"
-                return tier, f"the zone behind today's grade {grade} plan broke: that plan is stopped out"
+            planned = self._planned.pop(str(alert.get("zone_id", "")), None)
+            if planned is not None:
+                grade, touch_tier = planned
+                why = f"the zone behind today's grade {grade} plan broke: that plan is stopped out"
+                if grade != "A":
+                    return "low", why
+                if RANK.get(touch_tier, 0) < RANK["high"]:
+                    return "low", f"{why} (its touch was {touch_tier}, so this is not louder)"
+                return "high", why
             return "low", "a zone without a plan broke"
         if kind == "breakout":
             if index:
@@ -197,9 +228,12 @@ def parse_windows(value: Any) -> tuple[tuple[int, int, str], ...]:
     return tuple(out)
 
 
-def _hhmm(ts: int) -> str:
-    minute = ist_seconds_of_day(ts) // 60
+def _clock(minute: int) -> str:
     return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+def _hhmm(ts: int) -> str:
+    return _clock(ist_seconds_of_day(ts) // 60)
 
 
 def window_text(windows: tuple[tuple[int, int, str], ...]) -> list[str]:

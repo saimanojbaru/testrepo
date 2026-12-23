@@ -27,6 +27,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from .config import NSE_CLOSE_MIN
 from .costs import after_costs, stop_bps
 from .evaluate import EvalConfig
 from .evidence import EDGE_MARGIN_R, FITNESS_BADGE, PLAN_RR
@@ -121,9 +122,9 @@ def setup_class(grade: str | None) -> str:
 
 
 def tier_if_touched(instrument: str, symbol: str, ts: int, grade: str, option: dict[str, Any] | None,
-                    costs: dict[str, Any] | None) -> tuple[str, str]:
+                    costs: dict[str, Any] | None, close_min: int = NSE_CLOSE_MIN) -> tuple[str, str]:
     """The tier a touch at ``ts`` would get, from the classifier itself (a fresh one: nothing is remembered)."""
-    tagged = Classifier(instrument).tag({"kind": "zone_touched", "symbol": symbol, "ts": ts, "plan": "board",
+    tagged = Classifier(instrument, close_min).tag({"kind": "zone_touched", "symbol": symbol, "ts": ts, "plan": "board",
                                          "grade": grade, "option": option, "costs": costs})
     return str(tagged["tier"]), str(tagged["why"])
 
@@ -235,7 +236,8 @@ def setup_row(s: Setup, inp: BoardInputs) -> dict[str, Any]:
     next_close = inp.now - inp.now % 60 + 60  # a touch is seen when this minute's bar closes
     tier = why = None
     if s.grade == "A":
-        tier, why = tier_if_touched(inp.instrument, s.symbol, next_close, s.grade, option, costs_full)
+        tier, why = tier_if_touched(inp.instrument, s.symbol, next_close, s.grade, option, costs_full,
+                                   inp.close_min)
     on_expiry = expiry_day(option, inp.now)
     impact = plan_impact(s.symbol, s.entry, s.stop, s.target)
     where = ("Inside the zone: a touch is confirmed when a 1-minute bar closes in it" if s.state == "in_zone"

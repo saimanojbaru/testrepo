@@ -149,7 +149,7 @@ class Runtime:
         self.journal = journal
         self.instrument = "options"   # what the user trades the plans with: options, futures or cash
         self.trade_value = 500_000.0  # rupees per position, for the cash and futures cost estimates
-        self.classifier = Classifier(self.instrument)
+        self.classifier = Classifier(self.instrument, cfg.session_close_min)
         self.tracker = PlanTracker(journal, close_min=cfg.session_close_min)
         # The Board and the Research tab: today's plan rows in memory, the same-minute control on past sessions,
         # and (set by the controller) the index of past days. Fed after each decision; none feeds one.
@@ -174,7 +174,7 @@ class Runtime:
 
     def set_instrument(self, instrument: str, trade_value: float) -> None:
         self.instrument, self.trade_value = instrument, trade_value
-        self.classifier = Classifier(instrument)
+        self.classifier = Classifier(instrument, self.scanner.cfg.session_close_min)
 
     async def run(self) -> None:
         try:

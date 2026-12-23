@@ -66,6 +66,8 @@ was tested (*Every other alert, tested*; *Flow*; *Option levels, tested*). Ranke
 | 11 | **A late start loses the open.** The warm-up downloads about five sessions for every symbol; today 103 instruments took 38 to 70 s on a fast link | Start the app before 09:10 |
 | 12 | **Two different day changes on the phone** (found in 0.10.1 against NSE's record). Tiles measured from the last 1-minute close, the drivers card from the exchange's previous close: on 14 Dec at 15:29 NIFTY read −0.22% on its tile and −35.95 points (−0.14%) on the drivers card; NSE's own change was +0.04% | **Fixed in 0.10.1**: both use the exchange's figure |
 | 13 | **For four months the backtest's last minute is not ordinary trading.** From August to 4 December 2026 Upstox's archive ends each stock's day on NSE's closing-auction print | Measured: without it the held-out grade A is +0.119R instead of +0.121R (*Checked against NSE's own record*) |
+| 14 | **The phone buzzed for trades it had already priced as losing** (found in 0.10.2, replaying 23 Dec). The default level took every grade-A touch: the three in four whose own after-cost estimate was below zero, and touches after the 15:25 square-off. All four of 23 Dec's buzzes were one or the other | **Fixed in 0.10.2**: those are *medium* and *low*. About one grade-A buzz a day remains, at break-even after costs within the margin of error (*Why the grade-A alerts lost money*) |
+| 15 | **The edge is in the first minute.** Entered one minute after the alert, grade A made +0.090R before costs instead of +0.146R; three minutes late, +0.060R. A buzz read and acted on by hand gives up much of it | Not fixable by a rule: act inside the Board's one-minute window, or not at all |
 
 What did hold up: grade-A stock zones before costs (+0.146R ± 0.027, still negative after costs); index drivers (the
 members' points add up to the index's move: this morning −32.1 against −32.4 for NIFTY); and relative volume, which
@@ -212,6 +214,56 @@ high or low disagrees for no known reason.
   +0.009 to +0.008R, grade C from +0.032 to +0.027R. The published figures stand within their errors; only the
   2R-target run was repeated.
 
+## Why the grade-A alerts lost money (0.10.2)
+
+On 23 Dec 2026 the phone did not run. The session was replayed after the close on real 1-minute candles (104 symbols,
+375 minutes each, none missing) with 0.10.1, as a look-back: it is not part of the forward test.
+
+| | 0.10.1 | 0.10.2 |
+|---|---|---|
+| Phone buzzes, trading options (a replay has no option quotes) | **4**: JSWSTEEL 14:26, HAL 14:52, ANGELONE 15:27, VEDL 15:30 | **2**: JSWSTEEL, HAL |
+| The same, trading futures or cash | 4 | **0**: all four were below zero on the app's own after-cost estimate |
+
+The four grade-A plans: **JSWSTEEL** bear, 13.7 bp stop, stopped out in 3 minutes (−1R; its estimate after futures costs
+was −0.27R before it started); **HAL** bull, 21.3 bp stop, timed out at +0.49R (estimate −0.13R); **ANGELONE** at 15:27 and
+**VEDL** at 15:30, after the 15:25 square-off: no trade was possible, 0R. Grade A made −0.51R before costs over the four.
+Grade B made +3.5R over five plans and grade C +22.4R over 41: one day, against two years in which both made about
++0.04R before costs. No index sweep buzzed (all *low*); the 26 major ones went +11.8 bp their way over the next 30 minutes
+(naive SE 3.1): one day, against the two-year test that found no edge.
+
+**What was tested, on two years rather than the one day** (`scripts/factor_study.py`, grade A, R before costs / after a
+5.5 bp round trip, errors clustered by day; the samples as in *Re-measured for 0.8.0*):
+
+| Factor | Held-out stocks, design year | Same stocks, the year before | Verdict |
+|---|---|---|---|
+| Stop under 15 bp, against 50 bp and wider | +0.20 / −0.58, against +0.15 / +0.07 | +0.20 / −0.62, against +0.10 / +0.02 | The direction call is no worse with a tight stop; the costs are. Already in the app's estimate; now in the routing too |
+| Alert at or after 15:25 | 82 alerts: 0R before costs, −0.35R after | 70: 0R, −0.36R | Cannot be traded. Now *low* |
+| Entry one minute late (three samples pooled) | +0.146R → **+0.090R** (change −0.055 ± 0.009) | three minutes late: +0.060R | Real: the edge sits in the first minute. Not a rule: act inside the Board's one-minute window |
+| NIFTY's last 15 minutes, with the plan against it | +0.19 against +0.08 | +0.27 against +0.10 | Same sign in all three samples, about 1.9 SE pooled: short of what six tests at once need. Even *with* lost after costs (−0.06R in both years) |
+| NIFTY from the open, against → with (four bands) | +0.17, −0.10, +0.15, +0.17 | +0.09, −0.02, +0.18, +0.28 | No consistent order |
+| Stop in 1-minute ranges (ATR 14): <1, 1-2, 2-3, 3+ | +0.40, +0.03, +0.07, +0.16 | +0.24, +0.20, +0.22, +0.08 | No consistent order; nothing beyond the stop's width in bp |
+
+**What changed: the routing only.** A tier is not one of the rules that make an alert (zones, grade, plan, costs), so the
+forward test registered on 13 Dec continues unchanged and still scores every grade-A alert.
+
+1. A grade-A touch at or after the square-off (15:25; five minutes before a special session's own close) is **low**.
+2. A grade-A touch whose after-cost estimate for your instrument is zero or less is **medium**, below the phone's default
+   level. On the held-out stocks' two years these were 2,079 of 2,722 grade-A alerts with futures (2,003 with cash).
+   They made +0.15R before costs like the others, and lost **−0.30R ± 0.04** a trade after futures costs
+   (cash −0.25R ± 0.04). The alert says so.
+3. A grade-A plan's broken zone buzzes only if its touch did.
+
+Replayed over the same two years at the default level: from 5.4 grade-A buzzes a day to about one, and from −0.24R a
+buzz after futures costs to **+0.05R ± 0.05** (cash: −0.20R to +0.05R ± 0.05). That is break-even within the margin of
+error, not a proven profit. With options the rule needs the contract's live quote (a broker login); without one the
+option's costs are not priced and the touch stays *high*.
+
+**What did not change, and why.** No grade or plan rule. Of the factors, one was already in the app (costs), one cannot
+be a rule (a late entry), and the one with a consistent sign (NIFTY's last 15 minutes) is not strong enough after six
+tests. A grade or plan change would end the forward test ("If the rules that make an alert change (zones, grade, plan,
+costs), the test ends and a new one starts with a new registration") on evidence that does not meet its own bar. That
+is your call, not the app's.
+
 ## What you see
 
 **The top bar** shows the exchange time of the latest price and whether the market is open, the data source
@@ -355,7 +407,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.10.1. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.10.2. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for
@@ -1074,9 +1126,9 @@ Every alert gets a **tier** and a one-line reason, from fixed rules rather than 
 | Tier | What | Why it is there |
 |---|---|---|
 | **critical** | a grade-A plan touch before 15:00 whose own stop leaves an estimate above **+0.03R** after the costs of the instrument you trade (one standard error of the edge, never less than 0.03R); with options, a contract that is not thin and implied volatility under 25% | the only alert that might pay after costs (an estimate, unproven) |
-| **high** | other grade-A plan touches (the alert says how much the costs eat, or that the estimate is within the margin of error), grade-A touches on a thin option or at 25% IV and up, grade-A touches after 15:00, a stopped grade-A plan | something you would look at now |
-| **medium** | a PDH/PDL breakout on an index, or on a stock with 5%+ weight in an index | the index followed by 1-2 bp in the next 30 minutes in both years tested: not significant, far below option costs |
-| **low** | grade-B and C plan touches (about +0.04R before costs, far below any cost), zone events on indices, every sweep, changes of character, structure breaks, minor levels | tested: no edge (see *Every other alert, tested*); kept in the list |
+| **high** | other grade-A plan touches before the square-off: the estimate after costs is above zero but within the margin of error, or not priced (an option without a quote); a thin option or 25% IV and up; from 15:00 to 15:25; a stopped grade-A plan whose touch was high or critical | something you would look at now |
+| **medium** | a grade-A plan touch whose estimate after costs is zero or less (0.10.2); a PDH/PDL breakout on an index, or on a stock with 5%+ weight in an index | grade A: −0.30R a trade after futures costs over two years, the same edge before costs as the rest; breakouts: the index followed by 1-2 bp in the next 30 minutes in both years tested, not significant, far below option costs |
+| **low** | grade-A touches at or after the 15:25 square-off (no trade left: all 152 in the backtest made 0R); grade-B and C plan touches (about +0.04R before costs, far below any cost), zone events on indices, every sweep, changes of character, structure breaks, minor levels | tested: no edge (see *Every other alert, tested*); kept in the list |
 
 Until 0.9.0, index sweeps and breakouts were *high* and so buzzed at the default level. They were then tested (next
 section) and neither had an edge, and on a live open they used up the hourly cap in 15 minutes (*Live session,
@@ -1270,7 +1322,8 @@ obscan/
                      board.js (Board tab), review.js (Research tab),
                      settings.js, fx.js (tweens, FLIP), transport.js (HTTP/WebSocket or Android bridge)
 scripts/             evidence_v08.py (every measured number), flow_study.py (the active flag), vix_history.py
-                     live_day.py (replay a session), nse_check.py (the app's data against NSE's record)
+                     live_day.py (replay a session), nse_check.py (the app's data against NSE's record),
+                     factor_study.py (why the grade-A alerts lost money: 0.10.2)
 tests/               pytest suite; tests/ui/smoke.cjs: browser smoke test (desktop and phone)
 docs/                forward-test protocol, audit pack, screenshots
 android/             Kotlin shell: foreground service, WebView, broker login screen, Keystore vault

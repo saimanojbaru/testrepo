@@ -12,12 +12,19 @@ def costs(net):
 
 
 AFTER_3PM = 1_765_791_000  # 2025-12-15 15:00 IST
+SQUARE_OFF = AFTER_3PM + 25 * 60  # 15:25: the plan closes as it opens
 
 
 @pytest.mark.parametrize("a, tier", [
     (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10)), "critical"),   # covers its costs, with margin
     (alert(plan="p", grade="A", zone_id="z", costs=costs(0.01)), "high"),       # inside the margin of error
-    (alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)), "high"),       # costs eat the edge
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)), "medium"),     # costs eat the edge: lost 0.3R a trade
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.0)), "medium"),      # nothing left after costs
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2), ts=AFTER_3PM), "medium"),
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2),
+           option={"liquidity": "thin", "liquidity_why": "no two-sided quote"}), "medium"),
+    (alert(plan="p", grade="A", zone_id="z", ts=SQUARE_OFF - 60), "high"),     # 15:24, not priced: still tradeable
+    (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), ts=SQUARE_OFF), "low"),  # nothing left to trade
     (alert(plan="p", grade="A", zone_id="z"), "high"),                          # costs not priced
     (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), ts=AFTER_3PM), "high"),  # too late to work
     (alert(plan="p", grade="A", zone_id="z", costs=costs(0.10),
@@ -46,14 +53,17 @@ def test_tier_rules(a, tier):
 
 def test_only_grade_a_plans_buzz_at_the_default_level():
     """Every other alert kind was tested and none moved the price its way by more than a fraction of a round trip,
-    so at the default level (high) only grade-A plans reach the phone."""
+    so at the default level (high) only grade-A plans reach the phone: before the square-off, and not when the
+    app's own estimate says costs take the whole edge."""
     c = Classifier()
     others = [alert("sweep", symbol=s, severity=sev) for s in ("NIFTY", "SENSEX", "HDFCBANK", "IDEA")
               for sev in ("high", "info")]
     others += [alert(k, symbol=s) for k in ("breakout", "CHoCH", "BOS") for s in ("NIFTY", "HDFCBANK", "IDEA")]
     others += [alert(k, zone_id="z9") for k in ("zone_created", "zone_broken")] + [alert(plan="p", grade="B")]
     assert all(c.tag(a)["tier"] in ("low", "medium") for a in others)
-    assert c.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)))["tier"] == "high"
+    assert c.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(0.01)))["tier"] == "high"
+    assert c.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(-0.2)))["tier"] == "medium"
+    assert c.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), ts=SQUARE_OFF))["tier"] == "low"
 
 
 def test_each_tested_alert_says_what_the_test_found():
@@ -79,6 +89,44 @@ def test_a_broken_plan_zone_is_reported_as_stopped_out():
     assert broken["tier"] == "high" and "stopped out" in broken["why"]
     assert c.tag(alert("zone_broken", zone_id="z2"))["tier"] == "low"
     assert c.tag(alert("zone_broken", zone_id="z1"))["tier"] == "low"  # reported once
+
+
+def test_a_broken_zone_is_no_louder_than_its_plans_touch():
+    """A plan whose touch did not buzz (costs ate the edge, or it came at the square-off) does not buzz when it
+    is stopped out either: the user never heard of it."""
+    c = Classifier("futures")
+    c.tag(alert(plan="p", grade="A", zone_id="cheap", costs=costs(-0.2)))
+    c.tag(alert(plan="p", grade="A", zone_id="late", costs=costs(0.10), ts=SQUARE_OFF))
+    c.tag(alert(plan="p", grade="A", zone_id="loud", costs=costs(0.10)))
+    cheap, late = c.tag(alert("zone_broken", zone_id="cheap")), c.tag(alert("zone_broken", zone_id="late"))
+    assert cheap["tier"] == late["tier"] == "low"
+    assert "stopped out" in cheap["why"] and "its touch was medium" in cheap["why"]
+    assert "its touch was low" in late["why"]
+    assert c.tag(alert("zone_broken", zone_id="loud"))["tier"] == "high"
+
+
+def test_the_square_off_follows_the_session_close():
+    """A shortened session (a special session closing at 13:00) squares off five minutes before its own close, as
+    the backtest and the forward test close a plan."""
+    from obscan.evaluate import EvalConfig
+    noon = AFTER_3PM - 3 * 3600  # 12:00 IST
+    short = Classifier("futures", close_min=13 * 60)
+    assert short.square_off_min == 13 * 60 - EvalConfig().exit_before_close_min
+    before = short.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), ts=noon + 54 * 60))
+    assert before["tier"] == "critical"
+    late = short.tag(alert(plan="p", grade="A", zone_id="z", costs=costs(0.10), ts=noon + 55 * 60))
+    assert late["tier"] == "low" and "12:55 square-off" in late["why"] and "made 0R" in late["why"]
+    assert Classifier().square_off_min == 15 * 60 + 25
+
+
+def test_a_cost_negative_touch_says_what_such_alerts_lost():
+    from obscan.evidence import COST_NEGATIVE_A
+    for instrument, measured in (("futures", "futures"), ("cash", "cash"), ("options", "futures")):
+        why = Classifier(instrument).tag(alert(plan="p", grade="A", zone_id="z", costs={"rows": {instrument: {
+            "cost_r": 0.4, "net_r": -0.25}}}))["why"]
+        mean, se, _ = COST_NEGATIVE_A[measured]
+        assert f"{instrument} costs exceed its edge" in why and "est. -0.25R" in why
+        assert f"lost {-mean:.2f}R ± {se:.2f} a trade after {measured} costs" in why
 
 
 def test_heavyweight_threshold():
