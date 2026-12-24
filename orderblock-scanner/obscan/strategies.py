@@ -2,17 +2,29 @@
 the running result after costs, and a forward tally per strategy. Display and alerts only: nothing here places an
 order, and nothing here changes an alert, grade or plan of the zone setups, or their registered forward test.
 
-The rules are the research chat's (another Claude session, 24 Dec 2026, on NSE minute data 2022-26 after its own
-costs). This app has not re-run those backtests: it checks the rules live, as written below, and counts the results.
+The rules are the research chat's exact backtest rules (another Claude session, 24 Dec 2026, on NSE minute data
+2022-26 after its own costs). This app has not re-run those backtests: it checks the rules live, as written below,
+and counts the results.
 
-``gap_fade``      a stock whose pre-open auction price is 2% to 8% from yesterday's close (3% to 8% for a NIFTY 50
-                  member), the same way as NIFTY's opening gap, with no NSE filing from the company between 15:30 the
-                  session before and 09:00. Fade it at the auction price (buy a gap down, sell a gap up); exit 15:15.
-``results_short`` a stock that filed quarterly results between 15:30 the session before and 09:00, whose auction
-                  price is less than 2% from yesterday's close. Sell it at the auction price; exit 15:20 (the research
-                  chat held to the close, but an intraday short is squared off by about 15:20).
-``order_fade``    a stock whose open is more than 1 point (of %) above NIFTY's, after an order or contract win filed or
-                  reported between 15:30 the session before and 09:15. Sell it at 09:16; exit 10:00.
+Every gap is read from the last traded price at 15:29 the session before (the stock's and NIFTY's), not from the
+official close (the 15:00-15:30 average), as the research did. The app records those prices when it runs through
+15:29; the day after one it missed, the official close stands in, and that day's ideas are shown but not counted.
+
+``gap_fade``      a liquid stock whose auction price is 2% to 8% from its 15:29 price (3% to 8% for a NIFTY 50
+                  member), the same way as the market's gap (the median gap of the liquid stocks), with no NSE filing
+                  from the company (a fund's NAV aside) between 15:30 the session before and 09:07. Fade it at the
+                  auction price (buy a gap down, sell a gap up); exit at the 15:00-15:30 VWAP. The day's 5 largest gaps.
+``results_short`` a liquid stock that filed "Financial Result Updates" or "Integrated Filing- Financial" with NSE
+                  between 15:30 the session before and 09:07, whose auction price is less than 2% from its 15:29 price.
+                  Sell it at the auction price; buy back at the 15:00-15:30 VWAP. The day's 5 most traded.
+``order_fade``    a stock whose move to the 09:16 close differs from NIFTY's by more than 1 point (of %), either way,
+                  after an NSE filing under "Bagging/Receiving of orders/contracts" between 15:30 the session before
+                  and 09:15. Fade the move at the 09:16 close; exit at the 09:46 close. A win only reported in
+                  headlines is shown apart and not counted.
+
+Liquid here: priced at least Rs 50 at 15:29, with at least Rs 50 crore traded the session before when the app saw it,
+and no split or bonus entered for the day in Settings. The research asked for a 20-day median of Rs 50 crore and 60
+days listed; the app prices the F&O stocks (all long listed and far above that) and the extra ones named in Settings.
 
 The auction price can only be had by an order placed while the exchange takes pre-open orders (09:00 to 09:07): a
 signal counts as reachable ("early") only when the app saw it on the indicative price before 09:07. Signals are
@@ -22,6 +34,8 @@ still kept when seen later, at the auction price, as the rule was tested; the ta
 from __future__ import annotations
 
 import math
+import re
+import statistics
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -38,12 +52,24 @@ GAP_MIN_PCT, GAP_MAX_PCT, LARGE_GAP_MIN_PCT = 2.0, 8.0, 3.0
 RESULTS_GAP_MAX_PCT = 2.0
 ORDER_AHEAD_PCT = 1.0
 BAD_PRINT_PCT = 20.0               # past NSE's widest price band: a bad print, not a gap
+TOP_N = 5                          # the research traded the day's 5 largest gaps, and the 5 most traded results stocks
+MIN_PRICE = 50.0                   # rupees at 15:29: the research's liquid stocks
+MIN_VALUE_CR = 50.0                # rupees crore traded (the research: a 20-day median; here the session before)
+MIN_MARKET_STOCKS = 20             # the market's gap is a median of at least this many liquid stocks
 ALERT_FROM_MIN = PRE_OPEN_MIN + 2   # 09:02: the first two minutes' indicative prices swing on few orders
 LOCK_MIN = AUCTION_MIN + 1          # 09:09: the auction's prices are out
-LOCK_LATEST_MIN = NSE_OPEN_MIN + 5  # without NIFTY's open by 09:20, decide with what there is
-ORDER_ENTRY_MIN = NSE_OPEN_MIN + 1  # 09:16
+LOCK_LATEST_MIN = NSE_OPEN_MIN + 5  # without the market's open by 09:20, decide with what there is
+ORDER_BAR_MIN = NSE_OPEN_MIN + 1    # 09:16: the order fade is read and entered at this minute's close
+ORDER_ENTRY_MIN = ORDER_BAR_MIN + 1  # 09:17: when the 09:16 close is known
+ORDER_EXIT_MIN = ORDER_BAR_MIN + 31  # 09:47: when the 09:46 close is known
+VWAP_FROM_MIN = 15 * 60             # the auction rules exit at the 15:00-15:30 VWAP
 MIN_INDEX_COVER = 0.6               # NIFTY's gap from its members needs this much of its weight priced
-FILINGS_TO = {"gap_fade": PRE_OPEN_MIN, "results_short": PRE_OPEN_MIN, "order_fade": NSE_OPEN_MIN}
+FILINGS_TO = {"gap_fade": ORDERS_SHUT_MIN, "results_short": ORDERS_SHUT_MIN, "order_fade": NSE_OPEN_MIN}
+NAV_FILING = re.compile(r"\bNAV\b|net asset value", re.IGNORECASE)
+RESULTS_FILING = re.compile(r"financial results? updates?|integrated filing\W*financial", re.IGNORECASE)
+ORDER_FILING = re.compile(r"bagging\W*receiving of orders?", re.IGNORECASE)
+RANK_WORD = {"gap_fade": "largest gaps", "results_short": "most traded (rupees the session before)"}
+EXIT_NOTE = {"minutes": "the feed sent no traded volume: exited at the average of the minutes' prices, 15:00-15:30"}
 # Exchange holidays on fixed dates (Republic Day, Ambedkar Jayanti, Maharashtra Day, Independence Day, Gandhi
 # Jayanti, Christmas). Festival holidays move every year and are not known here.
 FIXED_HOLIDAYS = frozenset({(1, 26), (4, 14), (5, 1), (8, 15), (10, 2), (12, 25)})
@@ -60,26 +86,34 @@ class Rule:
     name: str
     plain: str          # the rule in plain words
     entry: str          # where it is entered
-    exit_min: int       # minute of the day (Indian time) it is exited
+    exit: str           # where it is exited
+    exit_min: int       # minute of the day (Indian time) the exit is known, and taken
+    vwap: bool          # exited at the 15:00-15:30 volume-weighted average price
     claim: str          # what the research chat measured, in its words
 
 
 RULES: dict[str, Rule] = {r.key: r for r in (
     Rule("gap_fade", "Auction gap fade",
-         "A stock opens 2-8% away from yesterday's close (3-8% for a NIFTY 50 stock), the same way as NIFTY, with no "
-         "NSE filing from the company overnight. Bet on part of the gap closing: buy a gap down, sell a gap up.",
-         "the pre-open auction price (an order placed 09:00-09:07)", 15 * 60 + 15,
-         "+47 bps a trade after costs in 2022-24, +55 in 2025-26; entering at 09:15 instead lost most of it"),
+         "A liquid stock opens 2-8% away from its last price at 15:29 the session before (3-8% for a NIFTY 50 "
+         "stock), the same way as the market (the median stock's gap), with no NSE filing from the company "
+         "overnight. Bet on part of the gap closing: buy a gap down, sell a gap up. The day's 5 largest gaps only.",
+         "the pre-open auction price (an order placed 09:00-09:07)", "the 15:00-15:30 VWAP", NSE_CLOSE_MIN, True,
+         "+52.6 bps a trade after costs over 1,991 trades in 2022-24 and +51.4 over 1,241 in 2025-26; entering at "
+         "09:15 instead of the auction lost most of it"),
     Rule("results_short", "Results-day short",
-         "A stock filed its quarterly results overnight and opens less than 2% from yesterday's close. Sell it at "
-         "the open and buy back before the close.",
-         "the pre-open auction price (an order placed 09:00-09:07)", 15 * 60 + 20,
-         "+45 bps a trade after costs in 2024, +56 in 2025-26; needs an intraday short or the stock future"),
+         "A liquid stock filed its results with NSE overnight (Financial Result Updates or Integrated Filing- "
+         "Financial) and opens less than 2% from its last price at 15:29 the session before. Sell it at the open and "
+         "buy it back over the last half hour. The day's 5 most traded only.",
+         "the pre-open auction price (an order placed 09:00-09:07)", "the 15:00-15:30 VWAP", NSE_CLOSE_MIN, True,
+         "+44.4 bps a trade after costs over 316 trades in 2024 and +56.3 over 732 in 2025-26; needs an intraday "
+         "short or the stock future"),
     Rule("order_fade", "Order-win fade",
-         "A stock opens more than 1% ahead of NIFTY after an order or contract win filed or reported overnight. Sell "
-         "the jump at 09:16 and buy back about 45 minutes later.",
-         "the price at 09:16", 10 * 60,
-         "+31 to +46 bps a trade after costs over 51 trades"),
+         "A stock filed an order or contract win with NSE overnight (Bagging/Receiving of orders/contracts) and by "
+         "the 09:16 close has moved more than 1 point (of %) more than NIFTY, either way. Fade the move at the 09:16 "
+         "close and close it at the 09:46 close.",
+         "the 09:16 close", "the 09:46 close", ORDER_EXIT_MIN, False,
+         "+31 to +46 bps a trade after costs over 51 trades since Feb 2024, with no separate test period; entering "
+         "at 09:20 and leaving at 10:20 also held"),
 )}
 
 
@@ -115,21 +149,47 @@ class Quotes(Protocol):
     """The prices the rules read (``BookQuotes`` serves them from the feed's price book)."""
 
     def stocks(self) -> Iterable[str]: ...
-    def prev_close(self, symbol: str) -> float | None: ...
+    def prev_close(self, symbol: str) -> float | None: ...  # the gap's base: the 15:29 price, else the official close
+    def ref_1529(self, symbol: str) -> bool: ...  # whether ``prev_close`` is the last traded price at 15:29
+    def value_cr(self, symbol: str) -> float | None: ...  # rupees crore traded the session before, when seen
     def indicative(self, symbol: str, now: int) -> float | None: ...
     def opening(self, symbol: str, now: int) -> float | None: ...
     def at(self, symbol: str, ts: int) -> float | None: ...
+    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CloseRefs:
+    """A session's last traded price before 15:30 for each stock the feed priced (the research's base for the next
+    session's gaps), and the rupees crore each had traded by then."""
+
+    day: int
+    prices: dict[str, float]
+    values: dict[str, float]
 
 
 class BookQuotes:
-    def __init__(self, book: PriceBook) -> None:
+    """The feed's price book, with the session before's 15:29 prices (``refs``) as the gaps' base where the app
+    recorded them; ``skip`` leaves out stocks with a split or bonus today."""
+
+    def __init__(self, book: PriceBook, refs: CloseRefs | None = None, skip: Iterable[str] = ()) -> None:
         self.book = book
+        self.refs = refs
+        self.skip = frozenset(skip)
 
     def stocks(self) -> list[str]:
-        return [s for s in self.book.last if not is_index(s) and s != VIX.symbol]
+        return [s for s in self.book.last if not is_index(s) and s != VIX.symbol and s not in self.skip]
 
     def prev_close(self, symbol: str) -> float | None:
+        if self.refs is not None and symbol in self.refs.prices:
+            return self.refs.prices[symbol]
         return self.book.prev.get(symbol)
+
+    def ref_1529(self, symbol: str) -> bool:
+        return self.refs is not None and symbol in self.refs.prices
+
+    def value_cr(self, symbol: str) -> float | None:
+        return self.refs.values.get(symbol) if self.refs is not None else None
 
     def indicative(self, symbol: str, now: int) -> float | None:
         seen = self.book.indicative(symbol)
@@ -142,6 +202,9 @@ class BookQuotes:
     def at(self, symbol: str, ts: int) -> float | None:
         return self.book.at(symbol, ts)
 
+    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None:
+        return self.book.vwap(symbol, start, end)
+
 
 @dataclass(frozen=True, slots=True)
 class Signal:
@@ -149,9 +212,9 @@ class Signal:
     symbol: str
     day: int
     side: int                    # +1 buy, -1 sell
-    gap_pct: float               # the stock's gap from yesterday's close, %, at the last check
+    gap_pct: float               # the stock's gap from its 15:29 price the session before, %, at the last check
     nifty_pct: float | None      # NIFTY's, %
-    prev_close: float
+    prev_close: float            # the gap's base: that 15:29 price (or the official close, when not recorded)
     ref: float                   # the price the gap was read from: indicative, or the auction's
     filings: tuple[Filing, ...]  # behind a results short or an order fade
     checked: bool                # every check the rule needs could be made (the filing record covered the night)
@@ -166,6 +229,8 @@ class Signal:
     exit_ts: int | None = None
     cost_bps: float = 0.0
     note: str = ""
+    market_pct: float | None = None  # the market's gap (the median liquid stock's), %, which a gap fade must follow
+    base_1529: bool = True       # prev_close is the 15:29 price the research used (else the official close)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -190,10 +255,10 @@ def prev_session_close(day: int) -> int:
     return day_start_utc(before) + NSE_CLOSE_MIN * 60
 
 
-def gap_side(gap: float, nifty: float | None, large: bool) -> int | None:
-    """The gap fade's side, or None: 2-8% (3-8% large), the same way as a NIFTY gap that is not flat."""
+def gap_side(gap: float, market: float | None, large: bool) -> int | None:
+    """The gap fade's side, or None: 2-8% (3-8% large), the same way as a market gap that is not flat."""
     low = LARGE_GAP_MIN_PCT if large else GAP_MIN_PCT
-    if nifty is None or nifty == 0 or not low <= abs(gap) <= GAP_MAX_PCT or (gap > 0) != (nifty > 0):
+    if market is None or market == 0 or not low <= abs(gap) <= GAP_MAX_PCT or (gap > 0) != (market > 0):
         return None
     return -1 if gap > 0 else 1
 
@@ -233,6 +298,20 @@ def index_gap(quotes: Quotes, price: Callable[[str], float | None],
     return round(total / covered, 2), "members"
 
 
+def market_gap(quotes: Quotes, price: Callable[[str], float | None], symbols: Iterable[str],
+               least: int = MIN_MARKET_STOCKS) -> tuple[float | None, int]:
+    """The market's gap: the median gap of ``symbols`` (the liquid stocks) at ``price``, and how many were priced;
+    None while fewer than ``least`` are."""
+    gaps = [g for s in symbols if (g := gap_of(quotes, s, price(s))) is not None]
+    if not gaps or len(gaps) < least:
+        return None, len(gaps)
+    return round(statistics.median(gaps), 2), len(gaps)
+
+
+def joined(*notes: str) -> str:
+    return "; ".join(n for n in notes if n)
+
+
 def coverage_gap(covered: tuple[int, int] | None, start: int, end: int) -> str:
     """Why the NSE filing record cannot vouch for the night from ``start`` to ``end``."""
     if covered is None:
@@ -259,16 +338,19 @@ class StrategyBook:
     seen after that, "entered" and "dropped" a pre-open candidate at the auction's price, "closed" at its exit,
     "missed" when the app had no price to enter or exit with."""
 
-    def __init__(self, cost_bps: Callable[[float], float], weights: dict[str, float] | None = None) -> None:
+    def __init__(self, cost_bps: Callable[[float], float], weights: dict[str, float] | None = None,
+                 min_market: int = MIN_MARKET_STOCKS) -> None:
         self.cost_bps = cost_bps
         self.weights = WEIGHTS if weights is None else weights
         self.large = frozenset(self.weights)
+        self.min_market = min_market
         self.day: int | None = None
         self.signals: dict[tuple[str, str], Signal] = {}
         self.locked = False         # the auction rules were decided on the day's opening prices
-        self.orders_done = False    # the order fade's candidates are final for the day
+        self.orders_done = False    # the order fade was read at the 09:16 close
         self.preopen_seen = False   # the feed sent pre-open (indicative) prices today
         self.nifty: tuple[float | None, str | None] = (None, None)  # NIFTY's gap and where it came from
+        self.market: tuple[float | None, int] = (None, 0)  # the median liquid stock's gap, and how many were priced
         self.events: list[tuple[str, Signal]] = []
 
     # ----- the day ------------------------------------------------------------------------------------------
@@ -283,10 +365,8 @@ class StrategyBook:
             self._pre_open(now, quotes, filings)
         if not self.locked and LOCK_MIN <= minute < NSE_CLOSE_MIN and self._auction_out(quotes, now, minute):
             self._lock(now, quotes, filings)
-        if self.locked and not self.orders_done:
-            self._read_orders(now, quotes, filings)
-        if minute >= ORDER_ENTRY_MIN:
-            self._enter_orders(quotes)
+        if not self.orders_done and ORDER_ENTRY_MIN <= minute < NSE_CLOSE_MIN:
+            self._orders(now, quotes, filings)
         self._exits(now, quotes)
         return self.events
 
@@ -294,102 +374,164 @@ class StrategyBook:
         if self.day is not None:  # a day the app left before its exits: take them now, or count them missed
             self._exits(day_start_utc(self.day) + 86_400, quotes)
         self.day, self.signals, self.locked, self.orders_done = day, {}, False, False
-        self.preopen_seen, self.nifty = False, (None, None)
+        self.preopen_seen, self.nifty, self.market = False, (None, None), (None, 0)
 
-    def window(self, rule: str) -> tuple[int, int]:
+    def window(self, rule: str, now: int | None = None) -> tuple[int, int]:
+        """The night a rule reads filings over: 15:30 the session before to its cut-off (or ``now``, if earlier)."""
         assert self.day is not None
-        return prev_session_close(self.day), day_start_utc(self.day) + FILINGS_TO[rule] * 60
+        end = day_start_utc(self.day) + FILINGS_TO[rule] * 60
+        return prev_session_close(self.day), end if now is None else min(end, now)
 
     def _auction_out(self, quotes: Quotes, now: int, minute: int) -> bool:
-        return (minute >= LOCK_LATEST_MIN or quotes.opening(INDEX, now) is not None
-                or index_gap(quotes, lambda s: quotes.opening(s, now), self.weights)[0] is not None)
+        def price(s: str) -> float | None:
+            return quotes.opening(s, now)
+
+        return (minute >= LOCK_LATEST_MIN or price(INDEX) is not None
+                or self._market(quotes, price)[0] is not None
+                or index_gap(quotes, price, self.weights)[0] is not None)
+
+    def liquid(self, quotes: Quotes) -> list[str]:
+        """The stocks the auction rules read: priced at least Rs 50 at 15:29, and at least Rs 50 crore traded the
+        session before when the app saw it."""
+        out = []
+        for symbol in quotes.stocks():
+            base, value = quotes.prev_close(symbol), quotes.value_cr(symbol)
+            if base is not None and base >= MIN_PRICE and (value is None or value >= MIN_VALUE_CR):
+                out.append(symbol)
+        return out
+
+    def _market(self, quotes: Quotes, price: Callable[[str], float | None]) -> tuple[float | None, int]:
+        return market_gap(quotes, price, self.liquid(quotes), self.min_market)
+
+    @staticmethod
+    def _base_note(quotes: Quotes, *symbols: str) -> str:
+        """Why a gap is not read from the 15:29 price the research used ("" when it is)."""
+        missing = [s for s in symbols if quotes.prev_close(s) is not None and not quotes.ref_1529(s)]
+        if not missing:
+            return ""
+        return (f"no 15:29 price recorded the session before for {', '.join(missing)} (the app was not running "
+                "then): the gap is from the official close, which the research did not use")
+
+    def _rank(self, quotes: Quotes, sig: Signal) -> float:
+        if sig.rule == "gap_fade":
+            return abs(sig.gap_pct)
+        return quotes.value_cr(sig.symbol) or 0.0
 
     # ----- the auction rules: gap fade and results short ----------------------------------------------------------
     def _pre_open(self, now: int, quotes: Quotes, filings: Filings | None) -> None:
         minute = ist_seconds_of_day(now) // 60
-        self.nifty = index_gap(quotes, lambda s: quotes.indicative(s, now), self.weights)
+
+        def price(s: str) -> float | None:
+            return quotes.indicative(s, now)
+
+        self.nifty = index_gap(quotes, price, self.weights)
+        self.market = self._market(quotes, price)
         early = minute < ORDERS_SHUT_MIN
+        liquid = set(self.liquid(quotes))
         for symbol in quotes.stocks():
-            price = quotes.indicative(symbol, now)
-            gap = gap_of(quotes, symbol, price)
-            if gap is None or price is None:
+            seen = price(symbol)
+            gap = gap_of(quotes, symbol, seen)
+            if gap is None or seen is None:
                 continue
             self.preopen_seen = True
+            if symbol not in liquid:
+                continue
             for rule in AUCTION_RULES:
-                self._pre_open_rule(rule, symbol, price, gap, now, early, filings, quotes.prev_close(symbol) or 0.0)
-        if minute >= ALERT_FROM_MIN:
-            for sig in list(self.signals.values()):
-                if sig.state == WATCH and not sig.alerted:
-                    self._emit("new" if sig.early and early else "late", replace(sig, alerted=True))
+                self._pre_open_rule(rule, symbol, seen, gap, now, early, quotes, filings)
+        if minute >= ALERT_FROM_MIN:  # a buzz for each rule's 5 best ideas so far, once each
+            for rule in AUCTION_RULES:
+                ideas = sorted((s for s in self.signals.values() if s.rule == rule and s.state == WATCH),
+                               key=lambda s: -self._rank(quotes, s))
+                for sig in ideas[:TOP_N]:
+                    if not sig.alerted:
+                        self._emit("new" if sig.early and early else "late", replace(sig, alerted=True))
 
     def _pre_open_rule(self, rule: str, symbol: str, price: float, gap: float, now: int, early: bool,
-                       filings: Filings | None, prev_close: float) -> None:
+                       quotes: Quotes, filings: Filings | None) -> None:
         key = (rule, symbol)
         old = self.signals.get(key)
-        found = self._auction_rule(rule, symbol, gap, self.nifty[0], filings)
+        found = self._auction_rule(rule, symbol, gap, now, quotes, filings)
         if found is None:
             if old is not None and old.state == WATCH:
-                self.signals[key] = replace(old, state=DROPPED, gap_pct=gap, nifty_pct=self.nifty[0], ref=price,
+                self.signals[key] = replace(old, state=DROPPED, gap_pct=gap, nifty_pct=self.nifty[0],
+                                            market_pct=self.market[0], ref=price,
                                             note=f"indicative gap {gap:+.1f}%: outside the rule for now")
             return
         side, filed, checked, note = found
         if old is None:
-            self.signals[key] = Signal(rule, symbol, self.day or ist_day(now), side, gap, self.nifty[0], prev_close,
-                                       price, filed, checked, note, now, early)
+            self.signals[key] = Signal(rule, symbol, self.day or ist_day(now), side, gap, self.nifty[0],
+                                       quotes.prev_close(symbol) or 0.0, price, filed, checked, note, now, early,
+                                       market_pct=self.market[0], base_1529=quotes.ref_1529(symbol))
         else:
-            self.signals[key] = replace(old, state=WATCH, side=side, gap_pct=gap, nifty_pct=self.nifty[0], ref=price,
-                                        filings=filed, checked=checked, check_note=note, note="")
+            self.signals[key] = replace(old, state=WATCH, side=side, gap_pct=gap, nifty_pct=self.nifty[0],
+                                        market_pct=self.market[0], ref=price, filings=filed, checked=checked,
+                                        check_note=note, note="")
 
-    def _auction_rule(self, rule: str, symbol: str, gap: float, nifty: float | None,
+    def _auction_rule(self, rule: str, symbol: str, gap: float, now: int, quotes: Quotes,
                       filings: Filings | None) -> tuple[int, tuple[Filing, ...], bool, str] | None:
         """(side, the filings behind it, whether every check could be made, why not) when the rule holds."""
-        start, end = self.window(rule)
+        start, end = self.window(rule, now)
+        base = self._base_note(quotes, symbol)
         if rule == "gap_fade":
-            side = gap_side(gap, nifty, symbol in self.large)
+            side = gap_side(gap, self.market[0], symbol in self.large)
             if side is None:
                 return None
             if filings is None:
-                return side, (), False, "news is off: the app could not check for overnight filings"
-            if any(f.filing for f in filings.of(symbol, start, end)):
+                return side, (), False, joined("news is off: the app could not check for overnight filings", base)
+            if any(f.filing and not NAV_FILING.search(f.subject) for f in filings.of(symbol, start, end)):
                 return None
             if not filings.complete(start, end):
-                return side, (), False, coverage_gap(filings.covered, start, end)
-            return side, (), True, ""
+                return side, (), False, joined(coverage_gap(filings.covered, start, end), base)
+            return side, (), not base, base
         if abs(gap) >= RESULTS_GAP_MAX_PCT or filings is None:
             return None
-        found = tuple(f for f in filings.of(symbol, start, end) if f.filing and f.kind == "results")
-        return (-1, found, True, "") if found else None
+        found = tuple(f for f in filings.of(symbol, start, end) if f.filing and RESULTS_FILING.search(f.subject))
+        return (-1, found, not base, base) if found else None
 
     def _lock(self, now: int, quotes: Quotes, filings: Filings | None) -> None:
-        """Once the auction's prices are out, the rules are decided on them and the paper trades entered."""
+        """Once the auction's prices are out, the rules are decided on them and the day's best 5 of each entered."""
         assert self.day is not None
         self.locked = True
-        self.nifty = index_gap(quotes, lambda s: quotes.opening(s, now), self.weights)
-        entry_ts = day_start_utc(self.day) + AUCTION_MIN * 60
+
+        def price(s: str) -> float | None:
+            return quotes.opening(s, now)
+
+        self.nifty = index_gap(quotes, price, self.weights)
+        self.market = self._market(quotes, price)
         for key, sig in list(self.signals.items()):  # pre-open candidates that never reached a price
-            if sig.state in (WATCH, DROPPED) and quotes.opening(sig.symbol, now) is None:
+            if sig.state in (WATCH, DROPPED) and price(sig.symbol) is None:
                 self._settle(key, sig, "no auction price seen")
-        for symbol in quotes.stocks():
-            price = quotes.opening(symbol, now)
-            gap = gap_of(quotes, symbol, price)
-            if gap is None or price is None:
+        held: dict[str, list[Signal]] = {rule: [] for rule in AUCTION_RULES}
+        for symbol in self.liquid(quotes):
+            opened = price(symbol)
+            gap = gap_of(quotes, symbol, opened)
+            if gap is None or opened is None:
                 continue
             for rule in AUCTION_RULES:
                 key = (rule, symbol)
                 old = self.signals.get(key)
-                found = self._auction_rule(rule, symbol, gap, self.nifty[0], filings)
+                found = self._auction_rule(rule, symbol, gap, now, quotes, filings)
                 if found is None:
                     if old is not None:
                         self._settle(key, old, f"auction gap {gap:+.1f}%: outside the rule, not traded")
                     continue
                 side, filed, checked, note = found
                 base = old if old is not None else Signal(rule, symbol, self.day, side, gap, self.nifty[0],
-                                                          quotes.prev_close(symbol) or 0.0, price, filed, checked,
-                                                          note, now, False)
-                sig = replace(base, side=side, gap_pct=gap, nifty_pct=self.nifty[0], ref=price, filings=filed,
-                              checked=checked, check_note=note, state=OPEN, entry=price, entry_ts=entry_ts,
-                              cost_bps=self.cost_bps(price), note="", alerted=True)
-                self._emit("entered" if old is not None and old.alerted else "late", sig)
+                                                          quotes.prev_close(symbol) or 0.0, opened, filed, checked,
+                                                          note, now, False, base_1529=quotes.ref_1529(symbol))
+                held[rule].append(replace(base, side=side, gap_pct=gap, nifty_pct=self.nifty[0],
+                                          market_pct=self.market[0], ref=opened, filings=filed, checked=checked,
+                                          check_note=note))
+        entry_ts = day_start_utc(self.day) + AUCTION_MIN * 60
+        for rule, sigs in held.items():
+            sigs.sort(key=lambda s: -self._rank(quotes, s))
+            for n, sig in enumerate(sigs):
+                if n >= TOP_N:
+                    self._settle(sig.key, sig, f"not among the day's {TOP_N} {RANK_WORD[rule]}: not traded")
+                    continue
+                self._emit("entered" if sig.alerted else "late",
+                           replace(sig, state=OPEN, entry=sig.ref, entry_ts=entry_ts, cost_bps=self.cost_bps(sig.ref),
+                                   note="", alerted=True))
 
     def _settle(self, key: tuple[str, str], sig: Signal, why: str) -> None:
         """A pre-open candidate the auction did not confirm: shown, never counted."""
@@ -400,54 +542,59 @@ class StrategyBook:
             self.signals[key] = dropped
 
     # ----- the order fade ---------------------------------------------------------------------------------------
-    def _read_orders(self, now: int, quotes: Quotes, filings: Filings | None) -> None:
-        """From the auction to 09:16: stocks that opened well ahead of NIFTY after an order win filed or reported."""
+    def _orders(self, now: int, quotes: Quotes, filings: Filings | None) -> None:
+        """At the 09:16 close: stocks that moved more than 1 point (of %) away from NIFTY, either way, after an order
+        win filed overnight (or only reported, shown apart). Entered at that close."""
         assert self.day is not None
-        early = ist_seconds_of_day(now) // 60 < ORDER_ENTRY_MIN
-        self.orders_done = not early
-        nifty = self.nifty[0]
+        self.orders_done = True
+        entry_ts = day_start_utc(self.day) + ORDER_ENTRY_MIN * 60
+
+        def price(s: str) -> float | None:
+            return quotes.at(s, entry_ts - 1)
+
+        nifty = index_gap(quotes, price, self.weights)[0]
         if filings is None or nifty is None:
             return
-        start, end = self.window("order_fade")
+        start, end = self.window("order_fade", now)
+        early = ist_seconds_of_day(now) // 60 == ORDER_ENTRY_MIN
         for symbol in quotes.stocks():
-            if ("order_fade", symbol) in self.signals:
+            night = filings.of(symbol, start, end)
+            filed = tuple(f for f in night if f.filing and ORDER_FILING.search(f.subject))
+            heard = tuple(f for f in night if not f.filing and f.kind == "order")
+            at_close = price(symbol)
+            move = gap_of(quotes, symbol, at_close)
+            if not (filed or heard) or move is None or at_close is None or abs(move - nifty) <= ORDER_AHEAD_PCT:
                 continue
-            wins = tuple(f for f in filings.of(symbol, start, end) if f.kind == "order")
-            price = quotes.opening(symbol, now)
-            gap = gap_of(quotes, symbol, price)
-            if not wins or gap is None or price is None or gap - nifty <= ORDER_AHEAD_PCT:
-                continue
+            base = self._base_note(quotes, symbol, INDEX)
+            note = base if filed else joined("only reported in headlines, with no NSE order filing overnight: shown "
+                                             "apart, not counted", base)
             self._emit("new" if early else "late", Signal(
-                "order_fade", symbol, self.day, -1, gap, nifty, quotes.prev_close(symbol) or 0.0, price, wins, True,
-                "", now, early, alerted=True))
-
-    def _enter_orders(self, quotes: Quotes) -> None:
-        assert self.day is not None
-        entry_ts = day_start_utc(self.day) + ORDER_ENTRY_MIN * 60
-        for sig in list(self.signals.values()):
-            if sig.rule != "order_fade" or sig.state != WATCH:
-                continue
-            price = quotes.at(sig.symbol, entry_ts - 1)
-            if price is None:
-                self._emit("missed", replace(sig, state=MISSED, note="no price at 09:16 (the app was not running)"))
-                continue
-            self._emit("entered", replace(sig, state=OPEN, entry=price, entry_ts=entry_ts,
-                                          cost_bps=self.cost_bps(price)))
+                "order_fade", symbol, self.day, -1 if move > nifty else 1, move, nifty,
+                quotes.prev_close(symbol) or 0.0, at_close, filed or heard, not note, note, now, early, state=OPEN,
+                alerted=True, entry=at_close, entry_ts=entry_ts, cost_bps=self.cost_bps(at_close),
+                base_1529=quotes.ref_1529(symbol)))
 
     # ----- exits --------------------------------------------------------------------------------------------------
     def _exits(self, now: int, quotes: Quotes) -> None:
         for sig in list(self.signals.values()):
             if sig.state != OPEN:
                 continue
-            exit_ts = day_start_utc(sig.day) + RULES[sig.rule].exit_min * 60
+            rule = RULES[sig.rule]
+            exit_ts = day_start_utc(sig.day) + rule.exit_min * 60
             if now < exit_ts:
                 continue
-            price = quotes.at(sig.symbol, exit_ts - 1)
+            how = ""
+            if rule.vwap:
+                found = quotes.vwap(sig.symbol, day_start_utc(sig.day) + VWAP_FROM_MIN * 60, exit_ts)
+                price, how = found if found is not None else (None, "")
+            else:
+                price = quotes.at(sig.symbol, exit_ts - 1)
             if price is None:
                 self._emit("missed", replace(sig, state=MISSED,
-                                             note=f"no price at {hhmm(exit_ts)}: the app was not running then"))
+                                             note=f"no price for {rule.exit}: the app was not running then"))
                 continue
-            self._emit("closed", replace(sig, state=CLOSED, exit=price, exit_ts=exit_ts))
+            self._emit("closed", replace(sig, state=CLOSED, exit=round(price, 2), exit_ts=exit_ts,
+                                         note=EXIT_NOTE.get(how, "")))
 
     def _emit(self, kind: str, sig: Signal) -> None:
         self.signals[sig.key] = sig
@@ -466,7 +613,8 @@ def record(sig: Signal) -> dict[str, Any]:
             "nifty_pct": sig.nifty_pct, "entry": sig.entry, "entry_ts": sig.entry_ts, "exit": sig.exit,
             "exit_ts": sig.exit_ts, "cost_bps": round(sig.cost_bps, 1), "gross_bps": res[0] if res else None,
             "net_bps": res[1] if res else None, "checked": sig.checked, "early": sig.early, "seen": sig.seen,
-            "filings": [f.subject for f in sig.filings][:3]}
+            "filings": [f.subject for f in sig.filings][:3], "prev_close": sig.prev_close,
+            "base_1529": sig.base_1529, "market_pct": sig.market_pct, "check_note": sig.check_note}
 
 
 def tally(records: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:

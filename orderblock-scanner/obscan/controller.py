@@ -18,10 +18,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from .calendar import parse_events
+from .calendar import corporate_actions, parse_events
 from .chain import chain_view
 from .config import NSE_OPEN_MIN, ScannerConfig
-from .costs import after_costs, round_trip_bps
+from .costs import after_costs
 from .drivers import PriceBook
 from .evidence import GRADE_EDGE_R, evidence_payload
 from .factors import inventory_payload
@@ -57,7 +57,7 @@ from .settings import (
 )
 from .stocknames import FNO_NAMES
 from .strategies import BookQuotes, Filing, Filings, prev_session_close
-from .strategydesk import Context, StrategyDesk
+from .strategydesk import TRADE_VALUE, Context, StrategyDesk, paper_cost_bps
 from .telegram import TelegramBot, TelegramClient, detect_chats
 from .timeutil import day_start_utc, ist_day
 from .tradelog import TradeIndex
@@ -271,10 +271,11 @@ class Controller:
         if rt is None or rt.error is not None or rt.practice:
             return []  # no live prices: the practice feed has no pre-open, and its tab shows made-up rows
         now = rt.exchange_now()
-        events = self.strategies.step(now, BookQuotes(rt.prices), self._night_filings(now))
+        self.strategies.keep_refs(now, rt.prices)
+        events = self.strategies.step(now, self._strategy_quotes(rt, now), self._night_filings(now))
         if not events:
             return []
-        alerts = self.strategies.alerts(events, now, self._trade_value(), self._strategy_prefs.alerts)
+        alerts = self.strategies.alerts(events, now, TRADE_VALUE, self._strategy_prefs.alerts)
         for alert in alerts:
             self._deliver_strategy(alert)
         self.hub.broadcast({**self.strategies_message(), "alerts_sent": alerts})
@@ -290,11 +291,18 @@ class Controller:
                 log.exception("strategy alert sink failed")
 
     def _strategy_cost(self, price: float) -> float:
-        """Round-trip costs in bps for a paper trade: the stock future's when that is how you trade, else an intraday
-        cash trade's, at your trade value (Settings, How you trade)."""
+        """Round-trip costs in bps for a paper trade of Rs 2 lakh, as the research sized them: the stock future's
+        charges when that is how you trade (Settings, How you trade), else an intraday cash trade's, plus slippage."""
         rt = self.runtime
         instrument = rt.instrument if rt is not None else self.settings().notify.instrument
-        return round_trip_bps("futures" if instrument == "futures" else "cash", self._trade_value())
+        return paper_cost_bps(instrument)
+
+    def _strategy_quotes(self, rt: Runtime, now: int) -> BookQuotes:
+        """The feed's prices for the strategies, with the session before's 15:29 prices as the gaps' base, less the
+        stocks with a split, bonus or demerger entered for today in Settings."""
+        day = ist_day(now)
+        split = [s for s, ex in corporate_actions(rt.events, list(rt.prices.last), day).items() if ex == day]
+        return BookQuotes(rt.prices, self.strategies.refs_for(day), split)
 
     def _night_filings(self, now: int) -> Filings | None:
         """The night's exchange filings and order-win reports, from the live news record. None: news is off."""
@@ -327,10 +335,10 @@ class Controller:
         now = rt.exchange_now() if rt is not None else int(time.time())
         prefs = self._strategy_prefs
         news = "off" if self.news is None or self.news.mode != "live" else ("on" if self._nse_ticked else "no_nse")
-        quotes = BookQuotes(rt.prices) if live and rt is not None else None
+        quotes = self._strategy_quotes(rt, now) if live and rt is not None else None
         ctx = Context(feed=("sim" if rt.practice else rt.feed.name) if live and rt is not None else "none",
                       news=news, covered=self.news.coverage("nse") if news == "on" and self.news else None,
-                      trade_value=self._trade_value(),
+                      trade_value=TRADE_VALUE,
                       instrument="futures" if rt is not None and rt.instrument == "futures" else "cash",
                       universe=len(quotes.stocks()) if quotes is not None else 0, alerts=prefs.alerts)
         return {**self.strategies.message(now, quotes, ctx), "enabled": prefs.enabled}

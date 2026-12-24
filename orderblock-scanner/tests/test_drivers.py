@@ -228,7 +228,7 @@ def test_live_feeds_subscribe_members_lightly_and_skip_their_history() -> None:
     feed._on_open(sock)
     modes = [json.loads(m)["data"] for m, _ in sock.sent]
     assert modes == [{"mode": "full", "instrumentKeys": ["NSE_EQ|RELIANCE"]},
-                     {"mode": "ltpc", "instrumentKeys": ["NSE_EQ|HDFCBANK"]}]
+                     {"mode": "full", "instrumentKeys": ["NSE_EQ|HDFCBANK"]}]
 
     csv = b"instrument_token,exchange_token,tradingsymbol,name\n738561,1,RELIANCE,R\n341249,2,HDFCBANK,H\n"
     kfeed = kite.KiteFeed("k", "t", ["RELIANCE"], http=FakeHttp({"/instruments/NSE": csv,

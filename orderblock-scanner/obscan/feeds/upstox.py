@@ -196,8 +196,8 @@ class UpstoxFeed:
         main = self._main_keys()
         ws.send(subscribe_message(list(main.values())), opcode=OPCODE_BINARY)
         light = [k for s, k in self._keys.items() if s not in main]
-        if light:
-            ws.send(subscribe_message(light, mode="ltpc"), opcode=OPCODE_BINARY)
+        if light:  # full mode too: the Signals tab's VWAP exits need the traded value and volume, which ltpc lacks
+            ws.send(subscribe_message(light, mode="full"), opcode=OPCODE_BINARY)
 
     def _parse(self, frame: bytes) -> list[Tick]:
         by_key = {key: symbol for symbol, key in self._keys.items()}

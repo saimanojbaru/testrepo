@@ -29,7 +29,7 @@ function tradeHtml(r) {
   const entry = r.entry == null ? `<small>entry</small> ${r.state === "watch" ? "waiting" : "none"}`
     : `<small>entry</small> <b class="num">${px(r.entry)}</b> <small>at ${esc(r.entry_time)}</small>`;
   const now = r.state === "open" && r.price != null ? ` <small>· now</small> <b class="num">${px(r.price)}</b>` : "";
-  const exit = r.exit == null ? `<small>exit planned</small> <b class="num">${esc(r.planned_exit)}</b>`
+  const exit = r.exit == null ? `<small>exit planned at</small> <b>${esc(r.planned_exit)}</b>`
     : `<small>exit</small> <b class="num">${px(r.exit)}</b> <small>at ${esc(r.exit_time)}</small>`;
   return `<div class="sg-trade">${entry}${now}<span class="sg-sep"></span>${exit}</div>`;
 }
@@ -39,7 +39,8 @@ function resultHtml(r) {
   if (!res) return "";
   const live = res.live ? " so far" : "";
   return `<div class="sg-result"><b class="num ${tone(res.net_bps)}">${bps(res.net_bps)}</b>
-    <small>after costs${live} · ${rupee(res.rupees)} on your trade value · costs ${bps(r.cost_bps).replace("+", "")}</small>
+    <small>after costs${live} · ${rupee(res.rupees)} on the paper trade · costs ${bps(r.cost_bps).replace("+", "")}
+      a round trip</small>
   </div>`;
 }
 
@@ -58,8 +59,9 @@ function rowHtml(r) {
       <small class="sg-seen">seen ${esc(r.seen)}</small>
     </div>
     <div class="sg-why">${esc(r.why)}</div>
-    <div class="sg-gap num"><small>yesterday's close</small> ${px(r.prev_close)} <small>→ ${esc(r.seen)}</small>
-      ${px(r.ref)}</div>
+    <div class="sg-gap num"><small>${esc(r.base_word || "15:29 price")} the session before</small> ${px(r.prev_close)}
+      <small>→ ${esc(r.seen)}</small> ${px(r.ref)}${r.market_pct == null ? ""
+        : ` <small>· market ${pct(r.market_pct)}</small>`}</div>
     ${filingsHtml(r)}
     ${tradeHtml(r)}
     ${resultHtml(r)}
@@ -172,15 +174,21 @@ export class SignalsView {
     if (d.news && d.news.state !== "ok" && !d.sample) out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.news.note)}</span></div>`);
     if (!d.alerts) out.push(`<div class="notice">${icon("bell")}<span>Alerts for these ideas are off in Settings, Signals:
       the tab still fills in.</span></div>`);
+    if (d.refs && !d.refs.ok && !d.sample) out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.refs.note)}</span></div>`);
+    const gap = (g) => (g?.gap_pct == null ? "not known yet" : pct(g.gap_pct));
+    const m = d.market || {};
     const n = d.nifty || {};
-    const nifty = n.gap_pct == null ? "not known yet" : `${pct(n.gap_pct)} <small>(${esc(n.note)})</small>`;
-    const what = d.costs?.instrument === "futures" ? "a stock future" : "an intraday cash trade";
+    const c = d.costs || {};
+    const what = c.instrument === "futures" ? "stock future" : "intraday cash";
     out.push(`<div class="sg-facts">
-      <div><small>NIFTY's gap</small><b class="num ${tone(n.gap_pct)}">${nifty}</b></div>
-      <div><small>Stocks priced</small><b class="num">${esc(d.universe)}</b></div>
+      <div><small>Market gap</small><b class="num ${tone(m.gap_pct)}">${gap(m)}</b><small>${esc(m.note || "")}</small></div>
+      <div><small>NIFTY's gap</small><b class="num ${tone(n.gap_pct)}">${gap(n)}</b><small>${esc(n.note || "")}</small></div>
+      <div><small>15:29 prices</small><b>${d.sample ? "made up (practice)" : d.refs?.ok ? `kept for ${esc(d.refs.stocks)}`
+        : "not recorded"}</b><small>the gaps' base, the session before</small></div>
       <div><small>NSE filings</small><b>${d.sample ? "none (practice)" : d.news?.state === "ok" ? "read all night"
-        : "incomplete"}</b></div>
-      <div><small>Costs taken off</small><b>${what} of ${rupee(d.costs?.trade_value).replace("+", "")}</b></div>
+        : "incomplete"}</b><small>${esc(d.universe)} stocks priced</small></div>
+      <div class="wide"><small>Costs taken off</small><b class="num">${bps(c.round_trip_bps).replace("+", "")} a round
+        trip</b><small>${what}, ${rupee(c.trade_value).replace("+", "")} a trade (the research's size): ${esc(c.note || "")}</small></div>
     </div>`);
     if (d.news?.state === "ok") out.push(`<small class="note">${esc(d.news.note)}</small>`);
     return out.join("");
@@ -197,10 +205,11 @@ const SHELL = `
   <div class="block">
     <div class="block-head"><h2>Forward tally</h2><small>paper trades in this app, after costs</small></div>
     <div class="sg-tallies" data-k="tally"></div>
-    <small class="note">Counted: the night's NSE filings were read without a gap, so the rule could be checked. Entered
-      in time: the idea came while its entry was still open (before 09:07 for the auction, 09:16 for the order fade).
-      1 bps is 0.01% of the trade value: +50 bps on ₹5,00,000 is ₹2,500. A few trades say little: one trade can swing
-      by more than the whole edge, so judge each strategy only once it has dozens.</small>
+    <small class="note">Counted: the night's NSE filings were read without a gap and the gap was read from the 15:29
+      price the session before, as in the research. Entered in time: the idea came while its entry was still open
+      (by 09:07 for the auction; at 09:17 for the order fade, read on the 09:16 close). 1 bps is 0.01% of the trade
+      value: +50 bps on ₹2,00,000 is ₹1,000. A few trades say little: one trade can swing by more than the whole edge,
+      so judge each strategy only once it has dozens.</small>
   </div>
   <div class="block">
     <div class="block-head"><h2>Finished paper trades</h2><small>latest first</small></div>

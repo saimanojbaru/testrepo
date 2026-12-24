@@ -11,26 +11,30 @@ from pathlib import Path
 import pytest
 
 from obscan import strategydesk
+from obscan.calendar import parse_events
 from obscan.config import ScannerConfig
 from obscan.controller import Controller, strategy_universe
+from obscan.costs import charges
+from obscan.drivers import PriceBook
+from obscan.feeds.base import Tick
 from obscan.news import FILING, HEADLINE, NewsItem
 from obscan.newsimpact import order_winners
 from obscan.settings import MAX_STRATEGY_EXTRA, Settings, StrategySettings, apply_update, from_dict, public_view
 from obscan.stocknames import FNO_NAMES
-from obscan.strategies import CLOSED, DROPPED, MISSED, OPEN
-from obscan.strategydesk import Context, StrategyDesk, news_view, strategies_text
+from obscan.strategies import CLOSED, DROPPED, MISSED, OPEN, CloseRefs
+from obscan.strategydesk import Context, StrategyDesk, news_view, paper_cost_bps, strategies_text
 from obscan.telegram import TelegramBot, format_alert
 from tests.test_controller import sim_factory
 from tests.test_flow import _imports
 from tests.test_news import ALERT_ROOTS
 from tests.test_strategies import DAY, NIGHT, FakeQuotes, at, full_record
 
-CTX = Context(feed="upstox", news="on", covered=(NIGHT - 60, at(9, 0, 30)), trade_value=500_000.0,
+CTX = Context(feed="upstox", news="on", covered=(NIGHT - 60, at(9, 10)), trade_value=500_000.0,
               instrument="cash", universe=96, alerts=True)
 
 
 def desk(folder: Path | None) -> StrategyDesk:
-    return StrategyDesk(folder, lambda price: 10.0, weights={"ZZZ": 1.0})
+    return StrategyDesk(folder, lambda price: 10.0, weights={"ZZZ": 1.0}, min_market=1)
 
 
 def gap_day(d: StrategyDesk) -> tuple[FakeQuotes, list]:
@@ -56,7 +60,7 @@ def test_a_finished_paper_trade_is_saved_once_and_the_day_survives_a_restart(tmp
     sig = restarted.book.signals[("gap_fade", "AAA")]
     assert (sig.state, sig.entry, restarted.book.locked) == (OPEN, 96.0, True)
     q.path = {"AAA": lambda ts: 97.0}
-    (kind, closed), = restarted.step(at(15, 15), q, full_record())
+    (kind, closed), = restarted.step(at(15, 30), q, full_record())
     assert kind == "closed" and closed.state == CLOSED
     lines = (tmp_path / "trades.jsonl").read_text().splitlines()
     assert len(lines) == 1 and json.loads(lines[0])["net_bps"] == 94.2
@@ -108,6 +112,49 @@ def test_alerts_group_by_strategy_and_kind_and_only_a_new_idea_is_loud() -> None
     assert format_alert(alert).startswith("Auction gap fade: BUY AAA by 09:07\n")
 
 
+def test_the_1529_prices_are_kept_after_the_close_and_read_the_next_session(tmp_path) -> None:
+    pb, monday = PriceBook(), DAY - 1
+    pb.on_tick(Tick("AAA", at(15, 29, 10, day=monday), 101.0, cum_volume=6_000_000, atp=100.0))
+    d = desk(tmp_path)
+    assert not d.keep_refs(at(15, 29, 30, day=monday), pb)  # not before 15:30
+    assert d.keep_refs(at(15, 31, day=monday), pb) and not d.keep_refs(at(15, 40, day=monday), pb)  # once a day
+    saved = json.loads((tmp_path / "close1529.json").read_text())
+    assert (saved["day"], saved["prices"], saved["values"]) == (monday, {"AAA": 101.0}, {"AAA": 60.0})
+    later = desk(tmp_path)
+    later.load(at(8, 55))
+    refs = later.refs_for(DAY)
+    assert refs is not None and refs.prices == {"AAA": 101.0} and later.refs_for(DAY + 1) is None
+    assert later.message(at(9, 0), FakeQuotes({}), CTX)["refs"]["ok"]
+    (tmp_path / "close1529.json").write_text("{broken")
+    broken = desk(tmp_path)
+    broken.load(at(8, 55))
+    assert broken.refs is None
+    assert not desk(None).keep_refs(at(15, 31, day=monday), PriceBook())  # no stream at 15:29: nothing kept
+    unwritable = desk(tmp_path / "blocked")
+    (tmp_path / "blocked").write_text("a file, not a folder")
+    assert unwritable.keep_refs(at(15, 31, day=monday), pb) and unwritable.refs is not None
+
+
+def test_paper_costs_are_charges_plus_slippage_and_never_under_the_researchs_17_bps() -> None:
+    assert paper_cost_bps("cash") == 17.0 and paper_cost_bps("futures") == 17.0  # Rs 2 lakh: about 12 and 11
+    cash = charges("cash", 20_000.0, 20_000.0) / 20_000.0 * 1e4 + 6  # charges plus 3 bps slippage a side
+    assert cash == pytest.approx(16.6, abs=0.05) and paper_cost_bps("cash", 20_000.0) == 17.0  # the floor holds
+    futures = round(charges("futures", 20_000.0, 20_000.0) / 20_000.0 * 1e4 + 6, 1)
+    assert paper_cost_bps("futures", 20_000.0) == futures > 30  # a small futures trade pays more per rupee
+
+
+def test_the_controller_reads_gaps_from_the_kept_prices_and_leaves_out_todays_splits() -> None:
+    controller = Controller()
+    pb = PriceBook()
+    for symbol in ("AAA", "BBB"):
+        pb.on_tick(Tick(symbol, at(9, 1), 100.0, prev_close=99.0))
+    controller.strategies.refs = CloseRefs(DAY - 1, {"AAA": 101.0}, {})
+    rt = type("Rt", (), {"prices": pb, "events": parse_events("2026-12-29 BBB split 1:2")})()
+    q = controller._strategy_quotes(rt, at(9, 2))  # type: ignore[arg-type]
+    assert q.stocks() == ["AAA"] and q.prev_close("AAA") == 101.0 and q.ref_1529("AAA")
+    assert controller._strategy_quotes(rt, at(9, 2, day=DAY + 1)).stocks() == ["AAA", "BBB"]  # type: ignore
+
+
 # ----- the tab ---------------------------------------------------------------------------------------------------
 def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() -> None:
     d = desk(None)
@@ -120,11 +167,14 @@ def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() ->
     (row,) = msg["rows"]
     assert (row["symbol"], row["side"], row["state_word"], row["entry"], row["entry_time"]) == (
         "AAA", "Buy", "Paper trade open", 96.0, "09:08")
-    assert row["planned_exit"] == "15:15" and row["price"] == 98.0
+    assert row["planned_exit"] == "the 15:00-15:30 VWAP" and row["price"] == 98.0 and row["market_pct"] == -4.0
     assert row["result"]["live"] and row["result"]["net_bps"] == pytest.approx(198.3, abs=0.1)
     assert row["result"]["rupees"] == round(row["result"]["net_bps"] / 1e4 * 500_000)
-    assert [r["exit"] for r in msg["rules"]] == ["15:15", "15:20", "10:00"]
+    assert [r["exit"] for r in msg["rules"]] == ["the 15:00-15:30 VWAP"] * 2 + ["the 09:46 close"]
     assert msg["news"]["state"] == "ok" and msg["nifty"]["source"] == "index"
+    assert msg["market"] == {"gap_pct": -4.0, "stocks": 1, "note": "the median of 1 liquid stocks"}
+    assert not msg["refs"]["ok"] and "official close" in msg["refs"]["note"]
+    assert msg["costs"]["round_trip_bps"] == 17.0 and "never less than the research's 17 bps" in msg["costs"]["note"]
     assert d.message(at(11, 0, day=DAY + 1), q, CTX)["rows"] == []  # yesterday's rows go with the day
     none = d.message(at(11, 0), None, replace(CTX, feed="none"))
     assert "log in to Upstox or Kite" in none["phase"] and none["rows"][0]["price"] is None
@@ -134,7 +184,7 @@ def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() ->
 
 def test_the_news_line_says_why_a_night_is_not_counted() -> None:
     def view(**kw) -> dict:
-        return news_view(replace(CTX, **kw), at(9, 5))
+        return news_view(replace(CTX, **kw), at(9, 8))
     assert view(news="off")["state"] == "off"
     assert view(news="no_nse")["state"] == "no_nse"
     assert view(covered=None)["state"] == "none"
@@ -180,7 +230,10 @@ def test_each_moment_of_the_day_and_each_event_has_its_own_words() -> None:
     assert event_line("dropped", dropped, 500_000.0) == "AAA: the auction opened 1.2% away, outside the rule."
     closed = replace(opened, state=CLOSED, exit=97.0, cost_bps=10.0)
     assert event_line("closed", closed, 500_000.0) == ("AAA: buy 96.00, out 97.00: +94 bps after costs (+₹4,710 on "
-                                                       "₹500,000).")
+                                                       "₹5,00,000).")
+    from obscan.strategydesk import indian
+    assert [indian(v) for v in (0, 999, 1000, 200_000, 1_234_567, 98_765_432.4)] == [
+        "0", "999", "1,000", "2,00,000", "12,34,567", "9,87,65,432"]
     unchecked = replace(new, checked=False, check_note="news is off")
     assert event_line("new", unchecked, 500_000.0).endswith("Not counted: news is off.")
 
@@ -194,7 +247,7 @@ def test_a_folder_that_cannot_be_written_loses_the_record_not_the_day(tmp_path, 
     q.ind, q.open = {}, {"AAA": 96.0, "NIFTY": 19800.0}
     d.step(at(9, 9), q, full_record())
     q.path = {"AAA": lambda ts: 97.0}
-    assert [k for k, _ in d.step(at(15, 15), q, full_record())] == ["closed"]
+    assert [k for k, _ in d.step(at(15, 30), q, full_record())] == ["closed"]
     assert len(d.records) == 1 and "could not save a paper trade" in caplog.text
 
 
@@ -202,7 +255,8 @@ def test_telegram_gets_the_tab_in_one_message() -> None:
     d = desk(None)
     gap_day(d)
     text = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True})
-    assert "Auction gap fade (exit 15:15)" in text and "BUY AAA" in text and "Not financial advice." in text
+    assert "Auction gap fade (exit at the 15:00-15:30 VWAP)" in text and "BUY AAA" in text
+    assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text
     assert "nothing today" in text  # the other two strategies
     assert strategies_text({"enabled": False}).endswith("Off in Settings, Signals.")
     long = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True}, limit=200)

@@ -1,0 +1,103 @@
+# Publishes each new obscan version as a GitHub release, which the Android app reads in Settings, App updates.
+# Runs when a push changes the app's version (android/app/build.gradle.kts). It publishes nothing until the
+# repository has the Actions secret OBSCAN_SIGNING_KEY: the keystore every APK since 0.4.0 was signed with,
+# base64-encoded. Android installs an update over the app only when it is signed with that same key.
+name: obscan release
+
+on:
+  push:
+    paths:
+      - "orderblock-scanner/android/app/build.gradle.kts"
+      - ".github/workflows/obscan-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: obscan-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.OBSCAN_SIGNING_KEY != '' }}
+        run: |
+          version=$(sed -nE 's/^\s*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"\s*$/\1/p' orderblock-scanner/android/app/build.gradle.kts)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "$version" ]; then
+            echo "::error::No versionName in build.gradle.kts"; exit 1
+          elif [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::No OBSCAN_SIGNING_KEY secret yet, so $version is not published."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif gh release view "obscan-v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::notice::obscan-v$version is already published."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      # The app's signing certificate (SHA-256). Public: every APK carries it. A build signed with anything else
+      # is not published, because phones would refuse it as an update.
+      SIGNER: 669f979262fe9fa788fd8e0f490f64cb72547effe39e63d31867bd33962413cc
+    defaults:
+      run:
+        working-directory: orderblock-scanner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5   # Chaquopy needs the same Python version as the app (3.13)
+        with:
+          python-version: "3.13"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Engine tests
+        run: |
+          pip install -e ".[dev]"
+          pytest -q
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.OBSCAN_SIGNING_KEY }}
+        run: |
+          mkdir -p ~/.android
+          printf '%s' "$KEY" | base64 -d -i > ~/.android/debug.keystore
+      - name: Build and test the APK
+        working-directory: orderblock-scanner/android
+        # A second try rides out a failed plugin download, which has happened on these runners.
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest || ./gradlew --no-daemon assembleDebug testDebugUnitTest
+      - name: Update file
+        run: |
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release/obscan-$VERSION.apk"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          python scripts/release_manifest.py --apk "release/obscan-$VERSION.apk" --notes android/whatsnew.txt \
+            --apksigner "$apksigner" --expect-signer "$SIGNER" --out release/obscan-update.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { cat android/whatsnew.txt; echo; echo "Install it from the app: Settings, App updates. Paper trading only. Not financial advice."; } > release/notes.md
+          gh release create "obscan-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "obscan $VERSION" --notes-file release/notes.md --latest \
+            "release/obscan-$VERSION.apk" release/obscan-update.json
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.android/debug.keystore

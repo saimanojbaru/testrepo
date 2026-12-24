@@ -18,6 +18,7 @@
 .sg-facts small { color: var(--ink-3); font-size: 11px; }
 .sg-facts b { font-size: 13px; font-weight: 600; }
 .sg-facts b small { color: var(--ink-3); font-weight: 400; }
+.sg-facts .wide { grid-column: 1 / -1; }
 
 .sg-rules { display: flex; flex-direction: column; gap: 18px; flex-shrink: 0; }
 .sg-rule { display: flex; flex-direction: column; gap: 8px; }

@@ -460,27 +460,49 @@ display and alerts only; and a way to update the app from inside it instead of r
 
 | Strategy | When it fires | Entry | Paper exit | Research before this app |
 |---|---|---|---|---|
-| Auction gap fade | opens 2-8% from yesterday's close (3-8% for a NIFTY 50 stock), the same way as NIFTY, no NSE filing from the company overnight | the pre-open auction price (an order placed 09:00-09:07): buy a gap down, sell a gap up | 15:15 | +47 bps a trade after costs (2022-24), +55 (2025-26); entering at 09:15 lost most of it |
-| Results-day short | filed quarterly results overnight and opens less than 2% from yesterday's close | sell at the auction price | 15:20 | +45 bps (2024), +56 (2025-26); needs an intraday short or the stock future |
-| Order-win fade | opens more than 1% ahead of NIFTY after an order or contract win filed or reported overnight | sell at the 09:16 price | 10:00 | +31 to +46 bps over 51 trades |
+| Auction gap fade | a liquid stock opens 2-8% from its 15:29 price the session before (3-8% for a NIFTY 50 stock), the same way as the market gap, and the company filed nothing with NSE from 15:30 to 09:07 except a fund's NAV; the day's 5 largest gaps | the pre-open auction price (an order placed 09:00-09:07): buy a gap down, sell a gap up | the 15:00-15:30 VWAP | +52.6 bps a trade after costs over 1,991 trades (2022-24), +51.4 over 1,241 (2025-26); entering at 09:15 instead lost most of it |
+| Results-day short | filed *Financial Result Updates* or *Integrated Filing- Financial* with NSE from 15:30 to 09:07 and opens less than 2% from its 15:29 price; the day's 5 most traded | sell at the auction price | the 15:00-15:30 VWAP | +44.4 bps over 316 trades (2024), +56.3 over 732 (2025-26); needs an intraday short or the stock future |
+| Order-win fade | filed *Bagging/Receiving of orders/contracts* with NSE from 15:30 to 09:15, and its move by the 09:16 close is more than 1 point ahead of or behind NIFTY's (both from 15:29) | fade it at the 09:16 close: sell if ahead, buy if behind | the 09:46 close | +31 to +46 bps over 51 trades since Feb 2024, with no separate test period; 09:20 in and 10:20 out also held |
 
-- **Each idea** shows why it was picked (the gap, NIFTY's gap, the filing with a link to it), when the app saw it,
-  the entry and planned exit, and the result after costs, live while it is open. Costs are the app's own: an
-  intraday cash trade (or a stock future, as set in Settings) at your trade value.
+These are the exact rules the research tested, given on 24 Dec 2026, with its correction that "the previous close"
+means the last traded price at 15:29, for the stocks and for NIFTY alike.
+
+- **The base is the 15:29 price.** The official close is the 15:00-15:30 average, which the research did not use.
+  The app gets the 15:29 prices only by running: once the feed has streamed in the 15:29 minute it keeps each
+  stock's last price before 15:30, saves them after 15:30 (`strategies/close1529.json`) and reads them the next
+  morning. **If the app was not running through 15:30 the session before**, the gaps are read from the official
+  close and every idea is shown but not counted; the tab says so. The same happens after a holiday the app's
+  calendar does not know.
+- **Liquid** here means a price of at least ₹50 and at least ₹50 crore traded the session before (when the app
+  recorded it). The research also asked for a 20-day median of ₹50 crore and 60 days listed; the F&O list the app
+  prices stands in for those. A stock whose split, bonus or demerger goes ex today, from the events you enter in
+  Settings, is left out. The **market gap** is the median gap of those liquid stocks (at least 20 priced); the gap
+  fade goes with the market's direction, not NIFTY's.
+- **The VWAP exit** comes from the feed's traded value and volume: the stocks priced only for these rules now stream
+  in Upstox's full mode (Upstox allows 2,000 instruments in it; the app prices about 300), and Kite's quote mode
+  carries them. When a feed sent no volume, the average of the minutes' prices stands in and the row says so.
+  **Brokers square off intraday (MIS) positions at about 15:15-15:20, before that window ends**: to follow the rule
+  for real, use the stock future, or sell in slices from 15:00 to your broker's cut-off.
+- **Costs** are the charges on a ₹2,00,000 trade plus 3 bps slippage a side, never less than the research's 17 bps a
+  round trip. The app's own charge table comes to about 12 bps at that size, so the 17 bps floor is what applies.
+- **An order win heard only in headlines**, with no NSE filing, is shown apart and not counted.
+- **Each idea** shows why it was picked (its gap, the market's and NIFTY's, the filing with a link to it), when the
+  app saw it, the entry and planned exit, and the result after costs, live while it is open.
 - **The forward tally** counts each strategy's paper trades in this app: how many, how many won, the mean after
   costs with its error, and apart from those, ideas seen too late to enter as tested and nights whose filings could
   not be checked. *A few trades say little: one trade can swing by more than the whole edge.*
 - **Alerts**: a new idea buzzes the phone and goes to Telegram (`/strategies`, also `/signals`); entries and exits
   arrive quietly. They skip the zone alerts' priority routing and caps, and nothing here changes a zone alert, a
   grade, a plan, the costs or the registered forward test (`tests/test_strategydesk.py` guards the imports).
-- **What it needs.** The feed logged in **before 09:00**, and the NSE filings source on (Settings, News) with the
-  app running through the night: the rules check the company's filings from 15:30 to 09:00, and a night with a gap in
-  the record is shown but not counted. **Upstox** sends the auction's indicative price while orders are taken;
+- **What it needs.** The app running **from before 15:29 the session before**, through the night with the NSE filings
+  source on (Settings, News), and the feed logged in **before 09:00**: the rules check the company's filings from
+  15:30 to 09:07 (09:15 for order wins), and a night with a gap in the record is shown but not counted. **Upstox** sends the auction's indicative price while orders are taken;
   **Kite** sends the price only at about 09:08, after the order window shuts at 09:07, so with Kite every auction
   idea arrives too late to enter as tested (the tab says so). It prices every F&O stock for these rules (about 200
   more quotes, no chart or zone alert for them) plus up to 100 stocks you add in Settings, Signals.
 - **Limits.** The research behind the numbers used the final auction price; live, the app sees the indicative price
-  before the auction ends, which can differ. Paper only: the app places no order. The practice feed has no
+  before the auction ends, which can differ. The order-win fade rests on 51 trades with no separate test period.
+  Paper only: the app places no order. The practice feed has no
   pre-open, so it shows three made-up rows labelled EXAMPLE-A, B and C. Not financial advice.
 
 **App updates** (Settings, App updates, in the Android app). It shows the version installed, checks this
@@ -500,9 +522,15 @@ switched off), shows what is new and its size, and installs it in place on a tap
 - **Releases** are tagged `obscan-v<version>` and carry the APK and `obscan-update.json`
   (`scripts/release_manifest.py` writes it and refuses an APK signed with any other key). The check asks GitHub
   only; it sends nothing about you or your trades. On a computer the card stays hidden: update with `git pull`.
+- **No release is published yet**, so until one is the card says *No app release is published on GitHub yet* and
+  0.18.0 is installed from the APK once more. Releases are published by `.github/workflows/obscan-release.yml`
+  whenever a push changes the app's version, but only once the repository has the Actions secret
+  `OBSCAN_SIGNING_KEY`: the signing key every APK since 0.4.0 carries, base64-encoded. Until then the workflow says
+  so and stops. That key exists only on the machine that built the APKs; if it is lost, no later version can
+  install over this one, and moving to a new key means uninstalling, which wipes settings, logins and the journal.
 - **Tested**: the release choice, the update file, the link rules, the key and version decision and the hashed
   download (`UpdateCheckTest`, JVM), and the card in a browser with a stand-in for the app (`tests/ui/smoke.cjs`).
-  The install itself needs a phone: 0.18.1 is published to try it once.
+  The install itself has not been tried on a phone.
 
 ## A live tracker on every event, and why grade A needs 13:00 (0.17.0)
 
@@ -914,7 +942,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.11.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.18.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for

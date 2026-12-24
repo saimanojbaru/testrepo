@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -16,7 +17,6 @@ import obscan
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = ROOT / "android" / "app" / "src" / "test" / "resources" / "obscan-update.json"
 SIGNER = "669f979262fe9fa788fd8e0f490f64cb72547effe39e63d31867bd33962413cc"
-APKSIGNER = Path("/root/android-sdk/build-tools/36.0.0/apksigner")
 GRADLE = """
         minSdk = 24
         targetSdk = 35
@@ -37,6 +37,23 @@ def _load():
 
 
 rm = _load()
+
+
+def _apksigner() -> Path | None:
+    """Android build-tools' apksigner, where an SDK is installed and readable (CI runners cannot read /root)."""
+    for root in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"), "/root/android-sdk"):
+        try:
+            found = sorted(Path(root).glob("build-tools/*/apksigner")) if root else []
+        except OSError:
+            found = []
+        if found:
+            return found[-1]
+    return None
+
+
+def _last_release() -> Path | None:
+    built = sorted((ROOT / "dist").glob("obscan-0.17.0*.apk"))
+    return built[0] if built else None
 
 
 def test_the_app_version_is_the_same_everywhere():
@@ -87,11 +104,16 @@ def test_the_signer_is_read_from_apksigner():
         rm.signer_from(two)
 
 
-@pytest.mark.skipif(not APKSIGNER.exists() or not list((ROOT / "dist").glob("obscan-0.17.0*.apk")),
-                    reason="needs Android build-tools and the 0.17.0 APK")
+@pytest.mark.skipif(_apksigner() is None or _last_release() is None,
+                    reason="needs Android build-tools and the 0.17.0 APK (built locally, not in git)")
 def test_the_last_release_is_signed_with_the_app_key():  # pragma: no cover - only where the build-tools are
-    apk = sorted((ROOT / "dist").glob("obscan-0.17.0*.apk"))[0]
-    assert rm.read_signer(str(APKSIGNER), apk) == SIGNER
+    assert rm.read_signer(str(_apksigner()), _last_release()) == SIGNER
+
+
+def test_the_release_workflow_expects_the_app_key():
+    workflow = (ROOT.parent / ".github" / "workflows" / "obscan-release.yml").read_text(encoding="utf-8")
+    assert f"SIGNER: {SIGNER}" in workflow
+    assert "scripts/release_manifest.py" in workflow and "--expect-signer" in workflow
 
 
 def test_the_command_writes_the_file_and_refuses_another_key(tmp_path, monkeypatch, capsys):

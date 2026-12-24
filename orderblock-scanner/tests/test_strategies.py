@@ -18,6 +18,7 @@ from obscan.strategies import (
     MISSED,
     OPEN,
     BookQuotes,
+    CloseRefs,
     Filing,
     Filings,
     StrategyBook,
@@ -42,16 +43,35 @@ def at(hh: int, mm: int, ss: int = 0, day: int = DAY) -> int:
 
 
 class FakeQuotes:
+    """``prev`` is each gap's base: the 15:29 price, except for the symbols in ``official`` (the official close)."""
+
     def __init__(self, prev: dict[str, float], indicative: dict[str, float] | None = None,
                  opening: dict[str, float] | None = None,
-                 path: dict[str, Callable[[int], float | None]] | None = None) -> None:
+                 path: dict[str, Callable[[int], float | None]] | None = None,
+                 vwaps: dict[str, float] | None = None, values: dict[str, float] | None = None,
+                 official: set[str] | None = None) -> None:
         self.prev, self.ind, self.open, self.path = prev, indicative or {}, opening or {}, path or {}
+        self.vwaps, self.values, self.official = vwaps or {}, values or {}, official or set()
 
     def stocks(self) -> list[str]:
         return [s for s in self.prev if s != "NIFTY"]
 
     def prev_close(self, symbol: str) -> float | None:
         return self.prev.get(symbol)
+
+    def ref_1529(self, symbol: str) -> bool:
+        return symbol not in self.official
+
+    def value_cr(self, symbol: str) -> float | None:
+        return self.values.get(symbol)
+
+    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None:
+        if symbol in self.vwaps:
+            return self.vwaps[symbol], "vwap"
+        prices = [self.at(symbol, ts) for ts in range(start, end, 60)]
+        if not prices or any(p is None for p in prices):
+            return None
+        return sum(prices) / len(prices), "minutes"
 
     def indicative(self, symbol: str, now: int) -> float | None:
         return self.ind.get(symbol)
@@ -65,11 +85,12 @@ class FakeQuotes:
 
 
 def full_record(start: int = NIGHT - 60, end: int | None = None, items: list[Filing] | None = None) -> Filings:
-    return Filings(items or [], covered=(start, at(9, 0) if end is None else end))
+    return Filings(items or [], covered=(start, at(9, 15) if end is None else end))
 
 
-def book(weights: dict[str, float] | None = None) -> StrategyBook:
-    return StrategyBook(lambda price: 10.0, weights={"ZZZ": 1.0} if weights is None else weights)
+def book(weights: dict[str, float] | None = None, min_market: int = 1) -> StrategyBook:
+    return StrategyBook(lambda price: 10.0, weights={"ZZZ": 1.0} if weights is None else weights,
+                        min_market=min_market)
 
 
 def kinds(events) -> list[tuple[str, str, str]]:
@@ -115,7 +136,7 @@ def test_gap_fade_seen_in_the_pre_open_is_alerted_entered_at_the_auction_and_clo
     sig = b.signals[("gap_fade", "AAA")]
     assert (sig.side, sig.gap_pct, sig.nifty_pct, sig.early, sig.checked, sig.alerted) == (1, -3.5, -0.8, True, True,
                                                                                             False)
-    assert b.preopen_seen and b.nifty == (-0.8, "index")
+    assert b.preopen_seen and b.nifty == (-0.8, "index") and b.market == (-3.5, 1) and sig.market_pct == -3.5
     assert kinds(b.step(at(9, 2), q, record_)) == [("new", "gap_fade", "AAA")]
     assert b.step(at(9, 3), q, record_) == []  # once
     q.ind, q.open = {}, {"AAA": 96.0, "NIFTY": 19800.0}
@@ -124,10 +145,11 @@ def test_gap_fade_seen_in_the_pre_open_is_alerted_entered_at_the_auction_and_clo
     assert kind == "entered" and (entered.state, entered.entry, entered.gap_pct, entered.cost_bps) == (OPEN, 96.0,
                                                                                                        -4.0, 10.0)
     assert entered.entry_ts == at(9, 8)
-    q.path = {"AAA": lambda ts: 97.0 if ts < at(15, 15) else None}
-    assert b.step(at(15, 14), q, record_) == []
-    (kind, closed), = b.step(at(15, 15), q, record_)
-    assert kind == "closed" and (closed.state, closed.exit, closed.exit_ts) == (CLOSED, 97.0, at(15, 15))
+    q.vwaps = {"AAA": 97.0}  # the 15:00-15:30 VWAP
+    assert b.step(at(15, 29, 59), q, record_) == []
+    (kind, closed), = b.step(at(15, 30), q, record_)
+    assert kind == "closed" and (closed.state, closed.exit, closed.exit_ts, closed.note) == (CLOSED, 97.0,
+                                                                                            at(15, 30), "")
     assert result_bps(closed, closed.exit) == (104.2, 94.2)
     stored = record(closed)
     assert (stored["net_bps"], stored["gross_bps"], stored["checked"], stored["early"]) == (94.2, 104.2, True, True)
@@ -142,6 +164,24 @@ def test_an_overnight_exchange_filing_rules_a_gap_out_but_a_news_report_does_not
     earlier = Filing("BBB", NIGHT - 600, "Press Release", "other", "NSE filings", True)  # before the window
     b = book()
     assert kinds(b.step(at(9, 2), q, full_record(items=[filed, report, earlier]))) == [("new", "gap_fade", "BBB")]
+    nav = Filing("AAA", NIGHT + 3600, "Net Asset Value (NAV) for the day", "other", "NSE filings", True)
+    after = Filing("AAA", at(9, 8), "Outcome of Board Meeting", "other", "NSE filings", True)  # after 09:07
+    fund = book()
+    assert kinds(fund.step(at(9, 2), q, full_record(items=[nav, report]))) == [("new", "gap_fade", "BBB"),
+                                                                                ("new", "gap_fade", "AAA")]
+    q.ind, q.open = {}, {"AAA": 96.5, "BBB": 48.0, "NIFTY": 19840.0}
+    assert kinds(fund.step(at(9, 9), q, full_record(items=[nav, report, after]))) == [
+        ("entered", "gap_fade", "BBB"), ("entered", "gap_fade", "AAA")]
+
+
+def test_a_filing_up_to_0907_rules_a_gap_out_at_the_auction() -> None:
+    q = FakeQuotes({"AAA": 100.0, "NIFTY": 20000.0}, indicative={"AAA": 96.5, "NIFTY": 19840.0})
+    b = book()
+    assert kinds(b.step(at(9, 2), q, full_record())) == [("new", "gap_fade", "AAA")]
+    late_filing = Filing("AAA", at(9, 5), "Outcome of Board Meeting", "other", "NSE filings", True)
+    q.ind, q.open = {}, {"AAA": 96.5, "NIFTY": 19840.0}
+    (kind, sig), = b.step(at(9, 9), q, full_record(items=[late_filing]))
+    assert (kind, sig.state, sig.note) == ("dropped", DROPPED, "auction gap -3.5%: outside the rule, not traded")
 
 
 def test_gaps_are_shown_but_not_counted_when_the_night_could_not_be_checked() -> None:
@@ -153,11 +193,14 @@ def test_gaps_are_shown_but_not_counted_when_the_night_could_not_be_checked() ->
     no_record = book()
     no_record.step(at(9, 2), q, Filings([], None))
     assert "no NSE filing record" in no_record.signals[("gap_fade", "AAA")].check_note
-    stalled = book()  # the record began in time, but its reads stopped before 09:00
+    stalled = book()  # the record began in time, but its reads stopped before the pre-open
     stalled.step(at(9, 2), q, full_record(end=at(8, 40)))
-    assert "does not reach 09:00 (last read 29 Dec 08:40)" in stalled.signals[("gap_fade", "AAA")].check_note
+    assert "does not reach 09:02 (last read 29 Dec 08:40)" in stalled.signals[("gap_fade", "AAA")].check_note
+    q.ind, q.open = {}, {"AAA": 96.5, "NIFTY": 19840.0}
+    (_, sig), = stalled.step(at(9, 9), q, full_record(end=at(9, 6)))
+    assert not sig.checked and "does not reach 09:07 (last read 29 Dec 09:06)" in sig.check_note
     news_off = book()
-    news_off.step(at(9, 2), q, None)
+    news_off.step(at(9, 2), FakeQuotes({"AAA": 100.0, "NIFTY": 20000.0}, indicative={"AAA": 96.5}), None)
     sig = news_off.signals[("gap_fade", "AAA")]
     assert not sig.checked and "news is off" in sig.check_note
 
@@ -200,20 +243,34 @@ def test_a_candidate_first_seen_after_the_order_window_or_at_the_open_is_late() 
     assert kind == "late" and sig.state == OPEN and sig.entry == 96.0 and not sig.early and sig.checked
 
 
-def test_without_any_nifty_price_the_auction_rules_wait_until_0920() -> None:
+def test_without_the_markets_or_niftys_open_the_auction_rules_wait_until_0920() -> None:
     q = FakeQuotes({"AAA": 100.0, "NIFTY": 20000.0}, opening={"AAA": 99.5})
     results = Filing("AAA", NIGHT + 7200, "Financial Result Updates", "results", "NSE filings", True)
-    b = book()
+    b = book(min_market=2)
     assert b.step(at(9, 9), q, full_record(items=[results])) == [] and not b.locked
     (kind, sig), = b.step(at(9, 20), q, full_record(items=[results]))
     assert b.locked and b.nifty == (None, None) and (kind, sig.rule) == ("late", "results_short")
 
 
-def test_nifty_from_its_members_unlocks_the_auction_rules() -> None:
-    q = FakeQuotes({"AAA": 100.0, "M1": 10.0, "NIFTY": 20000.0}, opening={"AAA": 96.0, "M1": 9.9})
-    b = book(weights={"M1": 1.0})
-    (kind, sig), = b.step(at(9, 9), q, full_record())
-    assert b.nifty == (-1.0, "members") and (kind, sig.rule, sig.side) == ("late", "gap_fade", 1)
+def test_nifty_from_its_members_unlocks_the_auction_rules_and_the_market_gap_decides_the_side() -> None:
+    q = FakeQuotes({"AAA": 100.0, "M1": 10.0, "NIFTY": 20000.0}, opening={"AAA": 96.0, "M1": 10.1})
+    b = book(weights={"M1": 1.0}, min_market=2)  # M1 (Rs 10) is not liquid: one stock cannot make a market gap
+    assert b.step(at(9, 9), q, full_record()) == [] and b.locked
+    assert b.nifty == (1.0, "members") and b.market == (None, 1)
+    liquid = book(weights={"M1": 1.0})
+    (kind, sig), = liquid.step(at(9, 9), q, full_record())
+    assert liquid.market == (-4.0, 1) and (kind, sig.rule, sig.side, sig.nifty_pct) == ("late", "gap_fade", 1, 1.0)
+
+
+def test_the_market_gap_is_the_median_liquid_stock_and_sets_the_fade() -> None:
+    prev = {"UP1": 100.0, "UP2": 100.0, "DN1": 100.0, "CHEAP": 40.0, "THIN": 100.0, "NIFTY": 20000.0}
+    ind = {"UP1": 103.0, "UP2": 101.0, "DN1": 96.0, "CHEAP": 30.0, "THIN": 90.0, "NIFTY": 19900.0}
+    q = FakeQuotes(prev, indicative=ind, values={"UP1": 900.0, "THIN": 12.0})
+    b = book()
+    events = b.step(at(9, 2), q, full_record())
+    # CHEAP (under Rs 50) and THIN (Rs 12 cr traded) are not liquid: the market is +1% (UP1, UP2, DN1), against NIFTY
+    assert b.market == (1.0, 3) and b.nifty == (-0.5, "index")
+    assert kinds(events) == [("new", "gap_fade", "UP1")] and events[0][1].side == -1
 
 
 # ----- results short ----------------------------------------------------------------------------------------------
@@ -229,9 +286,10 @@ def test_results_short_sells_a_quiet_open_after_overnight_results() -> None:
     assert sig.filings[0].subject == "Financial Result Updates"
     q.ind, q.open = {}, {"RES": 201.0, "BIG": 205.0, "CLR": 201.0, "NIFTY": 20010.0}
     assert kinds(b.step(at(9, 9), q, record_)) == [("entered", "results_short", "RES")]
-    q.path = {"RES": lambda ts: 198.0}
-    (kind, sig), = b.step(at(15, 20), q, record_)
+    q.path = {"RES": lambda ts: 198.0}  # no traded volume: the minutes' average stands in, with a note
+    (kind, sig), = b.step(at(15, 30), q, record_)
     assert kind == "closed" and result_bps(sig, sig.exit)[0] == pytest.approx(149.3, abs=0.1)
+    assert "average of the minutes' prices" in sig.note
 
 
 def test_results_short_needs_news_on() -> None:
@@ -241,34 +299,87 @@ def test_results_short_needs_news_on() -> None:
 
 
 # ----- order-win fade -----------------------------------------------------------------------------------------------
-def test_order_fade_sells_a_jump_after_an_order_win_at_0916_and_buys_back_at_1000() -> None:
-    q = FakeQuotes({"GRSE": 100.0, "FLAT": 100.0, "NOWIN": 100.0, "NIFTY": 20000.0},
-                   opening={"GRSE": 104.0, "FLAT": 101.5, "NOWIN": 106.0, "NIFTY": 20100.0})
-    items = [Filing("GRSE", NIGHT + 6 * 3600, "Bagging/Receiving of orders/contracts", "order", "NSE filings", True),
-             Filing("FLAT", NIGHT + 3600, "FLAT wins a Rs 500 crore order", "order", "ET Markets", False)]
-    b, record_ = book(), full_record(items=items, end=at(9, 15))
-    events = b.step(at(9, 9), q, record_)
-    # FLAT is only 1.0 point ahead of NIFTY's +0.5%; NOWIN has no win, but its +6% with no filing is a gap fade
-    assert kinds(events) == [("late", "gap_fade", "NOWIN"), ("new", "order_fade", "GRSE")]
-    sig = events[1][1]
-    assert (sig.side, sig.gap_pct, sig.nifty_pct, sig.early) == (-1, 4.0, 0.5, True)
-    assert b.step(at(9, 12), q, record_) == []
-    q.path = {"GRSE": lambda ts: 103.5 if ts < at(9, 16) else 102.5}
-    assert kinds(b.step(at(9, 16), q, record_)) == [("entered", "order_fade", "GRSE")] and b.orders_done
-    assert b.step(at(9, 17), q, record_) == []
-    entered = b.signals[("order_fade", "GRSE")]
-    assert (entered.state, entered.entry, entered.entry_ts) == (OPEN, 103.5, at(9, 16))
-    (kind, closed), = b.step(at(10, 0), q, record_)
-    assert kind == "closed" and closed.exit == 102.5 and result_bps(closed, 102.5)[0] == pytest.approx(96.6, abs=0.1)
+def test_order_fade_fades_either_way_at_the_0916_close_and_exits_at_the_0946_close() -> None:
+    close_0916 = {"GRSE": 104.0, "LAGG": 98.0, "FLAT": 101.5, "HEAD": 103.0, "NOWIN": 106.0, "NIFTY": 20100.0}
+    close_0946 = {"GRSE": 102.5, "LAGG": 98.5, "HEAD": 103.0}
+
+    def price(symbol: str) -> Callable[[int], float | None]:
+        return lambda ts: close_0916[symbol] if ts < at(9, 17) else close_0946.get(symbol)
+
+    q = FakeQuotes({s: 20000.0 if s == "NIFTY" else 100.0 for s in close_0916},
+                   path={s: price(s) for s in close_0916})
+    order = "Bagging/Receiving of orders/contracts"
+    items = [Filing("GRSE", NIGHT + 6 * 3600, order, "order", "NSE filings", True),
+             Filing("LAGG", NIGHT + 3600, order, "order", "NSE filings", True),
+             Filing("FLAT", NIGHT + 3600, "FLAT wins a Rs 500 crore order", "order", "ET Markets", False),
+             Filing("HEAD", NIGHT + 3600, "HEAD bags a Rs 900 crore order", "order", "ET Markets", False),
+             Filing("NOWIN", NIGHT + 3600, "Outcome of Board Meeting", "other", "NSE filings", True)]
+    b, record_ = book(), full_record(items=items)
+    assert b.step(at(9, 16, 30), q, record_) == [] and not b.orders_done
+    events = b.step(at(9, 17), q, record_)
+    # FLAT is only 1.0 point ahead of NIFTY's +0.5%; NOWIN filed no order win; HEAD's win is only in a headline
+    assert kinds(events) == [("new", "order_fade", s) for s in ("GRSE", "LAGG", "HEAD")] and b.orders_done
+    by = {sig.symbol: sig for _, sig in events}
+    grse = by["GRSE"]
+    assert (grse.side, grse.gap_pct, grse.nifty_pct, grse.state, grse.entry, grse.entry_ts, grse.early,
+            grse.checked) == (-1, 4.0, 0.5, OPEN, 104.0, at(9, 17), True, True)
+    assert by["LAGG"].side == 1 and by["LAGG"].checked  # 2.5 points behind NIFTY: bought
+    assert not by["HEAD"].checked and "only reported in headlines" in by["HEAD"].check_note
+    assert b.step(at(9, 18), q, record_) == [] and b.step(at(9, 46, 59), q, record_) == []
+    closed = {sig.symbol: sig for kind, sig in b.step(at(9, 47), q, record_) if kind == "closed"}
+    assert (closed["GRSE"].exit, closed["GRSE"].exit_ts) == (102.5, at(9, 47))
+    assert result_bps(closed["GRSE"], 102.5)[0] == pytest.approx(144.2, abs=0.1)
+    assert result_bps(closed["LAGG"], 98.5)[0] == pytest.approx(51.0, abs=0.1)
 
 
-def test_order_fade_found_after_0916_is_late_and_missed_without_a_0916_price() -> None:
-    q = FakeQuotes({"GRSE": 100.0, "NIFTY": 20000.0}, opening={"GRSE": 104.0, "NIFTY": 20100.0})
+def test_order_fade_read_after_0917_is_late_and_nothing_without_a_0916_close() -> None:
+    items = [Filing("GRSE", NIGHT + 3600, "Bagging/Receiving of orders/contracts", "order", "NSE filings", True)]
+    q = FakeQuotes({"GRSE": 100.0, "NIFTY": 20000.0}, path={"GRSE": lambda ts: 104.0, "NIFTY": lambda ts: 20100.0})
+    b = book()
+    (kind, sig), = b.step(at(9, 20), q, full_record(items=items))
+    assert kind == "late" and not sig.early and sig.entry == 104.0
+    blind = book()  # started at 10:30: no price at the 09:16 close, so no idea is made up afterwards
+    assert blind.step(at(10, 30), FakeQuotes({"GRSE": 100.0, "NIFTY": 20000.0}), full_record(items=items)) == []
+    assert blind.orders_done and not blind.signals
+
+
+def test_a_gap_from_the_official_close_is_shown_but_not_counted() -> None:
+    q = FakeQuotes({"AAA": 100.0, "GRSE": 100.0, "NIFTY": 20000.0}, indicative={"AAA": 96.5, "NIFTY": 19840.0},
+                   path={"GRSE": lambda ts: 104.0, "NIFTY": lambda ts: 20100.0}, official={"AAA", "NIFTY"})
     items = [Filing("GRSE", NIGHT + 3600, "Bagging/Receiving of orders/contracts", "order", "NSE filings", True)]
     b = book()
-    events = b.step(at(10, 30), q, full_record(items=items, end=at(10, 30)))
-    assert kinds(events) == [("late", "order_fade", "GRSE"), ("missed", "order_fade", "GRSE")]
-    assert events[1][1].state == MISSED and "09:16" in events[1][1].note
+    (_, sig), = b.step(at(9, 2), q, full_record(items=items))
+    assert not sig.checked and "no 15:29 price recorded the session before for AAA" in sig.check_note
+    assert not sig.base_1529 and record(sig)["base_1529"] is False
+    (_, order), = b.step(at(9, 17), q, full_record(items=items))
+    assert not order.checked and "for NIFTY" in order.check_note and "official close" in order.check_note
+    assert order.base_1529  # GRSE's own base is its 15:29 price: only NIFTY's is missing
+
+
+def test_only_the_days_five_largest_gaps_are_traded() -> None:
+    prev = {f"S{n}": 100.0 for n in range(7)} | {"NIFTY": 20000.0}
+    opening = {f"S{n}": 97.0 - n * 0.5 for n in range(7)} | {"NIFTY": 19900.0}  # gaps -3.0% to -6.0%
+    q = FakeQuotes(prev, indicative=dict(opening))
+    b = book()
+    events = b.step(at(9, 2), q, full_record())
+    assert [s.symbol for _, s in events] == ["S6", "S5", "S4", "S3", "S2"]  # a buzz for the best 5 only
+    q.ind, q.open = {}, opening
+    events = b.step(at(9, 9), q, full_record())
+    assert [(k, s.symbol) for k, s in events if k == "entered"] == [("entered", f"S{n}") for n in (6, 5, 4, 3, 2)]
+    left = {s.symbol: s for s in b.signals.values() if s.state == DROPPED}
+    assert set(left) == {"S1", "S0"} and "not among the day's 5 largest gaps" in left["S1"].note
+
+
+def test_results_shorts_are_the_five_most_traded() -> None:
+    names = [f"R{n}" for n in range(6)]
+    q = FakeQuotes({n: 200.0 for n in names} | {"NIFTY": 20000.0},
+                   opening={n: 201.0 for n in names} | {"NIFTY": 20000.0},
+                   values={n: 100.0 * (i + 1) for i, n in enumerate(names)})
+    items = [Filing(n, NIGHT + 3600, "Integrated Filing- Financial", "results", "NSE filings", True) for n in names]
+    b = book()
+    events = b.step(at(9, 9), q, full_record(items=items))
+    assert [s.symbol for k, s in events if k == "late"] == ["R5", "R4", "R3", "R2", "R1"]
+    assert b.signals[("results_short", "R0")].state == DROPPED
 
 
 # ----- exits and days ------------------------------------------------------------------------------------------------
@@ -276,8 +387,8 @@ def test_an_exit_with_no_price_is_missed_and_a_new_day_settles_yesterday() -> No
     q = FakeQuotes({"AAA": 100.0, "NIFTY": 20000.0}, opening={"AAA": 96.0, "NIFTY": 19800.0})
     b = book()
     b.step(at(9, 9), q, full_record())
-    (kind, sig), = b.step(at(15, 15), q, full_record())
-    assert kind == "missed" and "15:15" in sig.note
+    (kind, sig), = b.step(at(15, 30), q, full_record())
+    assert kind == "missed" and sig.state == MISSED and "no price for the 15:00-15:30 VWAP" in sig.note
     again = book()
     again.step(at(9, 9), q, full_record())
     q.path = {"AAA": lambda ts: 97.0}
@@ -376,6 +487,45 @@ def test_book_quotes_serve_today_only_and_skip_indices() -> None:
     assert q.indicative("NIFTY", at(9, 5)) == 99.0 and q.opening("AAA", at(9, 9)) == 98.0
     assert q.indicative("AAA", at(9, 5, day=DAY + 1)) is None and q.opening("AAA", at(9, 9, day=DAY + 1)) is None
     assert q.at("AAA", at(9, 8, 40)) == 98.0 and q.indicative("ZZZ", at(9, 5)) is None
+
+
+def test_book_quotes_read_gaps_from_the_1529_prices_where_recorded_and_skip_splits() -> None:
+    pb = PriceBook()
+    for symbol, prev in (("AAA", 99.0), ("BBB", 50.5), ("SPLIT", 20.0)):
+        pb.on_tick(Tick(symbol, at(9, 1), 100.0, prev_close=prev))
+    q = BookQuotes(pb, CloseRefs(DAY - 1, {"AAA": 100.0}, {"AAA": 75.0}), skip=["SPLIT"])
+    assert q.stocks() == ["AAA", "BBB"]
+    assert (q.prev_close("AAA"), q.ref_1529("AAA"), q.value_cr("AAA")) == (100.0, True, 75.0)
+    assert (q.prev_close("BBB"), q.ref_1529("BBB"), q.value_cr("BBB")) == (50.5, False, None)
+    bare = BookQuotes(pb)
+    assert bare.value_cr("AAA") is None and not bare.ref_1529("AAA") and bare.prev_close("AAA") == 99.0
+
+
+def test_price_book_keeps_the_last_price_before_1530_once_the_feed_streamed_at_1529() -> None:
+    pb, monday = PriceBook(), DAY - 1
+    pb.on_tick(Tick("AAA", at(14, 0, day=monday), 100.0, cum_volume=1_000_000, atp=100.0))  # Rs 10 crore so far
+    pb.on_tick(Tick("BBB", at(9, 5, day=monday), 49.0))  # a pre-open price is not a traded one
+    assert pb.close_refs(monday) is None  # the feed has not reached 15:29: those prices could be hours old
+    pb.on_tick(Tick("BBB", at(15, 29, 20, day=monday), 50.0))
+    pb.on_tick(Tick("AAA", at(15, 35, day=monday), 101.0))  # after the close: not the reference
+    assert pb.close_refs(monday) == ({"AAA": 100.0, "BBB": 50.0}, {"AAA": 10.0})
+    pb.on_tick(Tick("AAA", at(9, 16), 103.0))  # the next session: the day before's prices are kept apart
+    assert pb.close_refs(monday) == ({"AAA": 100.0, "BBB": 50.0}, {"AAA": 10.0})
+    assert pb.close_refs(DAY) is None
+
+
+def test_price_book_vwap_from_traded_value_else_the_minutes_average() -> None:
+    pb, start, end = PriceBook(), at(15, 0), at(15, 30)
+    for ts, price, atp, volume in ((at(14, 59, 30), 100.0, 100.0, 1000), (at(15, 10), 102.0, 100.5, 2000),
+                                   (at(15, 10, 40), 102.5, 100.6, 2500),  # the same minute: its last figures count
+                                   (at(15, 29, 50), 101.0, 100.8, 3000), (at(15, 30, 5), 101.0, 100.9, 3100)):
+        pb.on_tick(Tick("AAA", ts, price, cum_volume=volume, atp=atp))
+    assert pb.vwap("AAA", start, end) == (pytest.approx(101.2), "vwap")  # (302,400 - 100,000) / 2,000
+    for ts, price in ((at(14, 59), 10.0), (at(15, 5), 11.0), (at(15, 14), 12.0), (at(15, 20), 13.0)):
+        pb.on_tick(Tick("IDX", ts, price))  # no volume: each minute's last price, averaged
+    assert pb.vwap("IDX", start, end) == (pytest.approx((5 * 10 + 9 * 11 + 6 * 12 + 10 * 13) / 30), "minutes")
+    pb.on_tick(Tick("LATE", at(15, 5), 5.0, cum_volume=10, atp=5.0))
+    assert pb.vwap("LATE", start, end) is None and pb.vwap("NONE", start, end) is None
 
 
 def test_kite_packets_state_the_days_open() -> None:

@@ -95,6 +95,12 @@ class PriceBook:
         self._indicative: dict[str, tuple[float, int]] = {}  # the pre-open auction's indicative price, and when
         self._opening: dict[str, tuple[float, int]] = {}     # today's open (the auction's price), and when
         self._open_field: dict[str, float] = {}  # a feed's stated open, as first seen today: it can be stale
+        # The last traded price before 15:30 and the rupees traded by then, (price, when, value): the current day's,
+        # and the symbol's day before once a new day starts. The research read every gap from that 15:29 price.
+        self._pre_close: dict[str, tuple[float, int, float | None]] = {}
+        self._session_close: dict[str, tuple[float, int, float | None]] = {}
+        self._flow: dict[str, deque[tuple[int, float, float]]] = {}  # (epoch minute, rupees, volume) traded by then
+        self.live_1529: set[int] = set()  # IST days the feed streamed in the 15:29 minute
         self.latest = 0  # newest exchange time seen, epoch seconds
 
     @property
@@ -110,7 +116,9 @@ class PriceBook:
             self.prev[tick.symbol] = tick.prev_close  # the exchange's figure beats our own
         if tick.atp and tick.cum_volume:
             self._value[tick.symbol] = tick.atp * tick.cum_volume
+            self._mark_flow(tick.symbol, tick.ts, tick.atp * tick.cum_volume, tick.cum_volume)
         self._mark(tick.symbol, tick.ts, tick.price)
+        self._mark_close(tick.symbol, tick.ts, tick.price)
 
     def on_bar(self, bar: Bar) -> None:
         if bar.tf != 1:
@@ -132,7 +140,11 @@ class PriceBook:
         if seen is not None and seen < day and symbol in self._close:
             self.prev[symbol] = self._close[symbol]
         self._day[symbol] = day
+        before = self._pre_close.pop(symbol, None)
+        if before is not None and ist_day(before[1]) < day:
+            self._session_close[symbol] = before
         self._minutes.pop(symbol, None)
+        self._flow.pop(symbol, None)
         self._value.pop(symbol, None)
         for daily in (self._indicative, self._opening, self._open_field):
             daily.pop(symbol, None)
@@ -178,6 +190,56 @@ class PriceBook:
             ring[-1] = (minute, price)
         else:
             ring.append((minute, price))
+
+    def _mark_close(self, symbol: str, ts: int, price: float) -> None:
+        """The continuous session's last price so far (09:15 to 15:29), and whether the feed reached 15:29."""
+        minute = ist_seconds_of_day(ts) // 60
+        if not NSE_OPEN_MIN <= minute < NSE_CLOSE_MIN:
+            return
+        self._pre_close[symbol] = (price, ts, self._value.get(symbol))
+        if minute == NSE_CLOSE_MIN - 1:
+            self.live_1529.add(ist_day(ts))
+
+    def _mark_flow(self, symbol: str, ts: int, value: float, volume: float) -> None:
+        minute = ts // 60
+        ring = self._flow.setdefault(symbol, deque(maxlen=HOUR_MIN + 2))
+        if ring and ring[-1][0] == minute:
+            ring[-1] = (minute, value, volume)
+        else:
+            ring.append((minute, value, volume))
+
+    def close_refs(self, day: int) -> tuple[dict[str, float], dict[str, float]] | None:
+        """``day``'s last traded price before 15:30 for each symbol, and the rupees crore it traded by then, when the
+        feed streamed in that day's 15:29 minute (None otherwise: the prices could be hours old)."""
+        if day not in self.live_1529:
+            return None
+        prices: dict[str, float] = {}
+        values: dict[str, float] = {}
+        for table in (self._session_close, self._pre_close):
+            for symbol, (price, ts, value) in table.items():
+                if ist_day(ts) == day:
+                    prices[symbol] = price
+                    if value:
+                        values[symbol] = round(value / 1e7, 1)
+        return prices, values
+
+    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None:
+        """The average price from ``start`` to ``end`` (epoch seconds on whole minutes): weighted by volume, from the
+        rupees and volume the feed reports, as (price, "vwap"); when it reports none, the mean of each minute's last
+        price, as (price, "minutes"). None when the app's record does not reach back to ``start``."""
+        first, last = start // 60, end // 60
+        flow = self._flow.get(symbol)
+        if flow and flow[0][0] < first:
+            before = [m for m in flow if m[0] < first][-1]
+            final = [m for m in flow if m[0] < last][-1]
+            if final[2] > before[2]:
+                return (final[1] - before[1]) / (final[2] - before[2]), "vwap"
+        ring = self._minutes.get(symbol)
+        if not ring or ring[0][0] > first:
+            return None
+        prices = [self.at(symbol, m * 60) for m in range(first, last)]
+        known = [p for p in prices if p is not None]
+        return (sum(known) / len(known), "minutes") if len(known) == len(prices) and known else None
 
     def ago(self, symbol: str, now_minute: int, minutes: int) -> float | None:
         """The price ``minutes`` before ``now_minute`` (the latest price at or before then)."""
