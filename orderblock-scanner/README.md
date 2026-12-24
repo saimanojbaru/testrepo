@@ -531,7 +531,8 @@ From 23:00 to 07:00 each source is read five times less often. Each feed is read
 computer running the server), with no account and no server of ours in between. A read sends back the feed's ETag
 and Last-Modified, so a feed that has not changed answers *304 Not Modified* with no body; NSE's, ET's and Business
 Standard's feeds were checked to do so. CNBC-TV18, Mint and BusinessLine do not: each read sends the whole feed,
-about 47, 9 and 11 KB compressed (24 Dec 2026), roughly 25, 10 and 6 MB a day at the pace above. **Settings → News** turns the tab off or picks the sources.
+about 47, 9 and 11 KB compressed (24 Dec 2026): roughly 25, 10 and 6 MB over a whole day (from 23:00 to 07:00
+every source is read five times less often). **Settings → News** turns the tab off or picks the sources.
 
 **What the gap measures, and what it does not**
 
