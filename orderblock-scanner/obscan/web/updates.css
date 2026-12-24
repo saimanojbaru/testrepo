@@ -1,0 +1,17 @@
+/* Settings, App updates: the Android app's own update check (updates.js); hidden on a computer. */
+#appUpdates[hidden] { display: none; }  /* fieldset sets display: flex, which would beat the attribute */
+#appUpdates[hidden] + fieldset { border-top: none; }
+#appUpdates [hidden] { display: none; }
+.up-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.up-head b { font-size: 13px; color: var(--ink); }
+.up-status { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+.up-status[data-tone="warn"] { color: var(--warn); }
+.up-status[data-tone="new"] { color: var(--accent-ink); }
+.up-offer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: var(--r2); background: var(--s2); }
+.up-offer small { color: var(--ink-3); font-size: 11.5px; }
+.up-notes { margin: 0; white-space: pre-line; font-size: 12.5px; color: var(--ink); }
+#upBar { width: 100%; height: 6px; accent-color: var(--accent); }
+#settingsBtn { position: relative; }
+#settingsBtn.has-update::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--s1); }

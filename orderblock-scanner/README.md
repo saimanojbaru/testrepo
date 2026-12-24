@@ -450,6 +450,60 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Signals: three paper strategies at the open, and updates inside the app (0.18.0)
+
+Two things were asked: put three intraday strategies from earlier research into the app, each day's candidates with
+the reason, the entry, the planned exit and a running paper result after costs, plus a forward tally for each, as
+display and alerts only; and a way to update the app from inside it instead of reinstalling an APK each time.
+
+**The Signals tab** (phone: the bolt tab; computer: *Signals* above the chart). Three rules, run on the live feed:
+
+| Strategy | When it fires | Entry | Paper exit | Research before this app |
+|---|---|---|---|---|
+| Auction gap fade | opens 2-8% from yesterday's close (3-8% for a NIFTY 50 stock), the same way as NIFTY, no NSE filing from the company overnight | the pre-open auction price (an order placed 09:00-09:07): buy a gap down, sell a gap up | 15:15 | +47 bps a trade after costs (2022-24), +55 (2025-26); entering at 09:15 lost most of it |
+| Results-day short | filed quarterly results overnight and opens less than 2% from yesterday's close | sell at the auction price | 15:20 | +45 bps (2024), +56 (2025-26); needs an intraday short or the stock future |
+| Order-win fade | opens more than 1% ahead of NIFTY after an order or contract win filed or reported overnight | sell at the 09:16 price | 10:00 | +31 to +46 bps over 51 trades |
+
+- **Each idea** shows why it was picked (the gap, NIFTY's gap, the filing with a link to it), when the app saw it,
+  the entry and planned exit, and the result after costs, live while it is open. Costs are the app's own: an
+  intraday cash trade (or a stock future, as set in Settings) at your trade value.
+- **The forward tally** counts each strategy's paper trades in this app: how many, how many won, the mean after
+  costs with its error, and apart from those, ideas seen too late to enter as tested and nights whose filings could
+  not be checked. *A few trades say little: one trade can swing by more than the whole edge.*
+- **Alerts**: a new idea buzzes the phone and goes to Telegram (`/strategies`, also `/signals`); entries and exits
+  arrive quietly. They skip the zone alerts' priority routing and caps, and nothing here changes a zone alert, a
+  grade, a plan, the costs or the registered forward test (`tests/test_strategydesk.py` guards the imports).
+- **What it needs.** The feed logged in **before 09:00**, and the NSE filings source on (Settings, News) with the
+  app running through the night: the rules check the company's filings from 15:30 to 09:00, and a night with a gap in
+  the record is shown but not counted. **Upstox** sends the auction's indicative price while orders are taken;
+  **Kite** sends the price only at about 09:08, after the order window shuts at 09:07, so with Kite every auction
+  idea arrives too late to enter as tested (the tab says so). It prices every F&O stock for these rules (about 200
+  more quotes, no chart or zone alert for them) plus up to 100 stocks you add in Settings, Signals.
+- **Limits.** The research behind the numbers used the final auction price; live, the app sees the indicative price
+  before the auction ends, which can differ. Paper only: the app places no order. The practice feed has no
+  pre-open, so it shows three made-up rows labelled EXAMPLE-A, B and C. Not financial advice.
+
+**App updates** (Settings, App updates, in the Android app). It shows the version installed, checks this
+repository's GitHub releases for a newer one (on a tap, and when the app opens at most every 6 hours, which can be
+switched off), shows what is new and its size, and installs it in place on a tap.
+
+- **Your data stays**: settings, broker logins, the journal and the forward test, because the update is signed
+  with the same key as the app installed. The app checks that key before downloading, checks the download's size
+  and SHA-256 against the release's `obscan-update.json`, reads the file's own key before installing, and Android
+  checks the key again as it installs. A release signed with another key is refused with a plain reason, never
+  installed over the app.
+- **The first time**, Android asks you to allow installs from this app (the card's *Allow* button opens that
+  switch). After that, Android 12 and later install without another screen; older versions show Android's own
+  confirm screen.
+- **Installing closes the app and stops the scanner** until you open it again; a notification says when the update
+  is in. Update before 09:00 or after 15:30.
+- **Releases** are tagged `obscan-v<version>` and carry the APK and `obscan-update.json`
+  (`scripts/release_manifest.py` writes it and refuses an APK signed with any other key). The check asks GitHub
+  only; it sends nothing about you or your trades. On a computer the card stays hidden: update with `git pull`.
+- **Tested**: the release choice, the update file, the link rules, the key and version decision and the hashed
+  download (`UpdateCheckTest`, JVM), and the card in a browser with a stand-in for the app (`tests/ui/smoke.cjs`).
+  The install itself needs a phone: 0.18.1 is published to try it once.
+
 ## A live tracker on every event, and why grade A needs 13:00 (0.17.0)
 
 Two things were asked: a live tracker beside each news item, like a timer, showing whether the news was already in
@@ -833,7 +887,8 @@ cd orderblock-scanner/android
 ```
 
 Install it by opening the APK on the phone (allow "install unknown apps" for your file manager).
-It needs Android 7.0+ on a 64-bit phone (almost every phone since 2017).
+It needs Android 7.0+ on a 64-bit phone (almost every phone since 2017). From 0.18.0 the app updates itself:
+*⚙ Settings → App updates* (see *Signals ... and updates inside the app* above).
 
 **First run.** Open *⚙ Settings*:
 
@@ -867,7 +922,8 @@ broker secrets (JVM unit tests), and the bundled Python engine, which runs witho
 packaged. The app has **not** been
 run on a phone or emulator yet, so expect small fixes on first launch. It is signed with a debug key: fine
 for installing yourself, not for publishing. An update installs over the old app only if it was built with
-the same debug key (the same machine).
+the same debug key (the same machine). Every APK from 0.4.0 on was signed with one such key, kept only on the
+machine that built them; in-app updates keep working only while new releases are signed with it.
 
 ## Broker setup
 

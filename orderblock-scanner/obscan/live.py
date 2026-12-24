@@ -4,6 +4,7 @@ settings and run the two-step broker login."""
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from .config import ScannerConfig
@@ -17,10 +18,12 @@ def scanner_config(settings: Settings) -> ScannerConfig:
 
 
 def make_feed(settings: Settings, http: Http | None = None, now: float | None = None,
-              cache_dir: Path | None = None) -> Feed:
+              cache_dir: Path | None = None, also: Iterable[str] = ()) -> Feed:
     """The feed the settings ask for. Raises ValueError with a user-facing reason.
 
-    With ``cache_dir``, finished days of warm-up history are kept there (see ``feeds.cache``)."""
+    With ``cache_dir``, finished days of warm-up history are kept there (see ``feeds.cache``). ``also`` names more
+    stocks to price on a live feed, as quotes only (no history, no zone engine): the Signals tab's universe. A name the
+    broker does not list is skipped."""
     effective = with_env(settings)
     symbols = list(effective.symbols)
     extras = index_extras(symbols) if effective.index_members else []
@@ -31,6 +34,7 @@ def make_feed(settings: Settings, http: Http | None = None, now: float | None = 
     from .indices import VIX
 
     extras = [*extras, VIX.symbol]  # India VIX for the Flow tab's volatility line (the practice feed has none)
+    extras += [s for s in dict.fromkeys(also) if s not in extras and s not in symbols]
     auth = effective.auth(effective.feed)
     if not token_fresh(auth, effective.feed, time.time() if now is None else now):
         raise ValueError(f"{effective.feed} login has expired (tokens reset every night): log in again")

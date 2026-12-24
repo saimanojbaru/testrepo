@@ -455,3 +455,70 @@ def test_a_restart_carries_each_source_on_so_items_listed_meanwhile_keep_their_g
     (row,) = asyncio.run(again.read(again.states[0]))["items"]
     assert again.states[0].reading_since == start + 3
     assert row["published"] == start + 20 and row["gap"] == 16 and not row["backlog"]
+
+
+# ----- the night's record, for the strategy checks -------------------------------------------------------------
+def test_window_reads_every_item_of_a_span_from_the_day_files_not_only_the_screens_cut(tmp_path):
+    start = ist(2026, 12, 28, 18, 0, 0)
+    book = NewsBook(tmp_path, started=start)
+    book.loaded = True
+    book.record([item("eve", start + 60), item("late", ist(2026, 12, 29, 8, 30, 0))], start + 120,
+                reading_since=start)
+    book.record([item("open", ist(2026, 12, 29, 9, 20, 0)), item("none", None)], ist(2026, 12, 29, 9, 21, 0),
+                reading_since=start)
+    book.items.clear()  # the screens' cut keeps only the newest items in memory
+    book.items["mem"] = item("mem", start + 30)
+    got = book.window(start, ist(2026, 12, 29, 9, 0, 0), now=ist(2026, 12, 29, 9, 30, 0))
+    assert [i.key for i in got] == ["mem", "eve", "late"]  # oldest first; 09:20 is past the end
+    again = book.window(start, ist(2026, 12, 29, 9, 30, 0), now=ist(2026, 12, 29, 9, 30, 0))
+    assert [i.key for i in again] == ["mem", "eve", "late", "open", "none"]  # "none" by its arrival
+    assert NewsBook(None, started=0).window(0, 10, now=5) == []
+
+
+def test_coverage_chains_unbroken_reads_and_survives_a_restart(tmp_path):
+    now = [float(ist(2026, 12, 28, 20, 0, 0))]
+    pages: list[list[NewsItem] | None] = []
+
+    def fake_fetch(self, state):
+        return pages.pop(0), int(now[0])
+
+    def desk_for() -> NewsDesk:
+        book = NewsBook(tmp_path, started=int(now[0]))
+        book.loaded = True
+        desk = NewsDesk(book, [news.NSE], "live", clock=lambda: now[0])
+        desk.load_cover()
+        return desk
+
+    import types
+
+    first = desk_for()
+    first._fetch_parse = types.MethodType(fake_fetch, first)
+    state = first.states[0]
+    assert first.coverage("nse") is None
+    pages.append([item("a", int(now[0]) - 14 * 3600, "nse")])  # the feed reaches back 14 hours
+    asyncio.run(first.read(state))
+    since = int(now[0]) - 14 * 3600
+    assert first.coverage("nse") == (since, int(now[0])) and first.coverage("et") is None
+    now[0] += 30
+    pages.append(None)  # unchanged (HTTP 304)
+    asyncio.run(first.read(state))
+    assert first.coverage("nse") == (since, int(now[0]))
+    now[0] += 3600  # a break: the next read starts a new stretch
+    pages.append([item("b", int(now[0]) - 5000, "nse")])  # its oldest item reaches back past the last read
+    asyncio.run(first.read(state))
+    assert first.coverage("nse")[0] == since
+    now[0] += 6 * 3600
+    pages.append([item("c", int(now[0]) - 600, "nse")])  # it does not: the record starts again
+    asyncio.run(first.read(state))
+    assert first.coverage("nse") == (int(now[0]) - 600, int(now[0]))
+    restart_at = int(now[0])
+    assert json.loads((tmp_path / "coverage.json").read_text())["nse"] == [restart_at - 600, restart_at]
+
+    now[0] += 900  # the app restarts; its first read reaches back past the last one before
+    second = desk_for()
+    second._fetch_parse = types.MethodType(fake_fetch, second)
+    pages.append([item("d", restart_at - 60, "nse")])
+    asyncio.run(second.read(second.states[0]))
+    assert second.coverage("nse") == (restart_at - 600, int(now[0]))
+    (tmp_path / "coverage.json").write_text("{broken")
+    assert desk_for()._saved_cover == {}

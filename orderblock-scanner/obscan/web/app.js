@@ -8,6 +8,7 @@ import { tweenNumber } from "./fx.js";
 import { MarketView, esc, fmtPx, fmtR, gradeBadge, paintCalendar, rTone } from "./market.js";
 import { NewsView } from "./news.js";
 import { ReviewView } from "./review.js";
+import { SignalsView } from "./signals.js";
 import { wireSettings } from "./settings.js";
 import { SinceChart } from "./since.js";
 import { api, isNative, subscribe } from "./transport.js";
@@ -74,12 +75,15 @@ const board = new BoardView($("board"), {
 });
 // News reads only: filings and headlines with their times; nothing on it reaches an alert.
 const news = new NewsView($("news"), $("newsDot"));
+// Signals reads only: three paper strategies; its alerts reach the phone and Telegram from the engine.
+const signals = new SignalsView($("signals"), $("signalsDot"));
 let lastRecord = null;   // /api/record: the Alerts screen's record and the Research tab's gate
 const research = new ReviewView($("research"), { record: () => lastRecord });
 /** News, Flow, Board and Research are phone tabs, and on a wider screen each takes the left column's place. */
 const shown = (tab) => (PHONE.matches ? document.body.dataset.view === tab : document.body.dataset.left === tab);
 function paintTabs() {
   news.setVisible(shown("news"));
+  signals.setVisible(shown("signals"));
   flow.setVisible(shown("flow"));
   board.setVisible(shown("board"));
   research.setVisible(shown("research"));
@@ -317,10 +321,15 @@ function paintAlertBadge() {
 function notifyDesktop(a) {
   if (isNative || !("Notification" in window) || Notification.permission !== "granted") return;
   if (!a.route?.phone?.send) return;
-  const title = a.kind === "digest" ? a.title : `${a.practice ? "[Practice] " : ""}${TIER_LABEL[a.tier] || ""} ${a.symbol}`;
+  const titled = a.kind === "digest" || a.kind === "strategy";
+  const title = titled ? a.title : `${a.practice ? "[Practice] " : ""}${TIER_LABEL[a.tier] || ""} ${a.symbol}`;
   const body = [a.plain, a.text, a.plan, a.why].filter(Boolean).join("\n");  // the plain plan first
   const note = new Notification(title, { body, tag: alertKey(a) });
-  note.onclick = () => { window.focus(); if (a.symbol) select(a.symbol, true); };
+  note.onclick = () => {
+    window.focus();
+    if (a.kind === "strategy") (PHONE.matches ? showView : showLeft)("signals");
+    else if (a.symbol) select(a.symbol, true);
+  };
 }
 
 function onAlert(alert) {
@@ -469,6 +478,10 @@ function handle(msg) {
       break;
     case "news":
       news.onPush(msg);
+      break;
+    case "strategies":
+      signals.onPush(msg);
+      (msg.alerts_sent || []).forEach(notifyDesktop);
       break;
     default:
       break;

@@ -81,6 +81,23 @@ class NewsSettings:
             raise ValueError(f"news sources must be among {NEWS_SOURCES}, not {unknown}")
 
 
+MAX_STRATEGY_EXTRA = 100  # stocks priced for the Signals tab only, beyond the F&O list
+
+
+@dataclass(frozen=True)
+class StrategySettings:
+    """The Signals tab's three paper strategies (``obscan.strategies``): display and alerts, never an order."""
+
+    enabled: bool = True
+    alerts: bool = True           # buzz the phone and Telegram: a new idea loudly, the rest quietly
+    fno: bool = True              # also price every F&O stock for them (quotes only, no history, no zone alerts)
+    extra: tuple[str, ...] = ()   # more NSE stocks to price for them, such as a smaller order winner
+
+    def __post_init__(self) -> None:
+        if len(self.extra) > MAX_STRATEGY_EXTRA:
+            raise ValueError(f"at most {MAX_STRATEGY_EXTRA} extra stocks for the Signals tab")
+
+
 NOTIFY_LEVELS = ("low", "medium", "high", "critical")
 INSTRUMENTS = ("options", "futures", "cash")
 DIGEST_CHOICES = (0, 15, 30, 60)
@@ -145,6 +162,7 @@ class Settings:
     notify: NotifySettings = field(default_factory=NotifySettings)
     events: tuple[str, ...] = ()  # "2026-12-05 10:00 RBI policy": warnings on the day (see obscan.calendar)
     news: NewsSettings = field(default_factory=NewsSettings)  # the News tab: display only, feeds no alert
+    strategies: StrategySettings = field(default_factory=StrategySettings)  # the Signals tab's paper strategies
 
     def __post_init__(self) -> None:
         if self.feed not in FEEDS:
@@ -201,6 +219,14 @@ def from_dict(data: dict[str, Any]) -> Settings:
         if set(news["sources"]) in (set(NEWS_SOURCES_0_14), set(NEWS_SOURCES_0_15)):  # saved with every source on
             news["sources"] = NEWS_SOURCES
     base["news"] = NewsSettings(**news)
+    strat = _known(StrategySettings, data.get("strategies"))
+    for key in ("enabled", "alerts", "fno"):
+        if key in strat:
+            strat[key] = _flag(strat[key])
+    if "extra" in strat:
+        named = clean_symbols(strat["extra"] or ())
+        strat["extra"] = tuple(s for s in named if "|" not in s and not canonical_index(s))  # stocks only
+    base["strategies"] = StrategySettings(**strat)
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])
         if base["symbols"] in _OLD_DEFAULTS:
@@ -272,7 +298,9 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
                        "instrument": nt.instrument, "trade_value": nt.trade_value,
                        "max_spread_pct": nt.max_spread_pct, "profile": nt.profile},
             "events": list(settings.events),
-            "news": {"enabled": settings.news.enabled, "sources": list(settings.news.sources)}}
+            "news": {"enabled": settings.news.enabled, "sources": list(settings.news.sources)},
+            "strategies": {"enabled": settings.strategies.enabled, "alerts": settings.strategies.alerts,
+                           "fno": settings.strategies.fno, "extra": list(settings.strategies.extra)}}
 
 
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
@@ -281,7 +309,7 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     for key in ("feed", "symbols", "timeframes", "alert_score", "warmup_days", "index_members", "events"):
         if key in update:
             data[key] = update[key]
-    for section in ("upstox", "kite", "telegram", "notify", "news"):
+    for section in ("upstox", "kite", "telegram", "notify", "news", "strategies"):
         changes = update.get(section)
         if not isinstance(changes, dict):
             continue

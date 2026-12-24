@@ -1,0 +1,2 @@
+Signals tab: three paper strategies at the open (auction gap fade, results-day short, order-win fade). Each idea shows why it was picked, its entry, planned exit and result after costs, with a forward tally for each strategy. Display and alerts only: no order is placed. Not financial advice.
+App updates: Settings, App updates checks GitHub for a newer version and installs it in place, keeping your settings, logins and journal.

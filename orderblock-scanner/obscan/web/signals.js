@@ -1,0 +1,208 @@
+// The Signals tab: three strategies from research (auction gap fade, results-day short, order-win fade), run here
+// on the live feed as paper trades. Each idea says why it was picked, when it was seen, its entry and planned exit,
+// and its result after costs; the tally counts how each strategy has done so far in this app.
+// Display and alerts only: no button places anything, and nothing here reaches a zone alert, a grade or the forward
+// test (tests/test_strategydesk.py).
+import { esc, fmtPx } from "./market.js";
+import { api, errorText } from "./transport.js";
+
+const POLL_MS = 10000;          // pushes repaint at once; the poll keeps an open trade's running result fresh
+const icon = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+const safeHref = (url) => (/^https?:\/\/[^\s]+$/i.test(url || "") ? url : "");
+const sign = (v) => (v > 0 ? "+" : v < 0 ? "−" : "");
+const pct = (v) => (v == null ? "—" : `${sign(v)}${Math.abs(v).toFixed(1)}%`);
+const bps = (v) => (v == null ? "—" : `${sign(v)}${Math.abs(v).toFixed(1)} bps`);
+const tone = (v) => (v == null || v === 0 ? "" : v > 0 ? "up" : "down");
+const rupee = (v) => (v == null ? "—" : `${sign(v)}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`);
+const px = (v) => (v == null ? "—" : `₹${fmtPx(v)}`);
+
+/** The reason line names the filing; this only links to it, so it can be read before acting. */
+function filingsHtml(r) {
+  const linked = r.filings.filter((f) => safeHref(f.link));
+  if (!linked.length) return "";
+  return `<div class="sg-files">${linked.map((f) => `<a href="${esc(safeHref(f.link))}" target="_blank"
+    rel="noopener noreferrer">${f.filing ? "Open the filing" : "Open the report"}</a>
+    <small>${esc(f.source)}, ${esc(f.time)}</small>`).join(" ")}</div>`;
+}
+
+function tradeHtml(r) {
+  const entry = r.entry == null ? `<small>entry</small> ${r.state === "watch" ? "waiting" : "none"}`
+    : `<small>entry</small> <b class="num">${px(r.entry)}</b> <small>at ${esc(r.entry_time)}</small>`;
+  const now = r.state === "open" && r.price != null ? ` <small>· now</small> <b class="num">${px(r.price)}</b>` : "";
+  const exit = r.exit == null ? `<small>exit planned</small> <b class="num">${esc(r.planned_exit)}</b>`
+    : `<small>exit</small> <b class="num">${px(r.exit)}</b> <small>at ${esc(r.exit_time)}</small>`;
+  return `<div class="sg-trade">${entry}${now}<span class="sg-sep"></span>${exit}</div>`;
+}
+
+function resultHtml(r) {
+  const res = r.result;
+  if (!res) return "";
+  const live = res.live ? " so far" : "";
+  return `<div class="sg-result"><b class="num ${tone(res.net_bps)}">${bps(res.net_bps)}</b>
+    <small>after costs${live} · ${rupee(res.rupees)} on your trade value · costs ${bps(r.cost_bps).replace("+", "")}</small>
+  </div>`;
+}
+
+function rowHtml(r) {
+  const notes = [];
+  if (!r.checked && r.check_note) notes.push(`${icon("alert")}<span>Not counted: ${esc(r.check_note)}</span>`);
+  if (!r.early) notes.push(`${icon("clock")}<span>Seen at ${esc(r.seen)}, too late to enter as tested: counted
+    apart from the on-time ones.</span>`);
+  if (r.note) notes.push(`${icon("info")}<span>${esc(r.note)}</span>`);
+  const side = r.side === "Buy" ? "up" : "down";
+  return `<article class="sg-row s-${esc(r.state)}">
+    <div class="sg-head">
+      <b class="sg-sym">${esc(r.symbol)}</b>
+      <span class="sg-side ${side}">${icon(side === "up" ? "up" : "down")}${esc(r.side)}</span>
+      <span class="sg-state">${esc(r.state_word)}</span>
+      <small class="sg-seen">seen ${esc(r.seen)}</small>
+    </div>
+    <div class="sg-why">${esc(r.why)}</div>
+    <div class="sg-gap num"><small>yesterday's close</small> ${px(r.prev_close)} <small>→ ${esc(r.seen)}</small>
+      ${px(r.ref)}</div>
+    ${filingsHtml(r)}
+    ${tradeHtml(r)}
+    ${resultHtml(r)}
+    ${notes.length ? `<div class="sg-notes">${notes.map((n) => `<div class="notice warn">${n}</div>`).join("")}</div>` : ""}
+  </article>`;
+}
+
+function ruleHtml(rule, rows) {
+  const body = rows.length ? rows.map(rowHtml).join("") : '<div class="empty small">No idea today.</div>';
+  return `<section class="sg-rule">
+    <div class="sg-rh"><h3>${esc(rule.name)}</h3><small>enter at ${esc(rule.entry)} · exit ${esc(rule.exit)}</small></div>
+    <details class="sg-plain"><summary>The rule, in plain words</summary><p>${esc(rule.plain)}</p>
+      <p><small>Research before this app: ${esc(rule.claim)}</small></p></details>
+    ${body}
+  </section>`;
+}
+
+function tallyHtml(t) {
+  if (!t.n && !t.uncounted && !t.missed) {
+    return `<div class="sg-tally"><div class="sg-th"><b>${esc(t.name)}</b><small>no paper trade yet</small></div>
+      <small>Research before this app: ${esc(t.claim)}</small></div>`;
+  }
+  const mean = t.mean_bps == null ? "no result yet" : `${bps(t.mean_bps)}${t.se_bps == null ? "" : ` ± ${t.se_bps.toFixed(1)}`}`;
+  const early = t.early.n ? `${t.early.n} entered in time: ${bps(t.early.mean_bps)}` : "none entered in time yet";
+  const apart = [t.uncounted ? `${t.uncounted} not counted` : "", t.missed ? `${t.missed} missed` : ""]
+    .filter(Boolean).join(" · ");
+  return `<div class="sg-tally">
+    <div class="sg-th"><b>${esc(t.name)}</b><small>${t.n} counted · ${t.wins} won</small></div>
+    <div class="num"><small>mean a trade, after costs</small> <b class="${tone(t.mean_bps)}">${mean}</b></div>
+    <small>${early}${apart ? ` · ${apart}` : ""} · total ${bps(t.total_bps)}</small>
+  </div>`;
+}
+
+function historyHtml(h) {
+  const net = h.net_bps == null ? `<span class="muted">${esc(h.state)}</span>`
+    : `<b class="num ${tone(h.net_bps)}">${bps(h.net_bps)}</b>`;
+  const counted = h.checked ? "" : ' <small class="muted">not counted</small>';
+  return `<li><small>${esc(h.day)}</small> <span>${esc(h.name)}</span> <b>${esc(h.side)} ${esc(h.symbol)}</b>
+    ${net}${counted}</li>`;
+}
+
+export class SignalsView {
+  constructor(host, dot) {
+    this.host = host;
+    this.dot = dot;
+    this.visible = false;
+    this.timer = null;
+    this.data = null;
+    host.innerHTML = SHELL;
+    this.parts = {};
+    host.querySelectorAll("[data-k]").forEach((el) => { this.parts[el.dataset.k] = el; });
+  }
+
+  set(key, html) {
+    const el = this.parts[key];
+    if (el && el.innerHTML !== html) el.innerHTML = html;
+  }
+
+  setVisible(on) {
+    if (on === this.visible) return;
+    this.visible = on;
+    clearInterval(this.timer);
+    this.timer = null;
+    if (!on) return;
+    if (this.dot) this.dot.hidden = true;
+    this.refresh();
+    this.timer = setInterval(() => this.refresh(), POLL_MS);
+  }
+
+  async refresh() {
+    const res = await api("GET", "/api/strategies");
+    if (!res.ok) {
+      this.set("sub", esc(errorText(res)));
+      return;
+    }
+    this.paint(res.body);
+  }
+
+  /** A push from the app: repaint if shown, else mark the tab when a new idea came in. */
+  onPush(msg) {
+    this.data = msg;
+    if (this.visible) this.paint(msg);
+    else if (this.dot && (msg.alerts_sent || []).some((a) => a.event === "new")) this.dot.hidden = false;
+  }
+
+  paint(d) {
+    this.data = d;
+    if (d.enabled === false) {
+      this.set("sub", "Off");
+      this.set("status", '<div class="notice">Signals is off in Settings. Turn it on to see the three paper strategies.</div>');
+      ["rules", "tally", "history"].forEach((k) => this.set(k, ""));
+      return;
+    }
+    this.set("sub", `${esc(d.day)} · ${esc(d.phase)}`);
+    this.set("status", this.statusHtml(d));
+    const rows = d.rows || [];
+    this.set("rules", d.rules.map((rule) => ruleHtml(rule, rows.filter((r) => r.rule === rule.key))).join(""));
+    this.set("tally", d.tally.map(tallyHtml).join(""));
+    this.set("history", d.history?.length ? `<ul class="sg-hist">${d.history.map(historyHtml).join("")}</ul>`
+      : '<div class="empty small">No finished paper trade yet.</div>');
+  }
+
+  statusHtml(d) {
+    const out = [];
+    if (d.sample) {
+      out.push(`<div class="notice warn">${icon("alert")}<span>Practice feed: the rows below are made up
+        (EXAMPLE-A, B and C) to show how the tab works. Log in to Upstox or Kite for real ideas.</span></div>`);
+    }
+    if (d.feed?.name === "kite") out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.feed.note)}</span></div>`);
+    if (d.news && d.news.state !== "ok" && !d.sample) out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.news.note)}</span></div>`);
+    if (!d.alerts) out.push(`<div class="notice">${icon("bell")}<span>Alerts for these ideas are off in Settings, Signals:
+      the tab still fills in.</span></div>`);
+    const n = d.nifty || {};
+    const nifty = n.gap_pct == null ? "not known yet" : `${pct(n.gap_pct)} <small>(${esc(n.note)})</small>`;
+    const what = d.costs?.instrument === "futures" ? "a stock future" : "an intraday cash trade";
+    out.push(`<div class="sg-facts">
+      <div><small>NIFTY's gap</small><b class="num ${tone(n.gap_pct)}">${nifty}</b></div>
+      <div><small>Stocks priced</small><b class="num">${esc(d.universe)}</b></div>
+      <div><small>NSE filings</small><b>${d.sample ? "none (practice)" : d.news?.state === "ok" ? "read all night"
+        : "incomplete"}</b></div>
+      <div><small>Costs taken off</small><b>${what} of ${rupee(d.costs?.trade_value).replace("+", "")}</b></div>
+    </div>`);
+    if (d.news?.state === "ok") out.push(`<small class="note">${esc(d.news.note)}</small>`);
+    return out.join("");
+  }
+}
+
+const SHELL = `
+  <div class="flow-head"><h2>Signals</h2><small data-k="sub"></small></div>
+  <div class="bd-banner notice info"><svg class="ico"><use href="#i-info"/></svg><span>Paper trades only: the app places
+    no order. Three strategies from earlier research, now tested forward here, after costs; the line above judges the
+    zone alerts, and these keep their own tally below. Not financial advice.</span></div>
+  <div class="sg-status" data-k="status"></div>
+  <div class="sg-rules" data-k="rules"></div>
+  <div class="block">
+    <div class="block-head"><h2>Forward tally</h2><small>paper trades in this app, after costs</small></div>
+    <div class="sg-tallies" data-k="tally"></div>
+    <small class="note">Counted: the night's NSE filings were read without a gap, so the rule could be checked. Entered
+      in time: the idea came while its entry was still open (before 09:07 for the auction, 09:16 for the order fade).
+      1 bps is 0.01% of the trade value: +50 bps on ₹5,00,000 is ₹2,500. A few trades say little: one trade can swing
+      by more than the whole edge, so judge each strategy only once it has dozens.</small>
+  </div>
+  <div class="block">
+    <div class="block-head"><h2>Finished paper trades</h2><small>latest first</small></div>
+    <div data-k="history"></div>
+  </div>`;

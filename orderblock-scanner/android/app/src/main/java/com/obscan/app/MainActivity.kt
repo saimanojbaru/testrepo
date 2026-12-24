@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             addJavascriptInterface(Bridge(), "ObscanBridge")
+            addJavascriptInterface(UpdateBridge(), "ObscanUpdater")
             loadUrl("https://$ASSET_HOST/static/index.html")
         }
         val frame = FrameLayout(this)
@@ -193,8 +194,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Settings, App updates (window.ObscanUpdater): [Updater] does the work and reports through __obscanUpdate. */
+    inner class UpdateBridge {
+        @JavascriptInterface
+        fun state(): String = Updater.state(applicationContext)
+
+        @JavascriptInterface
+        fun check() = Updater.check(applicationContext)
+
+        @JavascriptInterface
+        fun install() = Updater.install(applicationContext)
+
+        @JavascriptInterface
+        fun setAuto(on: Boolean) = Updater.setAuto(applicationContext, on)
+
+        /** Android's own switch for "install unknown apps" from this app, which an update needs once. */
+        @JavascriptInterface
+        fun openInstallSettings() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            main.post {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
+                }
+            }
+        }
+    }
+
     private fun attachPushes(visible: Boolean) {
         PushHub.sink = if (visible) { text -> main.post { js("window.__obscanPush(${JSONObject.quote(text)})") } } else null
+        Updater.sink = if (visible) {
+            { text -> main.post { js("window.__obscanUpdate && window.__obscanUpdate(${JSONObject.quote(text)})") } }
+        } else {
+            null
+        }
         pool.execute { runCatching { Engine.setForeground(visible) } }
     }
 
@@ -205,9 +237,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (pageReady) attachPushes(true)
+        Updater.launcher = { intent -> main.post { runCatching { startActivity(intent) } } }
+        Updater.takeConfirm()?.let { runCatching { startActivity(it) } }  // an update waiting for its confirm screen
+        Updater.autoCheck(applicationContext)
     }
 
     override fun onStop() {
+        Updater.launcher = null
         attachPushes(false)
         super.onStop()
     }

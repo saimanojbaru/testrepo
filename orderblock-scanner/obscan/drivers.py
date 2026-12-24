@@ -14,10 +14,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .config import AUCTION_MIN, NSE_CLOSE_MIN, NSE_OPEN_MIN, PRE_OPEN_MIN
 from .index_members import BASKETS, FITTED
 from .models import Bar, Tick
 from .sectors import sector_of
-from .timeutil import ist_day
+from .timeutil import ist_day, ist_seconds_of_day
 
 RECENT_MIN = 15          # the "now" window: what moved the index over the last 15 minutes
 HOUR_MIN = 60            # the Flow tab's sector rotation: points added over the last hour
@@ -91,6 +92,9 @@ class PriceBook:
         self._close: dict[str, float] = {}       # last close of the symbol's current day
         self._minutes: dict[str, deque[tuple[int, float]]] = {}
         self._value: dict[str, float] = {}       # today's average traded price x volume, as the feed reports
+        self._indicative: dict[str, tuple[float, int]] = {}  # the pre-open auction's indicative price, and when
+        self._opening: dict[str, tuple[float, int]] = {}     # today's open (the auction's price), and when
+        self._open_field: dict[str, float] = {}  # a feed's stated open, as first seen today: it can be stale
         self.latest = 0  # newest exchange time seen, epoch seconds
 
     @property
@@ -99,6 +103,7 @@ class PriceBook:
 
     def on_tick(self, tick: Tick) -> None:
         self._roll(tick.symbol, tick.ts)
+        self._note_auction(tick)
         self.last[tick.symbol] = tick.price
         self._close[tick.symbol] = tick.price
         if tick.prev_close:
@@ -129,6 +134,41 @@ class PriceBook:
         self._day[symbol] = day
         self._minutes.pop(symbol, None)
         self._value.pop(symbol, None)
+        for daily in (self._indicative, self._opening, self._open_field):
+            daily.pop(symbol, None)
+
+    def _note_auction(self, tick: Tick) -> None:
+        """The pre-open auction's price: indicative while orders are taken (09:00-09:08), then the day's open.
+
+        Upstox sends the indicative price itself (``iep``). Kite states the day's open, and its forum says the
+        auction's price lands there only once it is out, so a Kite open before 09:08 counts once it has moved (the
+        first one seen can be yesterday's). From 09:08 to 09:15 nothing trades, so the last price is the auction's."""
+        symbol, minute = tick.symbol, ist_seconds_of_day(tick.ts) // 60
+        if minute >= NSE_CLOSE_MIN:
+            return
+        if minute < PRE_OPEN_MIN:  # before the pre-open, a stated open is yesterday's
+            if tick.open:
+                self._open_field.setdefault(symbol, tick.open)
+            return
+        if minute >= NSE_OPEN_MIN:
+            if tick.open and symbol not in self._opening:  # started late: the open a feed states is the auction's
+                self._opening[symbol] = (tick.open, tick.ts)
+            return
+        if minute >= AUCTION_MIN:
+            self._opening[symbol] = (tick.price, tick.ts)
+            return
+        if tick.iep:
+            self._indicative[symbol] = (tick.iep, tick.ts)
+        elif tick.open and tick.open != self._open_field.setdefault(symbol, tick.open):
+            self._indicative[symbol] = (tick.open, tick.ts)
+
+    def indicative(self, symbol: str) -> tuple[float, int] | None:
+        """The pre-open auction's latest indicative price today, and when it came (None if the feed sent none)."""
+        return self._indicative.get(symbol)
+
+    def opening(self, symbol: str) -> tuple[float, int] | None:
+        """Today's open, the price the pre-open auction matched at, and when the app saw it."""
+        return self._opening.get(symbol)
 
     def _mark(self, symbol: str, ts: int, price: float) -> None:
         self.latest = max(self.latest, ts)

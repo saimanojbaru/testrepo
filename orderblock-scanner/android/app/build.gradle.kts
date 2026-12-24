@@ -20,8 +20,8 @@ android {
         applicationId = "com.obscan.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.17.0"
+        versionCode = 21
+        versionName = "0.18.0"
         ndk {
             // Chaquopy's Python 3.13 supports 64-bit devices only; x86_64 is for emulators.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -95,4 +95,6 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.12.4")
     implementation("androidx.webkit:webkit:1.14.0")
     testImplementation("junit:junit:4.13.2")
+    // Android's own org.json exists only on a phone; the JVM tests of the update check read JSON with this one.
+    testImplementation("org.json:json:20160810")
 }

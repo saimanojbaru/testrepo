@@ -68,6 +68,8 @@ class Tick:
     oi: float | None = None
     prev_close: float | None = None  # previous session's close, as the exchange reports it
     atp: float | None = None  # today's average traded price, as the exchange reports it
+    open: float | None = None  # the day's open as the feed states it (Kite); see ``drivers.PriceBook.opening``
+    iep: float | None = None  # the auction's indicative equilibrium price while an auction runs (Upstox)
 
 
 @dataclass(frozen=True, slots=True)

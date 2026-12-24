@@ -77,6 +77,8 @@ PAUSE_READS = 2                      # a read more than two intervals (+1 min) a
 PAUSE_GRACE_SEC = 60                 # reading after a break: what came out meanwhile is backlog
 TICK_SEC = 1.0
 PRICE_CHECK_SEC = 15                 # how often the price record looks for windows that have closed
+COVER_FILE = "coverage.json"         # each source's unbroken record (from, last good read), kept across restarts
+COVER_SAVE_SEC = 60                  # how often it is written
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 _HTTP_WORDS = {403: "refused the request", 404: "has no such feed", 429: "asked for fewer requests"}
 _VALIDATOR = re.compile(r"^[\x20-\x7e]{1,200}$")  # a header value sent back must be plain, short text
@@ -156,6 +158,7 @@ class NewsBook:
         self.seen: dict[str, None] = {}  # insertion-ordered set of keys, kept longer than the items
         self.names: dict[str, str] = {}  # NSE company -> symbol, learnt from filings whose file name names it
         self.loaded = folder is None
+        self._day_cache: dict[int, tuple[int, list[NewsItem]]] = {}  # day -> (file size, its items)
 
     def load(self, now: int) -> None:
         """The last few days' items, with the times they were first recorded."""
@@ -197,6 +200,33 @@ class NewsBook:
 
     def rows(self) -> list[NewsItem]:
         return sorted(self.items.values(), key=_sort_time, reverse=True)
+
+    def window(self, start: int, end: int, now: int) -> list[NewsItem]:
+        """Every item whose own time (or, without one, its arrival) is in [start, end), oldest first. Read from the
+        day files when the book keeps them, so the screens' cut (``MAX_ITEMS``) hides none of a busy evening."""
+        pool = list(self.items.values())
+        if self.folder is not None:
+            for day in range(ist_day(start), ist_day(now) + 1):  # an item is filed under the day it arrived
+                pool.extend(self._day_items(day))
+        found: dict[str, NewsItem] = {}
+        for item in pool:
+            at = item.published if item.published is not None else item.recorded
+            if start <= at < end:
+                found.setdefault(item.key, item)
+        return sorted(found.values(), key=lambda i: (i.published if i.published is not None else i.recorded))
+
+    def _day_items(self, day: int) -> list[NewsItem]:
+        assert self.folder is not None
+        path = self.folder / _day_file(day)
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return []
+        cached = self._day_cache.get(day)
+        if cached is None or cached[0] != size:
+            cached = (size, _read_day(path))
+            self._day_cache[day] = cached
+        return cached[1]
 
     def stats(self, now: int) -> dict[str, dict[str, int | None]]:
         """Per source, today's typical (median) gap over items that arrived while the app ran."""
@@ -287,6 +317,7 @@ class SourceState:
     error: str | None = None
     listed: int = 0  # items in the last good read
     reading_since: int | None = None  # the start of the current unbroken stretch of good reads
+    covered_from: int | None = None  # every item the source listed from then on is in the record (see _chain)
     validators: dict[str, str] = field(default_factory=dict)  # the feed's ETag and Last-Modified, sent back
 
 
@@ -308,10 +339,13 @@ class NewsDesk:
         self.watch = watch
         self.prices = prices  # the price around each item (live only); None leaves the rows without it
         self.tracker = tracker  # the live tracker: the price before each item's news, and since; None: clock only
+        self._saved_cover: dict[str, tuple[int, int]] = {}  # the last run's record per source: (from, last good read)
+        self._cover_saved = 0
 
     async def run(self, push: Callable[[dict[str, Any]], None]) -> None:
         if not self.book.loaded:
             await asyncio.to_thread(self.book.load, int(self.clock()))
+            await asyncio.to_thread(self.load_cover)
         if self.prices is not None and not self.prices.loaded:
             await asyncio.to_thread(self.prices.load, int(self.clock()))
         checked = 0.0
@@ -358,9 +392,11 @@ class NewsDesk:
         if state.last_ok is None or state.reading_since is None or now - state.last_ok > pause_limit(state.spec,
                                                                                                     state.last_ok):
             state.reading_since = now  # the first good read, or the first after a break
+            state.covered_from = self._chain(state, found, now)
         state.reads += 1
         state.failures, state.error, state.last_ok = 0, None, now
         state.next_at = now + read_interval(state.spec, now)
+        self._save_cover(now)
         if found is None:  # unchanged since the last read (HTTP 304)
             return self.update([])
         state.listed = len(found)
@@ -380,6 +416,49 @@ class NewsDesk:
         if spec.parser == "gdelt":
             return parse_gdelt(raw), now
         return (parse_nse(raw) if spec.parser == "nse" else parse_rss(raw, spec.key)), now
+
+    def _chain(self, state: SourceState, found: list[NewsItem] | None, now: int) -> int:
+        """Where the source's record turns complete, at the first read of a stretch: a feed lists its latest items, so
+        everything from the oldest one listed is in hand. When that reaches back to the last good read before (in this
+        run, or the run before), the record is unbroken from where that one's began."""
+        if found is None:  # unchanged since the last read: nothing came out in between
+            floor = state.last_ok if state.last_ok is not None else now
+        else:
+            floor = min((i.published for i in found if i.published is not None), default=now)
+        before = ((state.covered_from, state.last_ok) if state.covered_from is not None and state.last_ok is not None
+                  else self._saved_cover.get(state.spec.key))
+        return before[0] if before is not None and floor <= before[1] else floor
+
+    def load_cover(self) -> None:
+        """The last run's record per source, if this one starts before a new read could chain on to it."""
+        if self.book.folder is None:
+            return
+        try:
+            raw = json.loads((self.book.folder / COVER_FILE).read_text(encoding="utf-8"))
+            self._saved_cover = {str(k): (int(v[0]), int(v[1])) for k, v in raw.items()}
+        except (OSError, ValueError, TypeError, IndexError, AttributeError):
+            self._saved_cover = {}
+
+    def _save_cover(self, now: int) -> None:
+        if self.book.folder is None or now - self._cover_saved < COVER_SAVE_SEC:
+            return
+        self._cover_saved = now
+        data = {s.spec.key: [s.covered_from, s.last_ok] for s in self.states
+                if s.covered_from is not None and s.last_ok is not None}
+        try:
+            self.book.folder.mkdir(parents=True, exist_ok=True)
+            tmp = self.book.folder / (COVER_FILE + ".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(self.book.folder / COVER_FILE)
+        except OSError:
+            log.exception("news: could not save the record's coverage")
+
+    def coverage(self, key: str) -> tuple[int, int] | None:
+        """(from, to): the source's record is complete over that span, to its last good read. None before one."""
+        for state in self.states:
+            if state.spec.key == key and state.covered_from is not None and state.last_ok is not None:
+                return state.covered_from, state.last_ok
+        return None
 
     def _failed(self, state: SourceState, error: str) -> dict[str, Any]:
         now = int(self.clock())

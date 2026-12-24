@@ -16,6 +16,7 @@ from obscan.news import FILING, HEADLINE, NewsItem, find_symbols
 from obscan.newsdesk import NewsBook, NewsDesk, item_row, news_text, read_interval, sample_items
 from obscan.newsimpact import (
     SECTOR_LABEL,
+    event_kind,
     impact_of,
     impact_text,
     link_text,
@@ -270,3 +271,20 @@ def test_practice_news_shows_what_an_item_may_move_from_the_first_read():
     crude = next(r for r in rows if "crude" in r["title"])
     assert crude["title"].endswith("(made-up example)")
     assert [link["label"] for link in crude["impact"]["links"]][:2] == ["Fuel retailers", "Oil producers"]
+
+
+def test_event_kind_reads_results_and_order_wins_from_the_subject_or_headline():
+    def filing(subject: str) -> NewsItem:
+        return NewsItem("k", "nse", FILING, "Some Company Limited", subject, "", 1)
+
+    results = ["Financial Result Updates", "Integrated Filing- Financial", "Publish Audited Results"]
+    orders = ["Bagging/Receiving of orders/contracts", "Bagging/Receiving of orders/contracts (Sub-para 4-Para B)"]
+    neither = ["Clarification - Financial Results", "Reply to Clarification- Financial results",
+               "Board Meeting Intimation for Financial Results", "Newspaper Publication - Financial Results",
+               "Outcome of Board Meeting", "Action(s) taken or orders passed",
+               "Receipt of order from GST authority"]  # a tax or court order is not a win
+    assert [event_kind(filing(x)) for x in results] == ["results"] * 3
+    assert [event_kind(filing(x)) for x in orders] == ["order"] * 2
+    assert {event_kind(filing(x)) for x in neither} == {"other"}
+    assert event_kind(headline("NBCC India bags \u20b9207 crore orders from HAL, HUDCO")) == "order"
+    assert event_kind(headline("Court orders probe into the firm")) == "other"

@@ -19,7 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger
 object Notifications {
     const val ENGINE_CHANNEL = "engine"
     const val ALERT_CHANNEL = "alerts"
+    const val UPDATE_CHANNEL = "updates"
     const val ENGINE_ID = 1
+    private const val UPDATE_ID = 2
     private val nextAlertId = AtomicInteger(100)
 
     fun ensureChannels(context: Context) {
@@ -32,6 +34,10 @@ object Notifications {
         manager.createNotificationChannel(
             NotificationChannel(ALERT_CHANNEL, context.getString(R.string.channel_alerts),
                 NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) }
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(UPDATE_CHANNEL, context.getString(R.string.channel_updates),
+                NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -68,8 +74,14 @@ object Notifications {
             "high" -> "❗ "
             else -> ""
         }
-        val digest = alert.optString("kind") == "digest"
-        val title = if (digest) alert.optString("title") else "$mark${alert.optString("symbol")} · ${alert.optInt("tf")}m"
+        // A digest and a strategy alert (the Signals tab) carry their own title; a zone alert is titled by its stock.
+        val kind = alert.optString("kind")
+        val digest = kind == "digest" || kind == "strategy"
+        val title = if (digest) {
+            "$mark${alert.optString("title")}"
+        } else {
+            "$mark${alert.optString("symbol")} · ${alert.optInt("tf")}m"
+        }
         // A plan alert says why it got its tier (for grade A: the estimated result after costs).
         val why = alert.optString("why")
         val body = if (!digest && alert.has("plan") && why.isNotEmpty()) {
@@ -95,6 +107,18 @@ object Notifications {
             .setContentIntent(openApp(context))
             .build()
         post(context, nextAlertId.incrementAndGet(), notification)
+    }
+
+    /** After an in-app update: the old app closed, and the scanner starts again only when the app is opened. */
+    fun updated(context: Context, version: String) {
+        val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(context.getString(R.string.update_done_title, version))
+            .setContentText(context.getString(R.string.update_done_body))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context))
+            .build()
+        post(context, UPDATE_ID, notification)
     }
 
     /** Posts only if notifications are allowed; the user can revoke that at any moment. */

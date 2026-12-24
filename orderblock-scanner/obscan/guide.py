@@ -98,6 +98,7 @@ TOP_BAR = (
 TAB_PURPOSE = {
     "market": "The market and your watchlist, right now",
     "news": "News from every source, and what it may move",
+    "signals": "Paper strategies at the open, after costs",
     "flow": "Where today's money is going, not a signal",
     "board": "Setups near a zone, with option and costs",
     "chart": "Price chart with buyer and seller zones",
@@ -120,6 +121,16 @@ SCREENS = (
      "app. Beside each stock the app prices you see its move today and since the news came, so you can see whether "
      "the market cares. Tap a sector at the top to see only its news. Public news is usually priced within "
      "minutes: it is context, and nothing on this tab changes an alert, a grade or a plan."),
+    ("signals", "Signals", "Three strategies from earlier research, run here as paper trades on the live feed. The "
+     "auction gap fade: a stock opens 2-8% away from yesterday's close (3-8% for a NIFTY 50 stock), the same way as "
+     "NIFTY, with no NSE filing from the company overnight; bet on part of the gap closing, entering at the pre-open"
+     " auction price. The results-day short: a stock filed its results overnight and opens less than 2% away; sell "
+     "at the open and buy back before the close. The order-win fade: a stock opens more than 1% ahead of NIFTY after"
+     " an order win; sell at 09:16 and buy back at 10:00. Ideas for the first two come from 09:02, while the pre-"
+     "open still takes orders, on Upstox; Kite states the auction price only after the orders close, so its ideas "
+     "come too late to enter as tested. Each row says why it was picked, when it was seen, its entry, its planned "
+     "exit and its result after costs. The tally counts only nights whose NSE filings the app read without a gap. "
+     "Paper only: the app places no order, and nothing here changes a zone alert, a grade or the forward test."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
     ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "
@@ -269,6 +280,12 @@ WORDS = (
      "registration and starting a new test."),
     ("Practice", "Simulated prices (the Simulator feed) or practice option quotes. The PRACTICE pill shows it; "
      "practice results never count in the forward test."),
+    ("bps (basis points)", "A hundredth of a percent: 100 bps is 1%. The Signals tab gives each paper trade's "
+     "result in bps after costs, so +50 bps on a ₹5,00,000 trade is ₹2,500, and costs of 5.5 bps are ₹275."),
+    ("Pre-open auction", "From 09:00 to 09:07 NSE collects orders without trading, then at about 09:08 matches them "
+     "at one price, the official open. Upstox shows the price it would match at while orders come in; Kite shows it "
+     "only after. The Signals tab's gap fade and results short enter at that price, so their ideas have to come "
+     "before 09:07."),
     ("Paper trading", "Writing a trade down instead of placing it, then checking how it would have done. The "
      "Practice record does this for every plan alert."),
     ("Stale", "A price that has not updated for a while. Don't act on a plan whose price is stale."),

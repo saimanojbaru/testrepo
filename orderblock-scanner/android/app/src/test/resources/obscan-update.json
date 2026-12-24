@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "package": "com.obscan.app",
+  "versionCode": 22,
+  "versionName": "0.18.1",
+  "file": "obscan-0.18.1.apk",
+  "size": 31457280,
+  "sha256": "1f3ce40415a2081fa3eee75fc39fff8e56c22270d1a978a7249b592dcebd20b4",
+  "signer": "669f979262fe9fa788fd8e0f490f64cb72547effe39e63d31867bd33962413cc",
+  "minSdk": 24,
+  "notes": "Same as 0.18.0: published so the in-app update can be tried once.",
+  "published": "2026-12-24"
+}

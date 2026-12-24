@@ -1,5 +1,7 @@
-// Settings dialog: data feed, watchlist, broker logins, how you trade, notification priority, calendar and Telegram.
+// Settings dialog: app updates (Android app), data feed, watchlist, broker logins, how you trade, notification priority,
+// calendar and Telegram.
 import { api, errorText, isNative, onLoginRedirect, startLogin } from "./transport.js";
+import { wireUpdates } from "./updates.js";
 
 const $ = (id) => document.getElementById(id);
 const BROKERS = ["upstox", "kite"];
@@ -75,6 +77,11 @@ function fill(view) {
   const news = view.news || { enabled: false, sources: [] };
   $("newsEnabled").checked = news.enabled;
   $("newsSources").querySelectorAll("input").forEach((box) => { box.checked = news.sources.includes(box.value); });
+  const sg = view.strategies || { enabled: true, alerts: true, fno: true, extra: [] };
+  $("sgEnabled").checked = sg.enabled;
+  $("sgAlerts").checked = sg.alerts;
+  $("sgFno").checked = sg.fno;
+  $("sgExtra").value = sg.extra.join(", ");
   savedRules = RULE_FIELDS.map(ruleValue);
   showRuleWarning();
 }
@@ -139,6 +146,8 @@ function collect() {
     events: $("setEvents").value,
     news: { enabled: $("newsEnabled").checked,
       sources: [...$("newsSources").querySelectorAll("input:checked")].map((box) => box.value) },
+    strategies: { enabled: $("sgEnabled").checked, alerts: $("sgAlerts").checked, fno: $("sgFno").checked,
+      extra: $("sgExtra").value },
   };
   return update;
 }
@@ -233,6 +242,7 @@ export function wireSettings() {
     $(id).innerHTML = LEVELS.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
   }
   wireDesktopNotify();
+  wireUpdates();
   $("settingsBtn").addEventListener("click", openSettings);
   $("setClose").addEventListener("click", () => $("settings").close());
   $("setSave").addEventListener("click", () => save());

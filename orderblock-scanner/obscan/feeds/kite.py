@@ -61,6 +61,7 @@ def parse_packet(packet: bytes) -> dict[str, Any] | None:
     out: dict[str, Any] = {"token": token, "ltp": _price(packet, 4, divisor)}
     size = len(packet)
     if size in (28, 32):  # index packets (quote/full)
+        out["open"] = _price(packet, 16, divisor)
         out["close"] = _price(packet, 20, divisor)  # the previous session's close
         if size == 32:
             out["ts"] = _u32(packet, 28)
@@ -68,6 +69,7 @@ def parse_packet(packet: bytes) -> dict[str, Any] | None:
     if size in (44, 184):
         out["atp"] = _price(packet, 12, divisor)  # average traded price today
         out["volume"] = _u32(packet, 16)
+        out["open"] = _price(packet, 28, divisor)  # the day's open: the pre-open auction's price, once it is out
         out["close"] = _price(packet, 40, divisor)
         if size == 184:
             out["last_trade_time"] = _u32(packet, 44)
@@ -110,6 +112,7 @@ def packet_to_tick(raw: dict[str, Any], symbol: str, now: float) -> Tick:
         oi=float(raw["oi"]) if raw.get("oi") else None,
         prev_close=raw.get("close") or None,
         atp=raw.get("atp") or None,
+        open=raw.get("open") or None,
     )
 
 

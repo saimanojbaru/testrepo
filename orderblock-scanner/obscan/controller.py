@@ -20,8 +20,8 @@ from typing import Any
 
 from .calendar import parse_events
 from .chain import chain_view
-from .config import ScannerConfig
-from .costs import after_costs
+from .config import NSE_OPEN_MIN, ScannerConfig
+from .costs import after_costs, round_trip_bps
 from .drivers import PriceBook
 from .evidence import GRADE_EDGE_R, evidence_payload
 from .factors import inventory_payload
@@ -33,8 +33,9 @@ from .journal import SCHEMA_VERSION, Journal, changed_keys, day_name
 from .linkage import flip_map
 from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
-from .news import LIVE_SOURCES, SAMPLE
+from .news import ALL_SOURCES, FILING, LIVE_SOURCES, SAMPLE
 from .newsdesk import NewsBook, NewsDesk, SourceState, off_message
+from .newsimpact import event_kind, order_winners
 from .newsprice import NewsPrices
 from .newstrack import NewsTracker
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
@@ -49,11 +50,16 @@ from .settings import (
     BROKERS,
     Settings,
     SettingsStore,
+    StrategySettings,
     apply_update,
     display_symbol,
     public_view,
 )
+from .stocknames import FNO_NAMES
+from .strategies import BookQuotes, Filing, Filings, prev_session_close
+from .strategydesk import Context, StrategyDesk
 from .telegram import TelegramBot, TelegramClient, detect_chats
+from .timeutil import day_start_utc, ist_day
 from .tradelog import TradeIndex
 
 log = logging.getLogger(__name__)
@@ -61,6 +67,8 @@ MAX_CHART_BARS = 2000
 ALERTS_LIMIT = 300
 NEWS_MODES = ("settings", "live", "sample", "off")  # settings: live when Settings > News is on
 TRACK_KEYS_MAX = 60  # rows one tracker refresh may name (a screen names the rows it shows)
+STRATEGY_STEP_SEC = 1.0   # the paper strategies look at the prices about once a second
+FILINGS_EVERY_SEC = 15    # the night's filings are read from the news record at most this often
 
 
 class ApiError(Exception):
@@ -135,6 +143,12 @@ class Controller:
         self._news_trackers = {"live": NewsTracker(self._price_book),
                                "sample": NewsTracker(self._price_book, practice=True)}
         self.news: NewsDesk | None = None
+        # The Signals tab's paper strategies: kept across restarts, so a Settings save cannot drop an open paper trade.
+        self.strategies = StrategyDesk(store.path.parent / "strategies" if store is not None else None,
+                                       self._strategy_cost)
+        self._strategy_prefs = StrategySettings()
+        self._nse_ticked = False
+        self._filings_cache: tuple[int, int, Filings] | None = None
 
     # ----- lifecycle -------------------------------------------------------------------------
     def settings(self) -> Settings:
@@ -146,7 +160,8 @@ class Controller:
         error = None
         try:
             feed = (self._feed_factory() if self._feed_factory
-                    else make_feed(settings, self.http, cache_dir=self._cache_dir()))
+                    else make_feed(settings, self.http, cache_dir=self._cache_dir(),
+                                   also=strategy_universe(settings)))
         except ValueError as exc:
             feed, error = IdleFeed([display_symbol(s) for s in settings.symbols]), str(exc)
         self.bot = self._make_bot(settings)
@@ -185,7 +200,8 @@ class Controller:
         except ValueError as exc:
             log.warning("telegram disabled: %s", exc)
             return None
-        return TelegramBot(client, tg.chat_id, lambda: self.runtime, news=self.news_message)
+        return TelegramBot(client, tg.chat_id, lambda: self.runtime, news=self.news_message,
+                           strategies=self.strategies_message)
 
     async def start(self) -> None:
         settings = self.settings()
@@ -199,6 +215,12 @@ class Controller:
         self.news = self._news_desk(settings)
         if self.news is not None:  # needs no broker: news runs even while the feed waits for a login
             self._tasks.append(asyncio.create_task(self.news.run(self.hub.broadcast)))
+        self._strategy_prefs, self._nse_ticked = settings.strategies, "nse" in settings.news.sources
+        self._filings_cache = None
+        if settings.strategies.enabled:
+            if not self.strategies.loaded:
+                self.strategies.load(int(time.time()))
+            self._tasks.append(asyncio.create_task(self._strategy_loop()))
         self.hub.broadcast(self.hello())
 
     def _news_desk(self, settings: Settings) -> NewsDesk | None:
@@ -233,6 +255,85 @@ class Controller:
         none_ticked = self.news_mode in ("settings", "live") and n.enabled and not n.sources
         return off_message(int(time.time()), "No source is ticked in Settings, Events (news)." if none_ticked
                            else "News is off. Turn it on in Settings, Events (news).")
+
+    # ----- the Signals tab: three paper strategies on the live feed ---------------------------------------
+    async def _strategy_loop(self) -> None:
+        while True:
+            await asyncio.sleep(STRATEGY_STEP_SEC)
+            try:
+                self.strategy_step()
+            except Exception:  # a broken step must not stop the scanner; the next second tries again
+                log.exception("strategy step failed")
+
+    def strategy_step(self) -> list[dict[str, Any]]:
+        """Move the paper strategies on to now, deliver their alerts and refresh the open tabs. Returns the alerts."""
+        rt = self.runtime
+        if rt is None or rt.error is not None or rt.practice:
+            return []  # no live prices: the practice feed has no pre-open, and its tab shows made-up rows
+        now = rt.exchange_now()
+        events = self.strategies.step(now, BookQuotes(rt.prices), self._night_filings(now))
+        if not events:
+            return []
+        alerts = self.strategies.alerts(events, now, self._trade_value(), self._strategy_prefs.alerts)
+        for alert in alerts:
+            self._deliver_strategy(alert)
+        self.hub.broadcast({**self.strategies_message(), "alerts_sent": alerts})
+        return alerts
+
+    def _deliver_strategy(self, alert: dict[str, Any]) -> None:
+        """To the phone and Telegram, beside the zone alerts' router: its caps and windows are for zone alerts."""
+        outputs = [*self.sinks, *([self.bot.on_alert] if self.bot is not None else [])]
+        for sink in outputs:
+            try:
+                sink(alert)
+            except Exception:
+                log.exception("strategy alert sink failed")
+
+    def _strategy_cost(self, price: float) -> float:
+        """Round-trip costs in bps for a paper trade: the stock future's when that is how you trade, else an intraday
+        cash trade's, at your trade value (Settings, How you trade)."""
+        rt = self.runtime
+        instrument = rt.instrument if rt is not None else self.settings().notify.instrument
+        return round_trip_bps("futures" if instrument == "futures" else "cash", self._trade_value())
+
+    def _night_filings(self, now: int) -> Filings | None:
+        """The night's exchange filings and order-win reports, from the live news record. None: news is off."""
+        desk = self.news
+        if desk is None or desk.mode != "live":
+            return None
+        day = ist_day(now)
+        cached = self._filings_cache
+        if cached is not None and cached[0] == day and 0 <= now - cached[1] < FILINGS_EVERY_SEC:
+            return cached[2]
+        start, end = prev_session_close(day), day_start_utc(day) + NSE_OPEN_MIN * 60
+        rows: list[Filing] = []
+        for item in self._news_books["live"].window(start, end, now):
+            kind, filed = event_kind(item), item.kind == FILING
+            if not filed and kind != "order":
+                continue  # a news report counts only as an order win; any exchange filing counts
+            at = item.published if item.published is not None else item.recorded
+            spec = ALL_SOURCES.get(item.source)
+            for symbol in (order_winners(item) if kind == "order" else item.symbols):
+                rows.append(Filing(symbol, at, item.text if filed else item.title, kind,
+                                   spec.name if spec else item.source, filed, item.link))
+        filings = Filings(rows, desk.coverage("nse"))
+        self._filings_cache = (day, now, filings)
+        return filings
+
+    def strategies_message(self) -> dict[str, Any]:
+        """The Signals tab: the day's ideas and paper trades with their result after costs, and the tally."""
+        rt = self.runtime
+        live = rt is not None and rt.error is None
+        now = rt.exchange_now() if rt is not None else int(time.time())
+        prefs = self._strategy_prefs
+        news = "off" if self.news is None or self.news.mode != "live" else ("on" if self._nse_ticked else "no_nse")
+        quotes = BookQuotes(rt.prices) if live and rt is not None else None
+        ctx = Context(feed=("sim" if rt.practice else rt.feed.name) if live and rt is not None else "none",
+                      news=news, covered=self.news.coverage("nse") if news == "on" and self.news else None,
+                      trade_value=self._trade_value(),
+                      instrument="futures" if rt is not None and rt.instrument == "futures" else "cash",
+                      universe=len(quotes.stocks()) if quotes is not None else 0, alerts=prefs.alerts)
+        return {**self.strategies.message(now, quotes, ctx), "enabled": prefs.enabled}
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -293,6 +394,8 @@ class Controller:
             return guide_payload()
         if route == "/api/news":  # nor does the news, which needs no broker
             return self.news_message()
+        if route == "/api/strategies":  # the Signals tab: shown with or without a broker
+            return self.strategies_message()
         if route == "/api/news/track":  # the live tracker's numbers, refreshed every few seconds by the Events tab
             return self.news.track_message(_keys(query)) if self.news is not None else {
                 "type": "news_track", "mode": "off", "now": int(time.time()), "feed": "none", "opens": None,
@@ -511,3 +614,12 @@ def _broker(body: dict[str, Any]) -> str:
 def _switch_feed(settings: Settings, broker: str) -> Settings:
     """Logging in to a broker while on the simulator switches the live feed to that broker."""
     return replace(settings, feed=broker) if settings.feed == "sim" else settings
+
+
+def strategy_universe(settings: Settings) -> tuple[str, ...]:
+    """The stocks a live feed also prices for the Signals tab: the F&O list (NSE's liquid stocks) and the extra ones
+    named in Settings. Quotes only: they get no history and no zone engine."""
+    s = settings.strategies
+    if not s.enabled:
+        return ()
+    return tuple(dict.fromkeys([*(FNO_NAMES if s.fno else ()), *s.extra]))

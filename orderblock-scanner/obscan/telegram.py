@@ -36,6 +36,7 @@ from .profiles import PROFILE_KEYS, PROFILES, TESTED_EXIT_R
 from .profiles import record_text as profile_record_text
 from .review import review_text
 from .sectors import is_index
+from .strategydesk import strategies_text
 from .timeutil import fmt_ist
 
 if TYPE_CHECKING:
@@ -160,6 +161,8 @@ HELP = (
     "/review - research: how finished plan trades did, by grade and against random entries, and the latest ones\n"
     "/news [SYMBOL] - the latest events from every source, each with its times and the sectors and stocks it may "
     "move (display only)\n"
+    "/strategies - today's auction gap fade, results-day short and order-win fade ideas, their paper trades after "
+    "costs, and each one's forward tally (paper only, no orders)\n"
     "/grades - what grade A, B and C mean, in plain words and rupees; /grades why - why A needs 13:00\n"
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
@@ -217,7 +220,7 @@ def detect_chats(client: TelegramClient) -> list[dict[str, str]]:
 
 def format_alert(alert: dict[str, Any]) -> str:
     practice = "[Practice] " if alert.get("practice") else ""
-    if alert.get("kind") == "digest":
+    if alert.get("kind") in ("digest", "strategy"):
         return f"{practice}{alert['title']}\n{alert['text']}"
     mark = TIER_MARK.get(str(alert.get("tier", "")), "")
     line = (f"{practice}{mark}{ARROW.get(alert.get('direction', ''), '•')} {alert['time']} "
@@ -313,11 +316,13 @@ class TelegramBot:
         runtime: Callable[[], Runtime | None],
         clock: Callable[[], float] = time.time,
         news: Callable[[], dict[str, Any]] | None = None,
+        strategies: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.client = client
         self.chat_id = str(chat_id).strip()
         self._runtime = runtime
         self._news = news
+        self._strategies = strategies
         self._clock = clock
         self._pending: list[dict[str, Any]] = []
         self._offset = 0
@@ -366,7 +371,8 @@ class TelegramBot:
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
             "/events": self._events, "/flow": self._flow, "/board": self._board, "/profile": self._profile,
-            "/factors": self._factors, "/news": self._news_cmd,
+            "/factors": self._factors, "/news": self._news_cmd, "/strategies": self._strategies_cmd,
+            "/signals": self._strategies_cmd,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -603,6 +609,11 @@ class TelegramBot:
             return "News is not available here."
         symbol = args[0].upper() if args else None
         return news_text(self._news(), canonical_index(symbol) or symbol if symbol else None)
+
+    def _strategies_cmd(self, _args: list[str]) -> str:
+        if self._strategies is None:
+            return "The Signals tab is not available here."
+        return strategies_text(self._strategies(), MAX_MESSAGE)
 
     def _board(self, _args: list[str]) -> str:
         rt = self._runtime()

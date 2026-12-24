@@ -8,7 +8,8 @@ Needs only ``websocket-client``; the protobuf messages are decoded by field numb
     FullFeed     {1 marketFF MarketFullFeed | 2 indexFF IndexFullFeed}
     MarketFullFeed {1 ltpc, 2 marketLevel {1 bidAskQuote[] {2 bidP, 4 askP}}, 6 vtt, 7 oi}
     IndexFullFeed  {1 ltpc}
-    LTPC         {1 ltp double, 2 ltt int64 (ms), 3 ltq int64}
+    LTPC         {1 ltp double, 2 ltt int64 (ms), 3 ltq int64, 4 cp double,
+                  5 iep DoubleValue {1 value}: the auction's indicative price, sent only while an auction runs}
 
 The access token comes from the daily OAuth login (``obscan login upstox``).
 """
@@ -69,8 +70,11 @@ def feed_to_tick(symbol: str, feed: pw.Fields, fallback_ms: int) -> Tick | None:
     ltp = pw.double(ltpc, 1) if ltpc else None
     if not ltp:
         return None
-    ts_ms = pw.int64(ltpc, 2) or fallback_ms
     prev_close = pw.double(ltpc, 4) or None  # LTPC.cp: the previous session's close
+    wrapped = pw.message(ltpc, 5)  # LTPC.iep: present only during the pre-open and closing auctions
+    iep = (pw.double(wrapped, 1) or None) if wrapped is not None else None
+    # In an auction the last trade is yesterday's: the indicative price is stamped with the message's own time.
+    ts_ms = (fallback_ms if iep is not None else pw.int64(ltpc, 2)) or fallback_ms
     bid = ask = cum = oi = atp = None
     if market is not None:
         bid, ask = _best_quote(market)
@@ -79,7 +83,7 @@ def feed_to_tick(symbol: str, feed: pw.Fields, fallback_ms: int) -> Tick | None:
         cum = float(vtt) if vtt is not None else None
         oi = pw.double(market, 7) or None
     return Tick(symbol=symbol, ts=int(ts_ms // 1000), price=ltp, cum_volume=cum, bid=bid, ask=ask, oi=oi,
-                prev_close=prev_close, atp=atp)
+                prev_close=prev_close, atp=atp, iep=iep)
 
 
 def decode_frame(frame: bytes, symbols_by_key: dict[str, str], now_ms: int | None = None) -> list[Tick]:

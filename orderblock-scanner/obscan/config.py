@@ -6,6 +6,11 @@ from dataclasses import dataclass, field, fields
 
 NSE_OPEN_MIN = 9 * 60 + 15
 NSE_CLOSE_MIN = 15 * 60 + 30
+# The pre-open session: orders are taken from 09:00 until 09:07 (the exchange shuts the book at random between 09:07
+# and 09:08), the call auction matches them by 09:08, and its price is the day's open. Normal trading starts at 09:15.
+PRE_OPEN_MIN = 9 * 60
+ORDERS_SHUT_MIN = 9 * 60 + 7
+AUCTION_MIN = 9 * 60 + 8
 
 
 @dataclass(frozen=True, slots=True)

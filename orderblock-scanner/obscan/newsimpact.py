@@ -79,6 +79,12 @@ _ORDER = _rx(r"\b(?:bag(?:s|ged)?|bagging|wins?|won|secures?|secured|receives?|r
              r"|landed|awarded|gets?|bags)\b[^.]{0,40}\b(?:orders?|contracts?|deals?|projects?)\b|\border wins?\b",
              re.IGNORECASE)
 _FROM = _rx(r"\bfrom\b", re.IGNORECASE)
+# NSE filing subjects. Results come as "Financial Result Updates", "Integrated Filing- Financial" or "Financial
+# Results"; a clarification or a meeting intimation names results without being them. Orders have their own subject.
+_RESULTS_FILING = _rx(r"\bfinancial results?\b|\bintegrated filing\W*financial\b|\b(?:audited|unaudited|quarterly) "
+                      r"results\b", re.IGNORECASE)
+_NOT_RESULTS = _rx(r"\bclarification\b|\bintimation\b|\bnewspaper\b", re.IGNORECASE)
+_ORDER_FILING = _rx(r"\bbagging/receiving of orders\b", re.IGNORECASE)
 _GOOD = _rx(r"\bbuyback\b|\bupgrade[sd]?\b|\bbeats? (?:estimates|expectations"
             r"|street)\b|\brecord (?:profit|revenue|sales|orders?)\b|\b(?:net )?(?:profit|revenue|sales|earnings"
             r"|ebitda)\b[^.]{0,25}\b(?:jumps?|jumped|rises?|rose|surges?|surged|soars?|soared|doubles?|doubled|grows?"
@@ -200,6 +206,15 @@ def company_move(text: str) -> int:
     return 0 if good == bad else (1 if good else -1)
 
 
+def order_winners(item: NewsItem) -> tuple[str, ...]:
+    """The stocks an order or contract win is for: a filing's company, or the stocks a headline names that it does not
+    name as the customer ("Ion Exchange bags order from Adani Power": Ion Exchange)."""
+    if item.kind == FILING:
+        return tuple(item.symbols)
+    customers = buyers(item.title)
+    return tuple(s for s in item.symbols if s not in customers and not is_index(s))
+
+
 def buyers(text: str) -> frozenset[str]:
     """Stocks named after "from" in an order headline ("Ion Exchange bags order from Adani Power"): the customer,
     not the winner."""
@@ -303,6 +318,16 @@ def _impact(text: str, named: tuple[str, ...]) -> Impact:
     links = links[:MAX_LINKS]
     sectors = tuple(dict.fromkeys(sector_of(s) for x in links for s in x.symbols))
     return Impact(tuple(s for s in sectors if s != OTHER)[:MAX_SECTORS], tuple(links), tuple(themes))
+
+
+def event_kind(item: NewsItem) -> str:
+    """"results" for a quarterly results filing, "order" for an order or contract win (an NSE filing, or a report whose
+    headline says so), else "other". Read from the filing's subject or the headline only."""
+    if item.kind != FILING:
+        return "order" if _ORDER.search(item.title) else "other"
+    if _RESULTS_FILING.search(item.text) and not _NOT_RESULTS.search(item.text):
+        return "results"
+    return "order" if _ORDER_FILING.search(item.text) or _ORDER.search(item.text) else "other"
 
 
 def impact_of(item: NewsItem) -> Impact:

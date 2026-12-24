@@ -236,6 +236,28 @@ async function checkResearch(page, name) {
   await page.waitForSelector("#research", { state: "hidden", timeout: 5_000 });
 }
 
+// Signals (0.18.0): the practice feed shows made-up rows, labelled as such, for each of the three strategies, and
+// the tally; no button on it can place anything.
+async function checkSignals(page, name) {
+  await openTab(page, name, "signals");
+  await page.waitForSelector("#signals .sg-row", { timeout: 20_000 });
+  const rows = await page.$$eval("#signals .sg-row .sg-sym", (els) => els.map((el) => el.textContent));
+  check(rows.length === 3 && rows.every((s) => s.startsWith("EXAMPLE-")), `${name}: Signals' practice rows ${rows}`);
+  check(/made up/.test(await page.textContent('#signals [data-k="status"]')),
+    `${name}: the Signals tab does not say its practice rows are made up`);
+  check(/Not financial advice/.test(await page.textContent("#signals .bd-banner")),
+    `${name}: the Signals banner lost its disclaimer`);
+  const rules = await page.$$eval("#signals .sg-rule h3", (els) => els.map((el) => el.textContent));
+  check(rules.join("|") === "Auction gap fade|Results-day short|Order-win fade", `${name}: Signals rules ${rules}`);
+  check((await page.$$("#signals .sg-tally")).length === 3, `${name}: the Signals tally is not one per strategy`);
+  check((await page.$$("#signals button")).length === 0, `${name}: the Signals tab has a button`);
+  const overflow = await page.evaluate(() => document.querySelector("#signals").scrollWidth
+    - document.querySelector("#signals").clientWidth);
+  check(overflow <= 1, `${name}: the Signals tab scrolls sideways by ${overflow}px`);
+  await openTab(page, name, "market");
+  await page.waitForSelector("#signals", { state: "hidden", timeout: 5_000 });
+}
+
 async function checkIndexCard(page, name) {
   const card = name === "phone" ? "#cardSheet" : "#cardDesk";
   await page.click("#indices .idx");
@@ -335,6 +357,7 @@ async function checkRuleWarning(page, name) {
 async function checkProfileChoice(page, name) {
   await page.click("#settingsBtn");
   await page.waitForSelector("#settings[open] #ntProfile", { timeout: 10_000 });
+  check(await page.isHidden("#appUpdates"), `${name}: Settings offers app updates outside the Android app`);
   await page.selectOption("#ntProfile", "careful");
   const record = await page.textContent("#ntProfileRecord");
   check(record.startsWith("Careful: ") && record.includes("of its trades lost money after costs"),
@@ -382,6 +405,55 @@ async function checkPlanAlert(browser) {
   console.log("ok - plan alert checklist");
 }
 
+// App updates (0.18.0): inside the Android app (here a stand-in for its window.ObscanUpdater) Settings shows the
+// version, checks on a tap, offers a newer release with its notes and size, marks the settings button, and installs
+// only on a tap. On a computer, with no Android app around it, the card stays hidden (run() checks that).
+async function checkUpdates(browser) {
+  const context = await browser.newContext({ ...devices["Pixel 7"] });
+  await context.addInitScript(() => {
+    const base = { installed: { name: "0.18.0", code: 21 }, auto: true, checked_at: null, phase: "idle",
+      message: "", progress: 0, permission: false, latest: null };
+    window.__upCalls = [];
+    window.ObscanUpdater = {
+      state: () => JSON.stringify(base),
+      check: () => {
+        window.__upCalls.push("check");
+        setTimeout(() => window.__obscanUpdate(JSON.stringify({ ...base, phase: "available", checked_at: Date.now(),
+          message: "0.18.1 is ready to install.", latest: { name: "0.18.1", code: 22, size: 31457280,
+            notes: "Same as 0.18.0.", published: "2026-12-24" } })), 50);
+      },
+      install: () => window.__upCalls.push("install"),
+      setAuto: (on) => window.__upCalls.push(`auto:${on}`),
+      openInstallSettings: () => window.__upCalls.push("allow"),
+    };
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#guide[open]", { timeout: 15_000 });
+  await page.click("#guideClose");
+  await page.click("#settingsBtn");
+  await page.waitForSelector("#settings[open] #appUpdates", { state: "visible", timeout: 10_000 });
+  check((await page.textContent("#upNow")) === "This app: 0.18.0" && await page.isHidden("#upOffer")
+    && /Not checked yet/.test(await page.textContent("#upStatus")), "updates: the card does not show this version");
+  await page.click("#upCheck");
+  await page.waitForSelector("#upOffer", { state: "visible", timeout: 5_000 });
+  const offer = (await page.textContent("#upOffer")).replace(/\s+/g, " ");
+  check(/What is new in 0\.18\.1, published 2026-12-24/.test(offer) && /Same as 0\.18\.0\./.test(offer)
+    && /Download and install 0\.18\.1 \(30\.0 MB\)/.test(offer) && /before 09:00 or after 15:30/.test(offer),
+  `updates: the offer reads "${offer}"`);
+  check(await page.$eval("#settingsBtn", (el) => el.classList.contains("has-update")),
+    "updates: the settings button is not marked when an update is ready");
+  await page.click("#upInstall");
+  await page.uncheck("#upAuto");
+  const calls = await page.evaluate(() => window.__upCalls.join(","));
+  check(calls === "check,install,auto:false", `updates: the card called ${calls}`);
+  check(errors.length === 0, `updates: page errors:\n  ${errors.join("\n  ")}`);
+  await context.close();
+  console.log("ok - app updates card");
+}
+
 async function run(browser, name, options) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
@@ -423,7 +495,7 @@ async function run(browser, name, options) {
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
-    for (const view of ["chart", "side", "news", "flow", "board", "research", "market"]) {  // statement, data line stay
+    for (const view of ["chart", "side", "news", "signals", "flow", "board", "research", "market"]) {  // they stay
       await page.click(`#tabs button[data-view="${view}"]`);
       check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
         `phone: the fitness banner or the data line is hidden on the ${view} screen`);
@@ -440,6 +512,7 @@ async function run(browser, name, options) {
   }
 
   await checkNews(page, name);
+  await checkSignals(page, name);
   await checkFlow(page, name);
   await checkBoard(page, name);
   await checkResearch(page, name);
@@ -471,6 +544,7 @@ async function run(browser, name, options) {
     try {
       await run(browser, "desktop", { viewport: { width: 1366, height: 860 } });
       await run(browser, "phone", { ...devices["Pixel 7"] });
+      await checkUpdates(browser);
       await checkPlanAlert(browser);
     } finally {
       await browser.close();
