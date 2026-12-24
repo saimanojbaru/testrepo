@@ -2,7 +2,8 @@
 // time: the source's own (when NSE or the outlet published it, or when GDELT saw it), when this app recorded it,
 // and the gap between them. Display only: nothing here feeds an alert, a grade, a plan or the forward test
 // (tests/test_news.py), and no row offers a trade. Every text a feed sends is escaped before it is drawn, and a
-// link is kept only if it is http(s).
+// link is kept only if it is http(s). With live news a row also shows the price of the stock or index it names,
+// 2 minutes before the app recorded it and 30 minutes after: did the news come before the move?
 import { esc } from "./market.js";
 import { api, errorText } from "./transport.js";
 
@@ -20,6 +21,14 @@ const dayOf = (ts) => Math.floor((ts + IST_SEC) / DAY_SEC);
 const sortTime = (r) => (r.backlog && r.published != null ? r.published : r.recorded);
 const safeHref = (url) => (/^https?:\/\/[^\s]+$/i.test(url || "") ? url : "");
 const every = (sec) => (sec < 60 ? `${sec} s` : `${+(sec / 60).toFixed(1)} min`);
+const pct = (bps) => (bps == null ? "--" : `${bps > 0 ? "+" : bps < 0 ? "−" : ""}${Math.abs(bps / 100).toFixed(2)}%`);
+const tone = (bps) => (bps == null || Math.abs(bps) < 1 ? "" : bps > 0 ? "up" : "down");
+const PRICE_WAIT = {
+  waiting: (p) => `price check at ${hms(p.due)}`,
+  "off feed": () => "not on the app's price feed (your watchlist and the members of the indices on it)",
+  "no price": () => "no fresh price then (a gap in the feed)",
+  missed: () => "not checked: the app was not running through the 30 minutes",
+};
 
 /** The gap as the server and Telegram write it: "14 s", "4 m 31 s", "2 h 05 m", "3 d". */
 function gapText(gap) {
@@ -54,6 +63,21 @@ function titleHtml(r) {
     : `<div class="nw-title">${head}</div>`;
 }
 
+/** One tag's price check: the move in the 2 minutes before the app got the item, and in the 30 minutes after. */
+function priceHtml(p) {
+  if (p.status === "ok") {
+    const [cls, verdict] = !p.moved ? ["flat", "no real move"] : p.first ? ["first", "news came first"]
+      : ["late", "price moved first"];
+    return `<div class="nw-p"><b class="nw-p-sym">${esc(p.symbol)}</b>`
+      + `<span>2 min before <b class="num ${tone(p.before)}">${pct(p.before)}</b></span>`
+      + `<span>30 min after <b class="num ${tone(p.after)}">${pct(p.after)}</b></span>`
+      + `<span>from minute 2 <b class="num ${tone(p.left)}">${pct(p.left)}</b>, costs ${(p.cost / 100).toFixed(2)}%</span>`
+      + `<span class="nw-p-v ${cls}">${verdict}</span></div>`;
+  }
+  const text = PRICE_WAIT[p.status];
+  return text ? `<div class="nw-p quiet"><b class="nw-p-sym">${esc(p.symbol)}</b><span>${text(p)}</span></div>` : "";
+}
+
 function rowHtml(r) {
   const tags = r.symbols.slice(0, 4).map((s) => `<span class="tag">${esc(s)}</span>`).join("");
   const mine = r.mine ? '<span class="nw-mine">watchlist</span>' : "";
@@ -73,7 +97,8 @@ function rowHtml(r) {
       <div><dt>${esc(r.time_label)}</dt><dd>${hms(r.published)}</dd></div>
       <div><dt>App recorded</dt><dd>${hms(r.recorded)}</dd></div>
       <div class="nw-gap"><dt>Gap</dt><dd>${gapText(r.gap)}</dd></div>
-    </dl>${notes.length ? `<small class="nw-note">${notes.join(" ")}</small>` : ""}
+    </dl>${(r.price || []).map(priceHtml).join("")}${notes.length ? `<small class="nw-note">${notes.join(" ")}</small>`
+      : ""}
   </article>`;
 }
 
@@ -83,10 +108,16 @@ function sourceHtml(s) {
   const since = s.reading_since ? ` · reading since ${hms(s.reading_since)}` : "";
   const typical = s.gap_n ? `Typical gap today ${gapText(s.median_gap)}, over ${s.gap_n} item${s.gap_n > 1 ? "s" : ""}`
     : "No gap measured yet today";
+  const p = s.price;
+  const price = p === undefined ? "" : !p || !p.checked ? '<small class="num">No price checked yet: it needs a stock or'
+    + " index named in market hours, with the feed running.</small>"
+    : `<small class="num nw-s-price">Price, last ${p.days} day${p.days > 1 ? "s" : ""}: ${p.checked} checked ·`
+      + ` ${p.moved} moved 0.2%+ · news first in ${p.first} · ${p.beat} left enough after costs</small>`;
   return `<div class="nw-s s-${esc(s.state)}"><div class="nw-s-head"><b>${esc(s.name)}</b>`
     + `<span class="nw-state">${icon(s.state === "error" ? "alert" : s.state === "ok" ? "check" : "clock")}`
     + `${STATE_TEXT[s.state] || esc(s.state)}</span></div>`
-    + `<small class="num">${when} · every ${every(s.every_sec)}${since}</small><small class="num">${typical}</small></div>`;
+    + `<small class="num">${when} · every ${every(s.every_sec)}${since}</small><small class="num">${typical}</small>`
+    + `${price}</div>`;
 }
 
 export class NewsView {
@@ -132,8 +163,16 @@ export class NewsView {
     this.paint(true);
   }
 
-  /** A read's push: its new rows join the list, and every source's state is replaced. */
+  /** A read's push: its new rows join the list, and every source's state is replaced. A price check's push
+   * (``refresh``) updates rows already on the list in place: it adds none and marks nothing as new. */
   onPush(msg) {
+    if (msg.refresh) {
+      for (const r of msg.items || []) if (this.rows.has(r.key)) this.rows.set(r.key, r);
+      const { items: _items, refresh: _refresh, ...meta } = msg;
+      if (this.meta) this.meta = { ...this.meta, sources: meta.sources, now: meta.now };
+      if (this.visible) this.paint();
+      return;
+    }
     const fresh = this.take(msg).filter((r) => !r.backlog);
     if (!fresh.length && !this.visible) return;
     if (!this.visible && this.dot && fresh.some((r) => r.mine)) this.dot.hidden = false;
@@ -255,4 +294,9 @@ const SHELL = `
     source's delay in listing the item plus up to one read of this app; a device clock that runs fast or slow shifts
     every gap the same way. Items already out when the app began reading (when it started, when a source was switched
     on, or after a break such as no network) are marked: their gap is time the app was not reading, so the typical gap
-    leaves them out. By the time news reaches any app the market has often moved: it is context, not a signal.</small>`;
+    leaves them out. <b>Price</b> (live news, market hours): the stock or index a row names, 2 minutes before the app
+    recorded it and 30 minutes after, from the prices the app's feed already sends (the watchlist, the indices and
+    their members). <i>News came first</i>: it moved at least 0.2% and at least half of that came after the app got
+    the item. <i>From minute 2</i>: what was left to a fast trade, against a round trip's costs at your trade value;
+    it says nothing about which way to trade. Rows from when the market was shut have no price line. By the time
+    news reaches any app the market has often moved: it is context, not a signal.</small>`;

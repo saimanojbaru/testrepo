@@ -97,9 +97,11 @@ SCREENS = (
      "index to see which sectors and stocks are moving it."),
     ("news", "News", "NSE filings and market headlines as they arrive. Each row shows three times to the second, "
      "Indian time: the source's own (when NSE or the outlet published it, or when GDELT saw it), when this app "
-     "recorded it, and the gap between the two. A row that names a stock or an index you watch is tagged, with the "
-     "stock's weight in an index. It is context: by the time news reaches any app the market has often moved, and "
-     "nothing on this tab changes an alert, a grade or a plan."),
+     "recorded it, and the gap between the two. A row that names an F&O stock or an index is tagged, with the "
+     "stock's weight in an index. In market hours a tagged row also shows the price from 2 minutes before the app "
+     "got it to 30 minutes after, and each source counts how often its news came before the move. It is context: "
+     "by the time news reaches any app the market has often moved, and nothing on this tab changes an alert, a "
+     "grade or a plan."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
     ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "
@@ -130,6 +132,10 @@ WORDS = (
      "the outlet published it, or when GDELT saw it), to the second. It is the source's delay in listing the item "
      "plus up to one read of this app. Items already out when the app began reading are marked and left out of "
      "the typical gap. By the time news reaches any app the market has often moved."),
+    ("News first", "On the News tab: the stock a row names moved 0.2% or more between 2 minutes before the app got "
+     "the item and 30 minutes after, and at least half of that move came after. If it says price moved first, the "
+     "market had the news before you did. From minute 2 is what was left to a fast trade, against a round trip's "
+     "costs; it does not say which way to trade."),
     ("Touch", "The price trading back into a zone. The first touch of a fresh zone is what the alerts and the tests "
      "are about."),
     ("Reaction candle", "A candle that shows the zone holding: for a buy, one that dips into demand and closes back "

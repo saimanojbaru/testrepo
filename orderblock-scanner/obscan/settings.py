@@ -60,8 +60,9 @@ class TelegramSettings:
     enabled: bool = False
 
 
-# The News tab's sources (obscan.news): NSE filings, two outlets' market feeds, and GDELT.
-NEWS_SOURCES = ("nse", "et", "bs", "gdelt")
+# The News tab's sources (obscan.news): NSE filings, five outlets' market feeds, and GDELT.
+NEWS_SOURCES = ("nse", "et", "bs", "cnbc", "mint", "bl", "gdelt")
+NEWS_SOURCES_0_14 = ("nse", "et", "bs", "gdelt")  # every source before 0.15: a saved "all" stays all
 
 
 @dataclass(frozen=True)
@@ -192,6 +193,8 @@ def from_dict(data: dict[str, Any]) -> Settings:
     if "sources" in news:
         raw = news["sources"].split(",") if isinstance(news["sources"], str) else list(news["sources"] or ())
         news["sources"] = tuple(dict.fromkeys(str(x).strip().lower() for x in raw if str(x).strip()))
+        if set(news["sources"]) == set(NEWS_SOURCES_0_14):  # saved before the new outlets, with every source on
+            news["sources"] = NEWS_SOURCES
     base["news"] = NewsSettings(**news)
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])

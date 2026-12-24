@@ -22,6 +22,7 @@ from .calendar import parse_events
 from .chain import chain_view
 from .config import ScannerConfig
 from .costs import after_costs
+from .drivers import PriceBook
 from .evidence import GRADE_EDGE_R, evidence_payload
 from .factors import inventory_payload
 from .feeds.base import Feed
@@ -34,6 +35,7 @@ from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
 from .news import LIVE_SOURCES, SAMPLE
 from .newsdesk import NewsBook, NewsDesk, SourceState, off_message
+from .newsprice import NewsPrices
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
 from .optwatch import OptionWatch
 from .priority import NotifyPrefs, Router, parse_windows
@@ -112,6 +114,9 @@ class Controller:
         self._news_books = {"live": NewsBook(store.path.parent / "news" if store is not None else None, started),
                             "sample": NewsBook(None, started)}
         self._news_states: dict[str, dict[str, SourceState]] = {"live": {}, "sample": {}}  # kept across restarts
+        # The price around each live item, from the prices the feed already sends: observation only.
+        self._news_prices = NewsPrices(store.path.parent / "newsprice" if store is not None else None,
+                                       self._price_book, self._trade_value)
         self.news: NewsDesk | None = None
 
     # ----- lifecycle -------------------------------------------------------------------------
@@ -186,8 +191,16 @@ class Controller:
         if mode == "off":
             return None
         specs = (SAMPLE,) if mode == "sample" else tuple(s for s in LIVE_SOURCES if s.key in settings.news.sources)
-        return NewsDesk(self._news_books[mode], specs, mode, watch=self._watchlist,
-                        kept=self._news_states[mode]) if specs else None
+        return NewsDesk(self._news_books[mode], specs, mode, watch=self._watchlist, kept=self._news_states[mode],
+                        prices=self._news_prices if mode == "live" else None) if specs else None
+
+    def _price_book(self) -> PriceBook | None:
+        """The feed's prices, once it has sent any (with no broker linked there is nothing to check against)."""
+        rt = self.runtime
+        return rt.prices if rt is not None and rt.error is None and rt.prices.last else None
+
+    def _trade_value(self) -> float:
+        return self.runtime.trade_value if self.runtime is not None else self.settings().notify.trade_value
 
     def _watchlist(self) -> tuple[str, ...]:
         if self.runtime is not None:

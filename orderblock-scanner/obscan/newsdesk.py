@@ -9,6 +9,10 @@ read interval of this app. The phone's clock is the ruler: a phone clock that ru
 gap by the same amount. Items already out before the app began reading a source (the app starting, the
 source switched on, or reading resuming after a break such as no network) are backlog: their gap says how
 long the app was not reading, not how late the news came, so the typical gap leaves them out.
+
+With a price record (``obscan.newsprice``, live news only) each row also carries the price of the stocks it names
+from 2 minutes before the app recorded it to 30 minutes after, and each source how often its items came before the
+move. That is observation too: it reads prices the app already has and feeds nothing.
 """
 
 from __future__ import annotations
@@ -51,6 +55,7 @@ from .news import (
     parse_rss,
     safe_link,
 )
+from .newsprice import NewsPrices
 from .timeutil import ist_day, ist_seconds_of_day
 
 log = logging.getLogger(__name__)
@@ -68,6 +73,7 @@ LOAD_DAYS = 3                        # days read back at start: older items have
 PAUSE_READS = 2                      # a read more than two intervals (+1 min) after the last good one resumes
 PAUSE_GRACE_SEC = 60                 # reading after a break: what came out meanwhile is backlog
 TICK_SEC = 1.0
+PRICE_CHECK_SEC = 15                 # how often the price record looks for windows that have closed
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 _HTTP_WORDS = {403: "refused the request", 404: "has no such feed", 429: "asked for fewer requests"}
 _VALIDATOR = re.compile(r"^[\x20-\x7e]{1,200}$")  # a header value sent back must be plain, short text
@@ -285,7 +291,8 @@ class NewsDesk:
 
     def __init__(self, book: NewsBook, specs: Sequence[SourceSpec], mode: str, *,
                  get: Callable[[str, dict[str, str]], bytes | None] = fetch, clock: Callable[[], float] = time.time,
-                 watch: Callable[[], Sequence[str]] = tuple, kept: dict[str, SourceState] | None = None) -> None:
+                 watch: Callable[[], Sequence[str]] = tuple, kept: dict[str, SourceState] | None = None,
+                 prices: NewsPrices | None = None) -> None:
         self.book = book
         self.mode = mode  # "live" or "sample"
         # ``kept`` carries each source's state across a restart (a Settings save restarts the controller): a read
@@ -295,15 +302,32 @@ class NewsDesk:
         self.get = get
         self.clock = clock
         self.watch = watch
+        self.prices = prices  # the price around each item (live only); None leaves the rows without it
 
     async def run(self, push: Callable[[dict[str, Any]], None]) -> None:
         if not self.book.loaded:
             await asyncio.to_thread(self.book.load, int(self.clock()))
+        if self.prices is not None and not self.prices.loaded:
+            await asyncio.to_thread(self.prices.load, int(self.clock()))
+        checked = 0.0
         while True:
             for state in self.states:
                 if self.clock() >= state.next_at:
                     push(await self.read(state))
+            if self.prices is not None and self.clock() - checked >= PRICE_CHECK_SEC:
+                checked = self.clock()
+                msg = self.check_prices(int(checked))
+                if msg is not None:
+                    push(msg)
             await asyncio.sleep(TICK_SEC)
+
+    def check_prices(self, now: int) -> dict[str, Any] | None:
+        """Checks the windows that have closed; the rows they change, to update in place on the screens."""
+        if self.prices is None:
+            return None
+        keys = self.prices.check(self.book.rows(), now)
+        rows = [self.book.items[k] for k in keys if k in self.book.items]
+        return {**self.update(rows), "refresh": True} if rows else None
 
     async def read(self, state: SourceState) -> dict[str, Any]:
         state.last_try = int(self.clock())
@@ -352,10 +376,12 @@ class NewsDesk:
 
     def sources(self, now: int) -> list[dict[str, Any]]:
         stats = self.book.stats(now)
+        price = self.prices.summary() if self.prices is not None else {}
         return [{"key": s.spec.key, "name": s.spec.name, "kind": s.spec.kind, "time_label": s.spec.time_label,
                  "state": "error" if s.error else ("ok" if s.last_ok else "waiting"), "error": s.error,
                  "last_ok": s.last_ok, "last_try": s.last_try, "next_at": int(s.next_at) if s.next_at else None,
                  "every_sec": read_interval(s.spec, now), "listed": s.listed, "reading_since": s.reading_since,
+                 "price": price.get(s.spec.key) if self.prices is not None else None,
                  **stats.get(s.spec.key, {"median_gap": None, "gap_n": 0})} for s in self.states]
 
     def update(self, new: list[NewsItem]) -> dict[str, Any]:
@@ -363,7 +389,8 @@ class NewsDesk:
         now = int(self.clock())
         watch = set(self.watch())
         return {"type": "news", "partial": True, "mode": self.mode, "now": now, "started": self.book.started,
-                "sources": self.sources(now), "items": [item_row(i, watch) for i in new]}
+                "prices": self.prices is not None, "sources": self.sources(now),
+                "items": [item_row(i, watch, self.prices.for_item(i, now) if self.prices else None) for i in new]}
 
     def message(self) -> dict[str, Any]:
         """The whole list, for a screen that opens the tab."""
@@ -376,14 +403,15 @@ def off_message(now: int, note: str = "News is off. Turn it on in Settings, News
             "note": note}
 
 
-def item_row(item: NewsItem, watch: set[str]) -> dict[str, Any]:
+def item_row(item: NewsItem, watch: set[str], price: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """One row for the screens. ``price``: each tag's price check (``NewsPrices.for_item``), if there is a record."""
     spec = ALL_SOURCES.get(item.source)
     return {"key": item.key, "source": item.source, "source_name": spec.name if spec else item.source,
             "kind": item.kind, "title": item.title, "text": item.text, "link": item.link,
             "published": item.published, "filed": item.filed, "recorded": item.recorded, "gap": item.gap,
             "backlog": item.backlog, "time_label": spec.time_label if spec else "Source time",
             "symbols": list(item.symbols), "mine": bool(watch & set(item.symbols)),
-            "weights": index_weights(item.symbols)}
+            "weights": index_weights(item.symbols), "price": price or []}
 
 
 # ----- practice samples (no network): made up, labelled as such on every row ----------------------------
@@ -429,4 +457,34 @@ def news_text(msg: dict[str, Any], symbol: str | None = None, limit: int = 10) -
         late = " (already out when the app began reading)" if r["backlog"] else ""
         lines.append(f"{hms(r['published'])} {r['source_name']}{tags} - {r['title']}{subject}\n"
                      f"   got {hms(r['recorded'])}, gap {gap_text(r['gap'])}{late}")
-    return "\n".join([*lines, "", "Shown as it arrives. It changes no alert, grade or plan."])
+        lines.extend(f"   price {price_text(p)}" for p in r.get("price", [])[:2])
+    return "\n".join([*lines, *price_summary_lines(msg.get("sources", [])), "",
+                      "Shown as it arrives. It changes no alert, grade or plan."])
+
+
+def _pct(bps: float | None) -> str:
+    return "?" if bps is None else f"{bps / 100:+.2f}%"
+
+
+def price_text(p: dict[str, Any]) -> str:
+    """One tag's price check, in words: 'INFY -0.05% in the 2 min before, +0.62% in the 30 min after (came first)'."""
+    sym, status = p.get("symbol", ""), p.get("status")
+    if status == "ok":
+        first = " (came first)" if p.get("first") else ""
+        return f"{sym} {_pct(p.get('before'))} in the 2 min before, {_pct(p.get('after'))} in the 30 min after{first}"
+    return {"waiting": f"{sym}: checked at {hms(p.get('due'))}", "closed": f"{sym}: market closed, not checked",
+            "off feed": f"{sym}: not on the price feed", "no price": f"{sym}: no fresh price then",
+            "missed": f"{sym}: not checked (the app was not running)"}.get(status, f"{sym}: {status}")
+
+
+def price_summary_lines(sources: Iterable[dict[str, Any]]) -> list[str]:
+    """Per source, over the kept week: did its items come before the price moved?"""
+    rows = [s for s in sources if s.get("price") and s["price"].get("checked")]
+    if not rows:
+        return []
+    out = ["", "Before the move? Price of the named stock or index, 2 min before to 30 min after (last 7 days):"]
+    for s in rows:
+        p = s["price"]
+        out.append(f"{s['name']}: {p['checked']} checked, {p['moved']} moved 0.2% or more, {p['first']} came "
+                   f"first, {p['beat']} left enough after costs from minute 2 (had you picked the direction)")
+    return out

@@ -1,0 +1,118 @@
+"""How market headlines name the F&O stocks, for tagging news (``obscan.news``). Display only.
+
+One entry per stock on NSE's F&O list (``fo_mktlots.csv``, December 2026): the names a headline uses, written as
+outlets write them. A name that is also another company's name is left out ("Reliance" alone is also Reliance
+Power; "HDFC" alone is also HDFC Life; "LTM" is also "last twelve months"), and a name that sits inside another
+company's name has a guard: ``NOT_FOLLOWED_BY`` for "SBI" in "SBI Life", ``NOT_PRECEDED_BY`` for "Bank of
+India" in "Reserve Bank of India". Matching is case-sensitive, so "SAIL" is the company and "sail" is not.
+"""
+
+from __future__ import annotations
+
+FNO_NAMES: dict[str, tuple[str, ...]] = {
+    "360ONE": ("360 One", "360 ONE WAM"), "ABB": ("ABB India",), "ABCAPITAL": ("Aditya Birla Capital",),
+    "ACUTAAS": ("Acutaas",), "ADANIENSOL": ("Adani Energy Solutions",), "ADANIENT": ("Adani Enterprises",),
+    "ADANIGREEN": ("Adani Green",), "ADANIPORTS": ("Adani Ports",), "ADANIPOWER": ("Adani Power",),
+    "ALKEM": ("Alkem Laboratories", "Alkem Labs", "Alkem"), "AMBER": ("Amber Enterprises",),
+    "AMBUJACEM": ("Ambuja Cements", "Ambuja Cement"), "ANANDRATHI": ("Anand Rathi",), "ANGELONE": ("Angel One",),
+    "APARINDS": ("Apar Industries",), "APLAPOLLO": ("APL Apollo",), "APOLLOHOSP": ("Apollo Hospitals",),
+    "ASHOKLEY": ("Ashok Leyland",), "ASIANPAINT": ("Asian Paints",), "ASTRAL": ("Astral",),
+    "ATHERENERG": ("Ather Energy", "Ather"), "AUBANK": ("AU Small Finance Bank", "AU Bank", "AU SFB"),
+    "AUROPHARMA": ("Aurobindo Pharma", "Aurobindo"), "AXISBANK": ("Axis Bank",), "BAJAJ-AUTO": ("Bajaj Auto",),
+    "BAJAJFINSV": ("Bajaj Finserv",), "BAJFINANCE": ("Bajaj Finance",), "BANDHANBNK": ("Bandhan Bank",),
+    "BANKBARODA": ("Bank of Baroda",), "BANKINDIA": ("Bank of India",), "BDL": ("Bharat Dynamics", "BDL"),
+    "BEL": ("Bharat Electronics", "BEL"), "BHARATFORG": ("Bharat Forge",), "BHARTIARTL": ("Bharti Airtel", "Airtel"),
+    "BHEL": ("Bharat Heavy Electricals", "BHEL"), "BIOCON": ("Biocon",), "BLUESTARCO": ("Blue Star",),
+    "BOSCHLTD": ("Bosch",), "BPCL": ("BPCL", "Bharat Petroleum"), "BRITANNIA": ("Britannia",),
+    "BSE": ("BSE Ltd", "BSE Limited", "BSE shares", "BSE share"),
+    "CAMS": ("Computer Age Management", "CAMS"), "CANBK": ("Canara Bank",),
+    "CDSL": ("Central Depository Services", "CDSL"), "CGPOWER": ("CG Power",), "CHOLAFIN": (
+        "Cholamandalam Investment", "Chola Investment", "Cholamandalam Finance", "Chola Finance"),
+    "CIPLA": ("Cipla",), "COALINDIA": ("Coal India",), "COCHINSHIP": ("Cochin Shipyard",), "COFORGE": ("Coforge",),
+    "COLPAL": ("Colgate-Palmolive", "Colgate Palmolive", "Colgate"), "CONCOR": ("Container Corporation", "Concor"),
+    "COROMANDEL": ("Coromandel International", "Coromandel"), "CROMPTON": ("Crompton Greaves Consumer", "Crompton"),
+    "CUB": ("City Union Bank",), "CUMMINSIND": ("Cummins India", "Cummins"), "DABUR": ("Dabur",),
+    "DATAPATTNS": ("Data Patterns",), "DELHIVERY": ("Delhivery",),
+    "DIVISLAB": ("Divi's Laboratories", "Divi's Lab", "Divis Lab"),
+    "DIXON": ("Dixon Technologies", "Dixon Tech", "Dixon"), "DLF": ("DLF",),
+    "DMART": ("Avenue Supermarts", "DMart", "D-Mart"), "DRREDDY": ("Dr Reddy", "Dr. Reddy"),
+    "EICHERMOT": ("Eicher Motors", "Eicher", "Royal Enfield"), "ENRIN": ("Siemens Energy India", "Siemens Energy"),
+    "ETERNAL": ("Eternal", "Zomato"), "FEDERALBNK": ("Federal Bank",), "FORCEMOT": ("Force Motors",),
+    "FORTIS": ("Fortis Healthcare", "Fortis"), "GAIL": ("GAIL",), "GLENMARK": ("Glenmark Pharma", "Glenmark"),
+    "GMRAIRPORT": ("GMR Airports", "GMR Airport"), "GODFRYPHLP": ("Godfrey Phillips",),
+    "GODREJCP": ("Godrej Consumer", "GCPL"), "GODREJPROP": ("Godrej Properties",), "GRASIM": ("Grasim",),
+    "GVT&D": ("GE Vernova T&D", "GE T&D"), "HAL": ("Hindustan Aeronautics", "HAL"), "HAVELLS": ("Havells",),
+    "HCLTECH": ("HCL Tech", "HCLTech", "HCL Technologies"), "HDFCAMC": ("HDFC AMC", "HDFC Asset Management"),
+    "HDFCBANK": ("HDFC Bank",), "HDFCLIFE": ("HDFC Life",), "HEROMOTOCO": ("Hero MotoCorp", "Hero Moto"),
+    "HINDALCO": ("Hindalco",), "HINDPETRO": ("Hindustan Petroleum", "HPCL"),
+    "HINDUNILVR": ("Hindustan Unilever", "HUL"), "HINDZINC": ("Hindustan Zinc", "HZL"),
+    "HYUNDAI": ("Hyundai Motor India", "Hyundai India"), "ICICIBANK": ("ICICI Bank",),
+    "ICICIGI": ("ICICI Lombard",), "ICICILIFE": ("ICICI Prudential Life", "ICICI Pru Life", "ICICI Life"),
+    "IDEA": ("Vodafone Idea",), "IDFCFIRSTB": ("IDFC First Bank", "IDFC First"),
+    "INDHOTEL": ("Indian Hotels", "IHCL"), "INDIANB": ("Indian Bank",), "INDIGO": ("InterGlobe", "IndiGo"),
+    "INDUSINDBK": ("IndusInd Bank", "IndusInd"), "INDUSTOWER": ("Indus Towers",), "INFY": ("Infosys",),
+    "INOXWIND": ("Inox Wind",), "IOC": ("Indian Oil", "IOC"), "IRFC": ("Indian Railway Finance", "IRFC"),
+    "ITC": ("ITC",), "JINDALSTEL": ("Jindal Steel", "JSPL"), "JIOFIN": ("Jio Financial",),
+    "JSWENERGY": ("JSW Energy",), "JSWSTEEL": ("JSW Steel",), "JUBLFOOD": ("Jubilant FoodWorks", "Jubilant Food"),
+    "KALYANKJIL": ("Kalyan Jewellers",), "KARURVYSYA": ("Karur Vysya Bank", "Karur Vysya"),
+    "KAYNES": ("Kaynes Technology", "Kaynes Tech", "Kaynes"), "KEI": ("KEI Industries", "KEI"),
+    "KFINTECH": ("KFin Technologies", "KFin Tech", "KFintech"),
+    "KOTAKBANK": ("Kotak Mahindra Bank", "Kotak Bank"), "KPITTECH": ("KPIT Technologies", "KPIT Tech", "KPIT"),
+    "LAURUSLABS": ("Laurus Labs",), "LICHSGFIN": ("LIC Housing Finance", "LIC Housing"),
+    "LICI": ("Life Insurance Corporation", "LIC"), "LODHA": ("Lodha Developers", "Macrotech Developers", "Lodha"),
+    "LT": ("Larsen & Toubro", "Larsen and Toubro", "L&T"), "LTF": ("L&T Finance",),
+    "LTM": ("LTIMindtree", "LTM Ltd", "LTM Limited"),
+    "LUPIN": ("Lupin",), "M&M": ("Mahindra & Mahindra", "M&M"), "MAHABANK": ("Bank of Maharashtra",),
+    "MANAPPURAM": ("Manappuram Finance", "Manappuram"), "MANKIND": ("Mankind Pharma",), "MARICO": ("Marico",),
+    "MARUTI": ("Maruti Suzuki", "Maruti"), "MAXHEALTH": ("Max Healthcare",),
+    "MAZDOCK": ("Mazagon Dock", "Mazdock"), "MCX": ("Multi Commodity Exchange", "MCX"),
+    "MFSL": ("Max Financial",), "MOTHERSON": ("Samvardhana Motherson", "Motherson"),
+    "MOTILALOFS": ("Motilal Oswal",), "MPHASIS": ("Mphasis", "MphasiS"), "MUTHOOTFIN": ("Muthoot Finance",),
+    "NAM-INDIA": ("Nippon Life India Asset", "Nippon India AMC", "Nippon Life AMC"),
+    "NATIONALUM": ("National Aluminium", "Nalco", "NALCO"), "NAUKRI": ("Info Edge", "Naukri"),
+    "NAVINFLUOR": ("Navin Fluorine",), "NBCC": ("NBCC",), "NESTLEIND": ("Nestle India",), "NHPC": ("NHPC",),
+    "NMDC": ("NMDC",), "NTPC": ("NTPC",), "NYKAA": ("Nykaa", "FSN E-Commerce"), "OBEROIRLTY": ("Oberoi Realty",),
+    "OFSS": ("Oracle Financial Services", "OFSS"), "OIL": ("Oil India",),
+    "ONGC": ("ONGC", "Oil and Natural Gas Corporation", "Oil & Natural Gas"), "PAGEIND": ("Page Industries",),
+    "PATANJALI": ("Patanjali Foods",), "PAYTM": ("Paytm", "One 97 Communications"),
+    "PERSISTENT": ("Persistent Systems",), "PETRONET": ("Petronet LNG", "Petronet"),
+    "PFC": ("Power Finance Corporation", "Power Finance Corp", "PFC"), "PGEL": ("PG Electroplast",),
+    "PHOENIXLTD": ("Phoenix Mills",), "PIDILITIND": ("Pidilite",), "PIIND": ("PI Industries",),
+    "PNB": ("Punjab National Bank", "PNB"), "PNBHOUSING": ("PNB Housing Finance", "PNB Housing"),
+    "POLICYBZR": ("PB Fintech", "Policybazaar", "PolicyBazaar"), "POLYCAB": ("Polycab",),
+    "POWERGRID": ("Power Grid",), "POWERINDIA": ("Hitachi Energy",), "PREMIERENE": ("Premier Energies",),
+    "PRESTIGE": ("Prestige Estates",), "RADICO": ("Radico Khaitan", "Radico"), "RBLBANK": ("RBL Bank",),
+    "RECLTD": ("REC Ltd", "REC Limited", "REC"), "RELIANCE": ("Reliance Industries", "RIL"),
+    "RVNL": ("Rail Vikas Nigam", "RVNL"), "SAGILITY": ("Sagility",), "SAIL": ("Steel Authority of India", "SAIL"),
+    "SBICARD": ("SBI Card", "SBI Cards"), "SBILIFE": ("SBI Life",), "SBIN": ("SBI", "State Bank of India"),
+    "SHREECEM": ("Shree Cement",), "SHRIRAMFIN": ("Shriram Finance",), "SIEMENS": ("Siemens",),
+    "SOLARINDS": ("Solar Industries",), "SONACOMS": ("Sona BLW", "Sona Comstar"), "SRF": ("SRF",),
+    "SUNPHARMA": ("Sun Pharma",), "SUPREMEIND": ("Supreme Industries",), "SUZLON": ("Suzlon",),
+    "SWIGGY": ("Swiggy",), "SYRMA": ("Syrma SGS", "Syrma"), "TATACONSUM": ("Tata Consumer",),
+    "TATAELXSI": ("Tata Elxsi",), "TATAPOWER": ("Tata Power",), "TATASTEEL": ("Tata Steel",),
+    "TCS": ("TCS", "Tata Consultancy"), "TECHM": ("Tech Mahindra",), "TIINDIA": ("Tube Investments",),
+    "TITAN": ("Titan",), "TMPV": ("Tata Motors",), "TORNTPHARM": ("Torrent Pharma",), "TRENT": ("Trent",),
+    "TVSMOTOR": ("TVS Motor",), "UJJIVANSFB": ("Ujjivan Small Finance Bank", "Ujjivan SFB"),
+    "ULTRACEMCO": ("UltraTech",), "UNIONBANK": ("Union Bank of India", "Union Bank"),
+    "UNITDSPR": ("United Spirits",), "UNOMINDA": ("Uno Minda", "UNO Minda"), "UPL": ("UPL",),
+    "VBL": ("Varun Beverages",), "VEDL": ("Vedanta",), "VMM": ("Vishal Mega Mart",), "VOLTAS": ("Voltas",),
+    "WAAREEENER": ("Waaree Energies",), "WIPRO": ("Wipro",), "YESBANK": ("Yes Bank",),
+    "ZYDUSLIFE": ("Zydus Lifesciences", "Zydus Life"),
+}
+
+# Names that, followed by these words, are another company (a demerger, a subsidiary, a sister company).
+NOT_FOLLOWED_BY: dict[str, tuple[str, ...]] = {
+    "Vedanta": ("Aluminium",),
+    "SBI": ("Life", "Card", "Cards", "Funds", "Mutual", "MF", "General", "Securities", "Caps", "Pension"),
+    "ITC": ("Hotels",), "NTPC": ("Green",), "NMDC": ("Steel",), "PNB": ("Housing", "Gilts", "MetLife"),
+    "LIC": ("Housing", "Mutual", "MF"), "L&T": ("Finance", "Technology", "Tech", "Infotech"),
+    "M&M": ("Financial", "Finance"), "Siemens": ("Energy",), "Airtel": ("Africa",), "Bharti Airtel": ("Africa",),
+    "Glenmark": ("Life",), "Motherson": ("Sumi",), "Kaynes": ("Semicon",), "Tata Motors": ("Finance",),
+    "Sun Pharma": ("Advanced",), "ONGC": ("Videsh",), "Union Bank": ("of Switzerland",), "Anand Rathi": ("Share",),
+}
+# Names that, after these words, are part of another name: "State Bank of India" and "Reserve Bank of India"
+# contain "Bank of India"; "South Indian Bank" contains "Indian Bank"; "City Union Bank" contains "Union Bank".
+NOT_PRECEDED_BY: dict[str, tuple[str, ...]] = {
+    "Indian Bank": ("South",), "Union Bank": ("City",),
+    "Bank of India": ("State", "Union", "Central", "Reserve", "Import", "Exim", "EXIM", "Development"),
+}

@@ -9,8 +9,8 @@ Where each time comes from
   filing, Indian time to the second, with no zone written. A PDF's file name starts with the company's
   NSE symbol and carries a stamp (ddmmyyyyHHMMSS) that matches the time the file reached NSE; the app
   shows it as "filed".
-* Outlet feeds (ET Markets, Business Standard): the RSS ``pubDate``, the outlet's own publication time,
-  to the second, with its zone.
+* Outlet feeds (ET Markets, Business Standard, CNBC-TV18, Mint, BusinessLine): the RSS ``pubDate``, the
+  outlet's own publication time, to the second, with its zone.
 * GDELT: the GDELT Project's DOC 2.0 API. ``seendate`` is when GDELT's crawler first saw the article,
   in 15-minute batches. It is not the outlet's time, and it is up to 15 minutes coarse.
 
@@ -33,11 +33,15 @@ from functools import lru_cache
 
 from .drivers import weights_of
 from .indices import BY_SYMBOL
+from .stocknames import FNO_NAMES, NOT_FOLLOWED_BY, NOT_PRECEDED_BY
 from .timeutil import IST, IST_OFFSET_SEC, to_epoch
 
 NSE_RSS = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
 ET_RSS = "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"
 BS_RSS = "https://www.business-standard.com/rss/markets-106.rss"
+CNBC_RSS = "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"
+MINT_RSS = "https://www.livemint.com/rss/markets"
+BL_RSS = "https://www.thehindubusinessline.com/markets/feeder/default.rss"
 GDELT_DOC = "https://api.gdeltproject.org/api/v2/doc/doc"
 # Indian outlets (FIPS country code IN) in English, on the market. GDELT asks for one request per 5 seconds.
 GDELT_QUERY = '(sensex OR nifty OR "stock market" OR sebi OR "reserve bank") sourcecountry:IN sourcelang:eng'
@@ -59,7 +63,7 @@ class NewsError(RuntimeError):
 
 @dataclass(frozen=True)
 class SourceSpec:
-    key: str          # "nse", "et", "bs", "gdelt", "sample"
+    key: str          # "nse", "et", "bs", "cnbc", "mint", "bl", "gdelt", "sample"
     name: str         # as the app shows it
     kind: str         # FILING or HEADLINE
     time_label: str   # what the source's own time means
@@ -71,9 +75,14 @@ class SourceSpec:
 NSE = SourceSpec("nse", "NSE filings", FILING, "NSE published", 30, "nse", NSE_RSS)
 ET_MARKETS = SourceSpec("et", "ET Markets", HEADLINE, "Published", 60, "rss", ET_RSS)
 BUSINESS_STANDARD = SourceSpec("bs", "Business Standard", HEADLINE, "Published", 120, "rss", BS_RSS)
+# These three send the whole feed on every read (no "unchanged" replies): CNBC-TV18's is about 47 KB compressed,
+# Mint's 9 KB, BusinessLine's 11 KB (24 Dec 2026), hence two minutes for the two big ones.
+CNBC_TV18 = SourceSpec("cnbc", "CNBC-TV18", HEADLINE, "Published", 120, "rss", CNBC_RSS)
+MINT = SourceSpec("mint", "Mint", HEADLINE, "Published", 60, "rss", MINT_RSS)
+BUSINESSLINE = SourceSpec("bl", "BusinessLine", HEADLINE, "Published", 120, "rss", BL_RSS)
 GDELT = SourceSpec("gdelt", "GDELT", HEADLINE, "GDELT saw", 300, "gdelt")  # it updates in 15-minute batches
 SAMPLE = SourceSpec("sample", "Practice samples", HEADLINE, "Sample time", 20, "sample")
-LIVE_SOURCES: tuple[SourceSpec, ...] = (NSE, ET_MARKETS, BUSINESS_STANDARD, GDELT)
+LIVE_SOURCES: tuple[SourceSpec, ...] = (NSE, ET_MARKETS, BUSINESS_STANDARD, CNBC_TV18, MINT, BUSINESSLINE, GDELT)
 ALL_SOURCES: dict[str, SourceSpec] = {s.key: s for s in (*LIVE_SOURCES, SAMPLE)}
 
 
@@ -300,36 +309,14 @@ _INDEX_PATTERNS = {
     "FINNIFTY": r"(?<![A-Za-z])(?:Fin Nifty|FinNifty|FINNIFTY|Nifty Financial Services)(?![A-Za-z])",
     "MIDCPNIFTY": r"(?<![A-Za-z])(?:MIDCPNIFTY|Nifty Midcap Select|Midcap Select)(?![A-Za-z])",
 }
-STOCK_NAMES: dict[str, tuple[str, ...]] = {
-    "RELIANCE": ("Reliance Industries", "RIL"), "HDFCBANK": ("HDFC Bank",), "ICICIBANK": ("ICICI Bank",),
-    "SBIN": ("SBI", "State Bank of India"), "INFY": ("Infosys",), "TCS": ("TCS", "Tata Consultancy"),
-    "AXISBANK": ("Axis Bank",), "KOTAKBANK": ("Kotak Mahindra Bank", "Kotak Bank"),
-    "BHARTIARTL": ("Bharti Airtel", "Airtel"), "ITC": ("ITC",), "LT": ("Larsen & Toubro", "Larsen and Toubro", "L&T"),
-    "BAJFINANCE": ("Bajaj Finance",), "MARUTI": ("Maruti Suzuki", "Maruti"), "TMPV": ("Tata Motors",),
-    "SUNPHARMA": ("Sun Pharma",), "HINDUNILVR": ("Hindustan Unilever", "HUL"), "WIPRO": ("Wipro",),
-    "HCLTECH": ("HCL Tech", "HCLTech", "HCL Technologies"), "TECHM": ("Tech Mahindra",),
-    "BANKBARODA": ("Bank of Baroda",), "PNB": ("Punjab National Bank", "PNB"), "CANBK": ("Canara Bank",),
-    "TATASTEEL": ("Tata Steel",), "JSWSTEEL": ("JSW Steel",), "HINDALCO": ("Hindalco",), "VEDL": ("Vedanta",),
-    "ONGC": ("ONGC",), "BPCL": ("BPCL", "Bharat Petroleum"), "NTPC": ("NTPC",), "POWERGRID": ("Power Grid",),
-    "TATAPOWER": ("Tata Power",), "CIPLA": ("Cipla",), "DRREDDY": ("Dr Reddy", "Dr. Reddy"),
-    "EICHERMOT": ("Eicher Motors",), "M&M": ("Mahindra & Mahindra", "M&M"), "BAJAJ-AUTO": ("Bajaj Auto",),
-    "TVSMOTOR": ("TVS Motor",), "HAL": ("Hindustan Aeronautics", "HAL"), "BEL": ("Bharat Electronics", "BEL"),
-    "DLF": ("DLF",), "TITAN": ("Titan",), "ASIANPAINT": ("Asian Paints",), "NESTLEIND": ("Nestle India",),
-    "ULTRACEMCO": ("UltraTech",), "ADANIPORTS": ("Adani Ports",), "ANGELONE": ("Angel One",),
-    "BSE": ("BSE Ltd", "BSE shares", "BSE share"),
-}
-
-
-# Names that, followed by these words, are another listed company (a demerger, a subsidiary).
-_NOT_FOLLOWED_BY = {"Vedanta": ("Aluminium",), "SBI": ("Life", "Card", "Cards", "Funds", "Mutual"),
-                    "ITC": ("Hotels",), "NTPC": ("Green",)}
+STOCK_NAMES = FNO_NAMES  # every F&O stock, by the names headlines use (obscan.stocknames)
 
 
 def _words(names: Iterable[str]) -> str:
     def one(name: str) -> str:
-        after = _NOT_FOLLOWED_BY.get(name)
+        after, before = NOT_FOLLOWED_BY.get(name), NOT_PRECEDED_BY.get(name, ())
         guard = rf"(?!\s+(?:{'|'.join(map(re.escape, after))})\b)" if after else ""
-        return re.escape(name) + guard
+        return "".join(rf"(?<!{re.escape(w)} )" for w in before) + re.escape(name) + guard
     return r"(?<![A-Za-z0-9&])(?:" + "|".join(one(n) for n in names) + r")(?![A-Za-z0-9&])"
 
 

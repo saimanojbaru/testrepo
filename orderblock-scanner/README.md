@@ -450,6 +450,58 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Is the news early enough to trade? (0.15.0)
+
+Two things were asked: test whether reading a company's results the moment they are filed, and trading at
+minute 2, pays after costs; and show on the phone, for every headline, whether it arrived before the price moved.
+
+**Test 1: trade the results filing's own numbers at minute 2. Rejected.**
+
+- *Data.* Every results filing made in market hours (09:15-14:55, weekdays) by an F&O stock in a public record of
+  526,846 NSE announcements timed to the second (1 Feb 2024 to 23 Dec 2026; the last results filing in it fell on
+  13 Nov 2026): 714 stock-days (2024: 213, 2025: 224, 2026: 277). The filing PDFs were downloaded from NSE, turned
+  into text (pdftotext) and parsed for this quarter's profit and revenue against the same quarter a year earlier
+  (consolidated, or standalone for banks). Only filings out within 60 s of the first one counted as known at entry. 547 stock-days had a readable
+  profit figure; 539 of those also had 1-minute prices (Upstox's public candles): 155 in 2024, 384 in 2025-26.
+- *Trade.* Enter at the open of the first minute starting 2 minutes after the filing, exit 30 minutes after it.
+  Costs: the app's cash charges at Rs 10 lakh (4.0 bps a round trip) plus slippage of 3 bps a side on Nifty 50
+  stocks and 5 bps on the rest, 13.1 bps a round trip on average. A rule was chosen on 2024 among 32 (profit growth
+  above 0, 10, 20 or 30%; revenue agreeing or not; long only or both ways; with or without the first two minutes'
+  move agreeing) and checked on 2025-26.
+- *Result.* The best 2024 rule (profit up more than 30% on the year, buy): +26.4 bps a trade after costs on 62
+  trades (t 0.92, not significant even where it was chosen); on 2025-26 **−9.7 bps on 138 trades** (t −0.63, 51% hit;
+  −18.7 bps with double slippage). Buying or selling in the direction of the first two minutes lost too: −36.7 bps
+  (2024, t −2.17) and −13.5 bps (2025-26) a trade.
+- *Why.* The numbers do move the price, inside the first two minutes, before a person could open the PDF: stocks
+  whose profit rose more than 30% gained 36 bps on average in the first two minutes, those whose profit fell more
+  than 30% lost 21 bps. After minute 2 the link is gone: the rank correlation between profit growth and the next 28
+  minutes was 0.12 in 2024 and **0.008 in 2025-26**, and the direction of profit growth matched the minute-2-to-30
+  move 49% and 52% of the time. Those moves are large (median 1.0% either way) but they follow what the market
+  expected, which no filing contains, not the year-on-year change.
+- *Limits.* Year-on-year profit is a crude reading of a result; analysts' estimates (what the surprise is measured
+  against) are not free. 167 of the 714 stock-days had no profit figure readable by minute 1 (scanned pages, unusual layouts). BSE Ltd was left out
+  by the filter that removed index underlyings. The scripts and data stayed in the working folder of this session.
+
+**On the phone: three more outlets, and the price around every headline**
+
+- The News tab now also reads CNBC-TV18, Mint and BusinessLine (see the table below), and tags every F&O stock by
+  the names headlines use (218 stocks, `obscan/stocknames.py`), with guards so *Reserve Bank of India* is not Bank of
+  India, *City Union Bank* is not Union Bank and *SBI Securities* is not SBI.
+- In market hours, a row that names a stock or an index shows its price **2 minutes before the app recorded the item
+  and 30 minutes after**, once the 30 minutes are up: *news came first* (it moved 0.2% or more and at least half the
+  move came after the app got the item), *price moved first*, or *no real move*; and *from minute 2*, what was left
+  to a fast trade, against a round trip's costs at your trade value (it does not say which way to trade).
+- Each source shows, over the last 7 days, how many tags were checked, how many moved, in how many the news came
+  first, and in how many enough was left after costs. Telegram `/news` adds the same lines.
+- Prices come from the app's own feed, so only what it already prices is checked: your watchlist and, with *Index
+  drivers: also price each index's other members* on (the default), the members of the indices on it. A tag that is not on the feed says so. Each
+  price is the last tick of its minute, so a move in the same minute as the item counts as before it: the check can
+  only understate how often the news came first.
+  Nothing is checked while the market is shut, for practice news, or for items already out when the app began
+  reading. The checks are kept for 7 days on the device.
+- Like the rest of the tab, this is observation only: no alert, grade, plan, cost or forward-test count reads it
+  (`tests/test_news.py` follows every import from the alert path).
+
 ## News: filings and headlines, timed to the second (0.14.0)
 
 The **News** tab (second on the phone; *Market | News | …* above the left column on a computer) lists NSE company
@@ -470,12 +522,16 @@ were stamped 3 s, 25 s, 4 m 00 s and 4 m 47 s before NSE published them.
 | NSE filings | NSE's online-announcements RSS feed | 30 s | NSE published (Indian time, to the second) |
 | ET Markets | The Economic Times markets RSS feed | 1 min | Published (the outlet's own, to the second) |
 | Business Standard | Business Standard markets RSS feed | 2 min | Published |
+| CNBC-TV18 | CNBC-TV18 market RSS feed | 2 min | Published |
+| Mint | Mint markets RSS feed | 1 min | Published |
+| BusinessLine | The Hindu BusinessLine markets RSS feed | 2 min | Published |
 | GDELT | GDELT DOC API: Indian sources in English naming the Sensex, the Nifty, the stock market, SEBI or the Reserve Bank | 5 min | GDELT saw (in 15-minute batches, not the publisher's time) |
 
 From 23:00 to 07:00 each source is read five times less often. Each feed is read straight from the phone (or the
 computer running the server), with no account and no server of ours in between. A read sends back the feed's ETag
-and Last-Modified, so a feed that has not changed answers *304 Not Modified* with no body; the three RSS feeds were
-checked to do so. **Settings → News** turns the tab off or picks the sources.
+and Last-Modified, so a feed that has not changed answers *304 Not Modified* with no body; NSE's, ET's and Business
+Standard's feeds were checked to do so. CNBC-TV18, Mint and BusinessLine do not: each read sends the whole feed,
+about 47, 9 and 11 KB compressed (24 Dec 2026), roughly 25, 10 and 6 MB a day at the pace above. **Settings → News** turns the tab off or picks the sources.
 
 **What the gap measures, and what it does not**
 
@@ -492,7 +548,7 @@ checked to do so. **Settings → News** turns the tab off or picks the sources.
   be reached from the cloud machine this was built on: its reader is tested against the documented format only.
   The phone uses its own connection.
 
-**Tags.** A row naming an index or a watched stock (by symbol or company name) is tagged, with the stock's estimated
+**Tags.** A row naming an index, an F&O stock or a watched stock (by symbol or company name) is tagged, with the stock's estimated
 weight in each index. *Bank Nifty* is not tagged NIFTY, *Vedanta Aluminium* is not Vedanta, *SBI Life* is not SBI.
 *Watchlist* lists only those rows, and on the phone the tab shows a dot when a fresh one arrives while you are on
 another tab.

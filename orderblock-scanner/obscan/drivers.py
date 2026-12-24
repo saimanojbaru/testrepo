@@ -152,6 +152,24 @@ class PriceBook:
             found = price
         return found if found is not None else ring[0][1]  # younger than the window: since first print
 
+    def at(self, symbol: str, ts: int, stale_min: int = 10) -> float | None:
+        """The last price seen in ``ts``'s minute or before it, or None when the record does not reach back to
+        ``ts`` or that price is more than ``stale_min`` minutes older than ``ts`` (a gap, a holiday)."""
+        ring = self._minutes.get(symbol)
+        cut = ts // 60
+        if not ring or ring[0][0] > cut:
+            return None
+        found = ring[0]
+        for entry in ring:
+            if entry[0] > cut:
+                break
+            found = entry
+        return found[1] if cut - found[0] <= stale_min else None
+
+    def has(self, symbol: str) -> bool:
+        """Whether the feed has sent this instrument at all."""
+        return symbol in self.last
+
 
 @dataclass(frozen=True, slots=True)
 class Contribution:

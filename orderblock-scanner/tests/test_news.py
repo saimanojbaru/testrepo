@@ -141,9 +141,11 @@ def test_headline_tags_name_watched_stocks_and_indices_but_not_their_lookalikes(
     assert find_symbols("Nifty IT and Nifty 500 fall") == ()
     assert find_symbols("Vedanta Aluminium announces a buyback") == ()
     assert find_symbols("Vedanta shares rise") == ("VEDL",)
-    assert find_symbols("SBI Life and SBI Card fall") == () and find_symbols("SBI raises rates") == ("SBIN",)
+    assert find_symbols("SBI Life and SBI Card fall") == ("SBICARD", "SBILIFE")  # each its own F&O stock, not SBI
+    assert find_symbols("SBI raises rates") == ("SBIN",)
     assert find_symbols("L&T wins an order; M&M up") == ("LT", "M&M")
-    assert find_symbols("Zomato jumps", watch=("ZOMATO",)) == ("ZOMATO",)  # a watched stock the table lacks
+    assert find_symbols("Irctc jumps", watch=("IRCTC",)) == ("IRCTC",)  # a watched stock the table lacks
+    assert find_symbols("Zomato jumps") == ("ETERNAL",)  # the F&O table knows the old name
     assert find_symbols("Titanic Titan") == ("TITAN",)
 
 
@@ -372,7 +374,7 @@ def test_rows_tag_index_weights_and_whether_a_stock_is_on_the_watchlist():
 
 
 # ----- display only ----------------------------------------------------------------------------------
-NEWS_MODULES = {"news", "newsdesk"}
+NEWS_MODULES = {"news", "newsdesk", "newsprice", "stocknames"}
 ALERT_ROOTS = ("engine", "insights", "priority", "journal", "protocol", "options", "optwatch", "evaluate",
                "calibrate", "evidence", "quality", "costs", "runtime", "board", "review", "profiles", "factors")
 
@@ -389,7 +391,8 @@ def test_nothing_on_the_alert_grade_plan_or_forward_test_path_imports_the_news_e
         todo.extend(_imports(path))
     assert set(ALERT_ROOTS) <= reached
     assert not reached & NEWS_MODULES, sorted(reached & NEWS_MODULES)
-    assert NEWS_MODULES <= _imports(pkg / "controller.py") | _imports(pkg / "newsdesk.py")  # the check can see them
+    seen = _imports(pkg / "controller.py") | _imports(pkg / "newsdesk.py") | _imports(pkg / "news.py")
+    assert NEWS_MODULES <= seen  # the check can see them
     importers = {p.stem for p in pkg.glob("*.py") if _imports(p) & NEWS_MODULES} - NEWS_MODULES
     assert importers == {"controller", "telegram"}, importers
 

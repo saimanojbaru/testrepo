@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "obscan"
-version = "0.14.0"
+version = "0.15.0"
 description = "Live order-block and liquidity scanner for NSE F&O underlyings (personal decision-support tool)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -31,6 +31,7 @@ obscan = ["web/*", "web/vendor/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["unit: a fast test of one unit, with no network"]
 
 [tool.ruff]
 line-length = 120

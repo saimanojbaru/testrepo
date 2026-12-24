@@ -79,3 +79,15 @@ a.nw-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px
   #tabs button { font-size: 10px; letter-spacing: -.01em; }
   #tabs button::before { width: 42px; margin-left: -21px; }
 }
+
+/* The price around an item: did the news come before the move? */
+.nw-p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 7px 9px; border-radius: 8px;
+  background: var(--s3); font-size: 12px; color: var(--ink-2); }
+.nw-p b.num { font-weight: 650; }
+.nw-p-sym { font-size: 11.5px; font-weight: 700; color: var(--ink); letter-spacing: .02em; }
+.nw-p-v { margin-left: auto; font-weight: 650; font-size: 11.5px; }
+.nw-p-v.first { color: var(--up-ink); }
+.nw-p-v.late { color: var(--warn); }
+.nw-p-v.flat { color: var(--ink-3); }
+.nw-p.quiet { color: var(--ink-3); }
+.nw-s-price { color: var(--ink-2); }
