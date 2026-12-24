@@ -270,6 +270,32 @@ def test_telegram_explains_the_grades_and_every_plan_alert_says_its_grade_in_wor
     assert plain.endswith("Grade A is the top of three: a ranking, not a buy signal (/grades).")
 
 
+def test_why_13_00_shows_the_hours_behind_the_afternoon_check_and_keeps_the_line():
+    from obscan.evidence import AFTERNOON_SPLIT, EDGE_BY_HOUR, evidence_payload
+    from obscan.guide import CHECKS_PLAIN, grade_sheet, why_time
+    from obscan.insights import AFTERNOON_SEC
+    from obscan.telegram import HELP, MAX_MESSAGE, TelegramBot, TelegramClient
+
+    w = why_time()
+    assert AFTERNOON_SEC == 13 * 3600 and w["title"] == "Why 13:00?" and grade_sheet()["why_time"] == w
+    assert [h["from"] for h in w["hours"]] == [x[0] for x in EDGE_BY_HOUR] and len(w["hours"]) == 7
+    assert sum(h["n"] for h in w["hours"]) == AFTERNOON_SPLIT["before"][2] + AFTERNOON_SPLIT["after"][2] == 19_698
+    assert [h["afternoon"] for h in w["hours"]] == [False] * 4 + [True] * 3
+    assert w["hours"][0]["rupees"] == "about ₹0" and w["hours"][3]["rupees"] == "+₹113"
+    assert "+₹80 against +₹44" in w["text"] and "(±₹22): a lean, not a law" in w["text"]
+    assert "moving the line after seeing these numbers would fit it to the past" in w["note"]
+    time_text = dict((k, text) for k, _name, text in CHECKS_PLAIN)["time"]
+    assert "13:00 or later" in time_text and "(Why 13:00?)" in time_text
+    assert evidence_payload()["hours"][3] == {"from": "12:00", "to": "13:00", "mean_r": 0.113, "se": 0.027, "n": 2612}
+    sheet, why = grades_text(), grades_text("why")
+    assert "Why 13:00? Send /grades why." in sheet and why.startswith("Why 13:00?") and "12:00-13:00" in why
+    assert len(sheet) <= MAX_MESSAGE and len(why) <= MAX_MESSAGE and grades_text("afternoon") == why
+    assert "/grades why" in HELP and grades_text("WHY") == why and grades_text("nonsense") == sheet
+    bot = TelegramBot(TelegramClient("123456789:AAH" + "x" * 32, FakeHttp()), "4242", lambda: None)
+    ask = {"message": {"chat": {"id": 4242}, "text": "/grades why"}}
+    assert bot.handle_update(ask) == why
+
+
 def test_every_grade_letter_on_screen_says_what_it_means():
     js = {name: (WEB / f"{name}.js").read_text(encoding="utf-8") for name in ("app", "board", "card", "market")}
     assert all('class="grade g${' not in js[n] for n in ("app", "board"))  # lists use gradeBadge: a hint on hold

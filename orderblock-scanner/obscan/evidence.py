@@ -40,6 +40,18 @@ GRADE_A_SAMPLES = (("Held-out stocks, design year (Dec 2025 - Dec 2026)", 0.121,
 GRADE_A_HALVES = (("Dec 2024 - May 2025", 0.252), ("Jun - Nov 2025", 0.045),
                   ("Dec 2025 - May 2026", 0.108), ("Jun - Dec 2026", 0.138))
 
+# Why grade A needs 13:00 (the afternoon check). Every plan touch in the three samples, all grades (19,698), by the
+# hour it came: mean R before costs, two-way clustered SE, n (from, to, mean, SE, n). The line was set on the grade
+# study's design data, where touches from 13:00 beat random entries at the same minute by +0.13R in both halves of
+# the year, against +0.04R before it. Here the afternoon still did better, by less: +0.080R (SE 0.018, n 7,153)
+# against +0.044R (SE 0.014, n 12,545) by the grade's own check, a gap of +0.036R (SE 0.022); over random entries
+# +0.053R (SE 0.022). The first 45 minutes did worst, and 12:00-13:00 did as well as any afternoon hour.
+EDGE_BY_HOUR = (("09:15", "10:00", -0.001, 0.021, 4336), ("10:00", "11:00", 0.032, 0.023, 2978),
+                ("11:00", "12:00", 0.066, 0.028, 2662), ("12:00", "13:00", 0.113, 0.027, 2612),
+                ("13:00", "14:00", 0.076, 0.033, 2612), ("14:00", "15:00", 0.102, 0.029, 2701),
+                ("15:00", "15:30", 0.049, 0.018, 1797))
+AFTERNOON_SPLIT = {"before": (0.044, 0.014, 12545), "after": (0.080, 0.018, 7153), "gap": (0.036, 0.022)}
+
 # An estimate after costs counts as positive only above one standard error of grade A's edge, and never
 # below 0.03R. The critical tier and the card's after-costs badge use this same line.
 MARGIN_FLOOR_R = 0.03
@@ -219,6 +231,8 @@ def evidence_payload() -> dict[str, object]:
         "grades": [{"grade": g, "edge_r": GRADE_EDGE_R[g], "se": GRADE_EDGE_SE[g], "n": GRADE_N[g]} for g in "ABC"],
         "samples": [{"label": lab, "edge_r": m, "se": se, "n": n} for lab, m, se, n in GRADE_A_SAMPLES],
         "halves": [{"period": p, "edge_r": r} for p, r in GRADE_A_HALVES],
+        "hours": [{"from": lo, "to": hi, "mean_r": m, "se": se, "n": n} for lo, hi, m, se, n in EDGE_BY_HOUR],
+        "afternoon": {k: list(v) for k, v in AFTERNOON_SPLIT.items()},
         "net": [{"instrument": k, "mean_r": m, "se": s} for k, (m, s) in GRADE_A_NET.items()],
         "sensitivity": [{"instrument": k, "spread_bps": b, "mean_r": m, "se": s} for k, b, m, s in COST_SENSITIVITY],
         "options": [{"iv_pct": iv, "spread_pct": sp, "mean_r": m, "se": s} for iv, sp, m, s in OPTION_REPLAY],

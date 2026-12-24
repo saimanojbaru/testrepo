@@ -115,6 +115,42 @@ async function checkMayMove(page, name) {
   await page.waitForSelector('#news [data-nsector=""].on', { timeout: 5_000 });
 }
 
+// The live tracker (0.17.0): a clock on every row that ticks, and for practice items with a priced stock the move
+// since the news with its path, in words; an open May move line stays open while the numbers refresh.
+const CLOCK = /^(\d+:\d\d(:\d\d)?|\d+ d \d+ h)$/;
+async function checkTracker(page, name) {
+  const clocks = await page.$$eval("#news .nw-row", (els) => els.map((el) => el.querySelector(".nw-trk .nw-clock")
+    ?.textContent ?? null));
+  check(clocks.length > 0 && clocks.every((c) => c !== null && /^(\d+:\d\d(:\d\d)?|\d+ d \d+ h)$/.test(c)),
+    `${name}: a news row has no tracker clock (${clocks.join(", ")})`);
+  const key = await page.$eval("#news .nw-row", (el) => el.dataset.key);  // a refresh may redraw the block: read anew
+  const clock = () => page.$eval(`#news .nw-row[data-key="${key}"] .nw-clock`, (el) => el.textContent);
+  const before = await clock();
+  await page.waitForTimeout(2_200);
+  const after = await clock();
+  check(CLOCK.test(after) && after !== before, `${name}: the tracker clock does not tick ("${before}", "${after}")`);
+  await page.waitForSelector("#news .nw-tk svg.nw-spark polyline", { timeout: 30_000 });
+  const tk = await page.$eval("#news .nw-tk:has(svg.nw-spark)", (el) => ({
+    sym: el.querySelector(".nw-tk-sym").textContent, value: el.querySelector(".nw-tk-v").textContent,
+    words: el.querySelector(".nw-tk-w").textContent, row: el.closest(".nw-row").textContent.replace(/\s+/g, " "),
+  }));
+  check(/^[A-Z&-]+$/.test(tk.sym) && /^([+−]\d+\.\d\d%|0\.00%|--) since$/.test(tk.value.trim()) && tk.words.length > 8,
+    `${name}: a tracked stock lacks its move since the news in numbers and words (${JSON.stringify(tk)})`);
+  check(/practice prices/.test(tk.row) && /since the app got it/.test(tk.row),
+    `${name}: a practice tracker does not say its prices are practice prices`);
+  // A practice item may arrive and redraw the list meanwhile: find the line again by its row each time.
+  const rowKey = await page.$eval("#news .nw-row:has(.nw-tk) details.nw-link > summary",
+    (el) => el.closest(".nw-row").dataset.key).catch(() => null);
+  if (rowKey) {
+    const line = `#news .nw-row[data-key="${rowKey}"] details.nw-link`;
+    await page.click(`${line} > summary`);
+    await page.waitForTimeout(5_600);  // one tracker refresh
+    const open = `${line}[open] > summary`;
+    check(await page.$(open), `${name}: the tracker refresh closed an open May move line`);
+    if (await page.$(open)) await page.click(open);
+  }
+}
+
 async function checkNews(page, name) {
   await openTab(page, name, "news");
   await page.waitForSelector("#news .nw-row", { timeout: 30_000 });
@@ -141,6 +177,7 @@ async function checkNews(page, name) {
     }
   }
   await checkMayMove(page, name);
+  await checkTracker(page, name);
   for (const k of ["filing", "linked", "mine", "all"]) {  // each chip counts the rows it lists
     await page.click(`#news [data-nfilter="${k}"]`);
     await page.waitForSelector(`#news [data-nfilter="${k}"].on`, { timeout: 5_000 });
@@ -239,6 +276,11 @@ async function checkFirstRunGuide(page, name) {
   const letters = await page.$$eval("#guideBody .g-grade > .grade", (els) => els.map((el) => el.textContent).join(""));
   check(letters === "ABC" && /not a buy signal/.test(sheet) && /for every ₹1,000 risked/.test(sheet)
     && /After costs/.test(sheet), `${name}: the Grades sheet does not explain the grades in rupees`);
+  const hours = await page.$$eval("#guideBody .g-hours li:not(.g-hh)", (els) => els.map((el) => el.textContent));
+  const heads = await page.$$eval("#guideBody .g-hours li.g-hh", (els) => els.map((el) => el.textContent));
+  check(/Why 13:00\?/.test(sheet) && hours.length === 7 && hours.every((h) => /₹/.test(h))  // 0.17.0: why the afternoon
+    && heads.join(" | ") === "Before 13:00: grade A not possible | From 13:00: grade A possible"
+    && /a lean, not a law/.test(sheet), `${name}: the Grades sheet does not show why A needs 13:00 (${hours.join(", ")})`);
   await page.click('#guideTabs [data-gtab="words"]');
   await page.fill("#guideFind", "vwap");
   const words = await page.textContent("#guideWords");

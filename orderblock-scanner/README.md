@@ -450,6 +450,70 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## A live tracker on every event, and why grade A needs 13:00 (0.17.0)
+
+Two things were asked: a live tracker beside each news item, like a timer, showing whether the news was already in
+the price or not; and why the grading only counts touches after 1 pm.
+
+**The live tracker.** Under each headline on the Events tab:
+
+- **A clock** that ticks each second from the news time: the source's own time (when NSE, the outlet or the RBI put
+  it out), or when the app got it if the source gives no time or one later than the app's (*since the app got it*).
+- **For the stocks the item names or may move** (up to 12 priced, the strongest 3 drawn): the move *since the news*,
+  measured from the last price in the minute before it; the move in the *15 minutes before the news*; *today's*
+  move; and a small line from 15 minutes before the news to an hour after (the dashed line is the news, the dot is
+  now). The words say which it was: *▲ up since the news, the way the link says* (or *against the link*), *moved
+  before the news, little since: maybe expected or already out*, or *no clear move before or since the news (under
+  0.2%)*. The line and its colour only repeat the words and numbers.
+- **The market beside them**: NIFTY since the news, so a stock that only moved with the market is not read as a
+  reaction to the news.
+- **News that came while the market was shut** is measured from the close before it, from the next open, with a
+  countdown to the open (*market shut · opens in 2:14:09*; exchange holidays are not known to the app).
+- The % on the *May move* lines is the same *since the news* figure. The numbers of the rows on screen refresh
+  every 5 seconds (and as soon as scrolling stops) and the clocks every second, without redrawing the list, so an
+  open line stays open and nothing moves under a finger.
+- **Telegram** `/news` adds a line under each item: `live: out 4:32 · BPCL +1.00% since (15 min before +0.10%) ·
+  market NIFTY +0.10%`.
+- **Limits.** Only stocks on the app's price feed have a tracker (the watchlist, the indices and their members).
+  The price record reaches about an hour back, so an item that came more than an hour before the app started reading
+  prices says *no price from before the news*. A minute's price is its last trade, so a move inside the news minute
+  counts as after the news. It reads prices: it does not say the news caused a move, or whether to trade.
+- **Practice items** are made up: they are tracked from when they arrive, on the practice feed's own clock, and start
+  again when the practice feed starts a new day (its warm-up replays the day before).
+- **Display only**: no alert, grade, plan, cost or forward-test count reads it (`tests/test_news.py` now covers
+  `obscan/newstrack.py` too).
+
+**Why 13:00.** In the study that set the grades (*Setup grade* below: 18,394 first touches, each half of the year
+judged on its own), a touch from 13:00 did about three times better than a morning touch in both halves (+0.129R and
++0.118R against +0.039R and +0.042R, edge over random entries, before costs). Checked again on the 19,698 plan
+touches from stocks and years the rule was not set on, all grades, before costs, errors clustered by day and by
+stock:
+
+| The touch came | Mean R before costs | ± | Touches |
+|---|---|---|---|
+| 09:15-10:00 | −0.001 | 0.021 | 4,336 |
+| 10:00-11:00 | +0.032 | 0.023 | 2,978 |
+| 11:00-12:00 | +0.066 | 0.028 | 2,662 |
+| 12:00-13:00 | +0.113 | 0.027 | 2,612 |
+| 13:00-14:00 | +0.076 | 0.033 | 2,612 |
+| 14:00-15:00 | +0.102 | 0.029 | 2,701 |
+| 15:00-15:30 | +0.049 | 0.018 | 1,797 |
+| **Before 13:00** | **+0.044** | 0.014 | 12,545 |
+| **From 13:00** | **+0.080** | 0.018 | 7,153 |
+
+- The afternoon still comes out ahead, by less: +0.036R (±0.022, under twice its error); measured as edge over
+  random entries at the same stock and minute, +0.053R (±0.022). By sample: held-out stocks in the design year
+  +0.026 (±0.030), held-out stocks in the year before +0.055 (±0.034), the design stocks in the year before about
+  zero. A lean, not a law.
+- 13:00 is a round line, not a switch: 12:00 to 13:00 did as well as the afternoon, and the first 45 minutes did
+  worst. A likely reason, not tested: the morning is still settling the overnight news and the opening gap, so zones
+  get run over; by midday the day's range and VWAP are set.
+- **The line stays at 13:00.** Moving it after seeing these numbers would fit the rule to the past, and the forward
+  test checks the rule as it was registered. A morning setup can still be grade B, never A.
+- In the app: **? → Grades → Why 13:00?** (a bar for each hour, before and from 13:00 marked in words), the
+  *Afternoon* check's text, and Telegram `/grades why`. All of it is before costs: after costs grade A lost money
+  (about −₹246 per ₹1,000 risked in futures and −₹204 in cash).
+
 ## Grades in plain words, and the Events tab (0.16.0)
 
 Two things were asked: the grades were explained nowhere in the app, and the news tab should bring real-time news
@@ -717,7 +781,8 @@ not a plan* and *not a tested signal on indices*: an index never gets an entry, 
 
 **The Events tab** (after Market) lists NSE filings and news from 21 sources (markets, economy and policy,
 companies, world) as they arrive, day and night, each with the source's own time, the time the app recorded it and
-the gap between them, to the second, and the sectors and stocks it may move; see *Events*.
+the gap between them, to the second, the sectors and stocks it may move, and a live tracker: a clock since the
+news and each linked stock's move since it (0.17.0); see *Events*.
 
 **The Flow tab** (between Events and the chart on the phone; *Market | Events | Flow* above the left column on the desktop)
 says where today's money is going and what it does to each index: stocks by traded value with relative volume,

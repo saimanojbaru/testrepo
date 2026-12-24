@@ -807,6 +807,15 @@ fieldset textarea { height: auto; resize: vertical; line-height: 1.45; }
 .g-find { width: 100%; height: 40px; margin: 8px 0 2px; font-size: 14px; }
 /* The grade sheet: what A, B and C mean, in words and rupees. */
 .g-lead { margin: 8px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.g-axis { display: block; margin-top: 8px; }
+.g-hours { margin: 6px 0 4px; padding: 0; list-style: none; display: grid; gap: 5px; }
+.g-hours li { display: grid; grid-template-columns: 96px 1fr 64px; align-items: center; gap: 8px; font-size: 13px; }
+.g-hours li.g-hh { display: block; margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.g-hours li > b { text-align: right; font-weight: 600; }
+.g-bar { height: 10px; border-radius: 4px; background: var(--s3); overflow: hidden; }
+.g-bar i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--ink-3); }
+.g-hh.pm ~ li .g-bar i { background: var(--accent); }
+.g-bar i.neg { background: var(--down); }
 .g-mine { margin-top: 12px; padding: 10px 12px; border-radius: var(--r2); background: var(--s3); }
 .g-mine b { font-size: 13.5px; }
 .g-mine p { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--ink-2); }

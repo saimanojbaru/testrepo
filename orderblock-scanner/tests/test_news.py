@@ -374,7 +374,7 @@ def test_rows_tag_index_weights_and_whether_a_stock_is_on_the_watchlist():
 
 
 # ----- display only ----------------------------------------------------------------------------------
-NEWS_MODULES = {"news", "newsdesk", "newsprice", "newsimpact", "newsthemes", "stocknames"}
+NEWS_MODULES = {"news", "newsdesk", "newsprice", "newsimpact", "newstrack", "newsthemes", "stocknames"}
 ALERT_ROOTS = ("engine", "insights", "priority", "journal", "protocol", "options", "optwatch", "evaluate",
                "calibrate", "evidence", "quality", "costs", "runtime", "board", "review", "profiles", "factors")
 

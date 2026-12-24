@@ -98,6 +98,39 @@ a.nw-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px
   color: var(--ink-2); white-space: nowrap; }
 .nw-when.w-market { background: rgba(61, 139, 253, .14); color: var(--accent-ink); }
 
+/* The live tracker: a clock since the news, and each linked stock's move since, with its path (the dashed line is
+   the news, the dot now). Words carry every reading; the line and its colour only repeat them. */
+.nw-trk { display: flex; flex-direction: column; gap: 5px; }
+.nw-tk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; font-size: 12px; color: var(--ink-2); }
+.nw-tk-head .ico { width: 14px; height: 14px; color: var(--ink-3); }
+.nw-clock { min-width: 3.6em; font-size: 13px; font-weight: 700; color: var(--ink); }
+.nw-feed { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.nw-feed.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px;
+  border-radius: 50%; background: var(--up); vertical-align: 1px; }
+.nw-feed.shut b { font-weight: 700; color: var(--ink-2); }
+.nw-tk { display: grid; grid-template-columns: minmax(56px, 84px) minmax(72px, 180px) 1fr;
+  grid-template-areas: "sym spark val" "w w w" "x x x"; align-items: center; gap: 1px 10px; padding: 6px 9px;
+  border-radius: var(--r2); background: var(--s1); border: 1px solid var(--line); }
+.nw-tk-sym { grid-area: sym; font-size: 12.5px; font-weight: 700; color: var(--ink); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.nw-spark { grid-area: spark; display: block; width: 100%; height: 28px; overflow: visible; }
+.nw-spark line.z { stroke: var(--line-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.nw-spark line.m { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.nw-spark polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.6; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; }
+.nw-spark.up polyline { stroke: var(--up); }
+.nw-spark.down polyline { stroke: var(--down); }
+.nw-spark circle { fill: var(--ink); }
+.nw-tk-v { grid-area: val; justify-self: end; font-size: 13px; white-space: nowrap; }
+.nw-tk-v b { font-weight: 700; }
+.nw-tk-v small { font-size: 11px; color: var(--ink-3); }
+.nw-tk-w { grid-area: w; font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+.nw-tk-x { grid-area: x; font-size: 11px; color: var(--ink-3); }
+.nw-tk-x b { font-weight: 650; }
+.nw-pre-big { color: var(--ink-2); font-weight: 600; }
+.nw-tk-m { font-size: 11px; line-height: 1.4; color: var(--ink-3); }
+.nw-tk-m b { font-weight: 650; }
+
 /* May move: the sectors and stocks an item touches, each link with its verdict in words and the live move. */
 .nw-impact { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 6px; border-radius: var(--r2);
   background: var(--s1); border: 1px solid var(--line); }

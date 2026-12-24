@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -56,8 +56,9 @@ from .news import (
     parse_rss,
     safe_link,
 )
-from .newsimpact import SESSIONS, Quotes, impact_of, impact_text, live_moves, session_of
+from .newsimpact import SESSIONS, impact_of, impact_text, session_of
 from .newsprice import NewsPrices
+from .newstrack import NewsTracker, track_text
 from .timeutil import ist_day, ist_seconds_of_day
 
 log = logging.getLogger(__name__)
@@ -295,7 +296,7 @@ class NewsDesk:
     def __init__(self, book: NewsBook, specs: Sequence[SourceSpec], mode: str, *,
                  get: Callable[[str, dict[str, str]], bytes | None] = fetch, clock: Callable[[], float] = time.time,
                  watch: Callable[[], Sequence[str]] = tuple, kept: dict[str, SourceState] | None = None,
-                 prices: NewsPrices | None = None) -> None:
+                 prices: NewsPrices | None = None, tracker: NewsTracker | None = None) -> None:
         self.book = book
         self.mode = mode  # "live" or "sample"
         # ``kept`` carries each source's state across a restart (a Settings save restarts the controller): a read
@@ -306,6 +307,7 @@ class NewsDesk:
         self.clock = clock
         self.watch = watch
         self.prices = prices  # the price around each item (live only); None leaves the rows without it
+        self.tracker = tracker  # the live tracker: the price before each item's news, and since; None: clock only
 
     async def run(self, push: Callable[[dict[str, Any]], None]) -> None:
         if not self.book.loaded:
@@ -317,12 +319,22 @@ class NewsDesk:
             for state in self.states:
                 if self.clock() >= state.next_at:
                     push(await self.read(state))
-            if self.prices is not None and self.clock() - checked >= PRICE_CHECK_SEC:
+            if self.clock() - checked >= PRICE_CHECK_SEC:
                 checked = self.clock()
+                self.track(int(checked))
                 msg = self.check_prices(int(checked))
                 if msg is not None:
                     push(msg)
             await asyncio.sleep(TICK_SEC)
+
+    def track(self, now: int) -> None:
+        """The tracker's pass over the list: prices before each item's news, the path minutes, and forgetting
+        items that left the list."""
+        if self.tracker is None:
+            return
+        rows = self.book.rows()
+        self.tracker.capture(rows, now)
+        self.tracker.prune(i.key for i in rows)
 
     def check_prices(self, now: int) -> dict[str, Any] | None:
         """Checks the windows that have closed; the rows they change, to update in place on the screens."""
@@ -392,11 +404,28 @@ class NewsDesk:
         """What a read pushes to the screens: the new items and every source's state."""
         now = int(self.clock())
         watch = set(self.watch())
-        quotes = self.prices.prices() if self.prices is not None else None
+        if self.tracker is not None:
+            self.tracker.capture(new, now)
         return {"type": "news", "partial": True, "mode": self.mode, "now": now, "started": self.book.started,
                 "prices": self.prices is not None, "sources": self.sources(now),
                 "items": [item_row(i, watch, self.prices.for_item(i, now) if self.prices else None, now=now,
-                                   quotes=quotes) for i in new]}
+                                   tracker=self.tracker) for i in new]}
+
+    def track_message(self, keys: Collection[str] | None = None) -> dict[str, Any]:
+        """Each listed item's tracker, for a screen that refreshes them every few seconds: only rows with a price,
+        and of those only ``keys`` when a screen names them (the rows it shows), as the price paths are heavy."""
+        now = int(self.clock())
+        want = None if keys is None else set(keys)
+        out: dict[str, Any] = {}
+        if self.tracker is not None:
+            for item in self.book.rows()[:SHOWN]:
+                if want is not None and item.key not in want:
+                    continue
+                track = self.tracker.track(item, now)
+                if track["stocks"] or track["moves"]:
+                    out[item.key] = track
+        state = self.tracker.feed_state(now) if self.tracker is not None else {"feed": "none", "opens": None}
+        return {"type": "news_track", "mode": self.mode, "now": now, **state, "items": out}
 
     def message(self) -> dict[str, Any]:
         """The whole list, for a screen that opens the tab."""
@@ -410,15 +439,17 @@ def off_message(now: int, note: str = "News is off. Turn it on in Settings, Even
 
 
 def item_row(item: NewsItem, watch: set[str], price: list[dict[str, Any]] | None = None, *, now: int | None = None,
-             quotes: Quotes | None = None) -> dict[str, Any]:
+             tracker: NewsTracker | None = None) -> dict[str, Any]:
     """One row for the screens. ``price``: each tag's price check (``NewsPrices.for_item``), if there is a record.
-    ``impact``: the sectors and stocks it may move, and why (``obscan.newsimpact``); ``moves``: how those the app
-    prices are moving now (``quotes``, the live feed's prices)."""
+    ``impact``: the sectors and stocks it may move, and why (``obscan.newsimpact``); ``track``: the live tracker
+    (``obscan.newstrack``) without its price paths, which ``NewsDesk.track_message`` sends for the rows on a screen;
+    ``moves``: each priced stock's move today and since the news."""
     spec = ALL_SOURCES.get(item.source)
     impact = impact_of(item)
     linked = sorted(watch & set(impact.symbols()) - set(item.symbols))
     session = session_of(item.published if item.published is not None else item.recorded)
-    moves = live_moves(impact.symbols(), None if item.backlog else item.recorded, now, quotes) if now else {}
+    track = tracker.track(item, now, paths=False) if tracker is not None and now is not None else None
+    moves = track.pop("moves") if track is not None else {}
     return {"key": item.key, "source": item.source, "source_name": spec.name if spec else item.source,
             "group": spec.group if spec else "markets",
             "kind": item.kind, "title": item.title, "text": item.text, "link": item.link,
@@ -428,7 +459,7 @@ def item_row(item: NewsItem, watch: set[str], price: list[dict[str, Any]] | None
             "watched": sorted(watch & (set(item.symbols) | set(impact.symbols()))),
             "weights": index_weights(item.symbols), "price": price or [],
             "session": session, "session_label": SESSIONS.get(session or "", ""),
-            "impact": impact.row(), "moves": moves}
+            "impact": impact.row(), "moves": moves, "track": track}
 
 
 # ----- practice samples (no network): made up, labelled as such on every row ----------------------------
@@ -494,6 +525,9 @@ def news_text(msg: dict[str, Any], symbol: str | None = None, limit: int = 10) -
         impact = impact_text(r.get("impact") or {})
         if impact:
             lines.append(f"   may move: {impact} (textbook links, not tested)")
+        live = track_text(r.get("track"), int(msg.get("now") or 0)) if msg.get("now") else ""
+        if live:
+            lines.append(f"   live: {live}")
         lines.extend(f"   price {price_text(p)}" for p in r.get("price", [])[:2])
     return "\n".join([*lines, *price_summary_lines(msg.get("sources", [])), "",
                       "Shown as it arrives. It changes no alert, grade or plan."])

@@ -170,6 +170,14 @@ class PriceBook:
         """Whether the feed has sent this instrument at all."""
         return symbol in self.last
 
+    def minutes(self, symbol: str) -> tuple[tuple[int, float], ...]:
+        """The last price seen in each minute (epoch minute, price) over about the last hour, oldest first."""
+        return tuple(self._minutes.get(symbol, ()))
+
+    def day_of(self, symbol: str) -> int | None:
+        """The Indian day of the newest price seen for ``symbol`` (its previous close is the close before it)."""
+        return self._day.get(symbol)
+
 
 @dataclass(frozen=True, slots=True)
 class Contribution:

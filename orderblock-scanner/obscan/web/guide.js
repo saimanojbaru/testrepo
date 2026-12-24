@@ -39,6 +39,24 @@ function screensHtml(g) {
     `<dt id="g-${esc(s.key)}">${esc(s.title)}</dt><dd>${esc(s.text)}</dd>`).join("")}</dl>`;
 }
 
+/** Why grade A needs the afternoon: what a touch made by the hour it came, the hours before 13:00 apart from those
+ * after it (in words as well as shade), each bar with its rupees written out. */
+function whyTimeHtml(w) {
+  if (!w?.hours?.length) return "";
+  const top = Math.max(...w.hours.map((h) => Math.abs(h.r)), 0.01);
+  const bar = (h) => `<li><span class="num">${esc(h.from)}–${esc(h.to)}</span><span class="g-bar" aria-hidden="true">`
+    + `<i class="${h.r < 0 ? "neg" : ""}" style="width:${(Math.abs(h.r) / top * 100).toFixed(1)}%"></i></span>`
+    + `<b class="num">${esc(h.rupees)}</b></li>`;
+  const part = (rows, label, cls) => (rows.length ? `<li class="g-hh ${cls}">${esc(label)}</li>${rows.map(bar).join("")}`
+    : "");
+  const am = w.hours.filter((h) => !h.afternoon);
+  const pm = w.hours.filter((h) => h.afternoon);
+  return `<h3 class="g-h" id="g-why-time">${esc(w.title)}</h3><p class="g-p">${esc(w.text)}</p>
+    <small class="g-axis">${esc(w.axis)}</small>
+    <ol class="g-hours">${part(am, "Before 13:00: grade A not possible", "am")}${part(pm, "From 13:00: grade A possible",
+  "pm")}</ol><p class="g-p">${esc(w.note)}</p>`;
+}
+
 function gradesHtml(g) {
   const sh = g.grades;
   if (!sh) return '<p class="empty">Not available.</p>';
@@ -56,6 +74,7 @@ function gradesHtml(g) {
   return `<p class="g-lead">${esc(sh.lead)}</p>${mine}<div class="g-grades">${cards}</div>
     <p class="g-cost">${esc(sh.after_costs)}</p>
     <h3 class="g-h">The five checks</h3><dl class="g-dl">${checks}</dl>
+    ${whyTimeHtml(sh.why_time)}
     <h3 class="g-h">R, in rupees</h3><p class="g-p">${esc(sh.r)}</p>
     <h3 class="g-h">No grade</h3><p class="g-p">${esc(sh.none)}</p>
     <h3 class="g-h">How loud an alert is: tiers</h3><dl class="g-dl">${tiers}</dl>

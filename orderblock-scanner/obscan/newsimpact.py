@@ -13,8 +13,8 @@ Three kinds of link, strongest first:
   (read-across).
 
 Company names are blanked before themes are read, so "Hindustan Zinc profit jumps" is not news about zinc prices.
-Also: when the item came (before the open, market hours, after the close, overnight, weekend) and the live move of
-each exposed stock the app already prices.
+Also: when the item came (before the open, market hours, after the close, overnight, weekend). How the linked
+stocks have traded since is the live tracker's (``obscan.newstrack``).
 
 Display only: it reads an item's words and prices the app already has, and changes no alert, tier, grade, plan,
 cost or the forward test (``tests/test_news.py`` checks that no engine module imports it).
@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Protocol
+from typing import Any
 
 from .config import NSE_CLOSE_MIN, NSE_OPEN_MIN
 from .news import FILING, NewsItem, symbol_spans
@@ -50,8 +50,6 @@ PEER_SECTORS = frozenset({"BANK", "PSU BANK", "NBFC", "INSURANCE", "CAP MKTS", "
 MAX_PEERS = 5
 MAX_LINKS = 6
 MAX_SECTORS = 6
-MAX_PRICED = 12          # live moves per item
-SINCE_MAX_SEC = 55 * 60  # the price record reaches about an hour back (``PriceBook``)
 NEAR_BEFORE, NEAR_AFTER = 2, 5  # words read either side of a theme's name for which way it moved
 
 SESSIONS = {"pre_open": "Before the open", "market": "Market hours", "after_close": "After the close",
@@ -314,35 +312,6 @@ def impact_of(item: NewsItem) -> Impact:
     if not text and not item.symbols:
         return NO_IMPACT
     return _impact(text or "", tuple(item.symbols))
-
-
-class Quotes(Protocol):
-    last: dict[str, float]
-    prev: dict[str, float]
-
-    def at(self, symbol: str, ts: int) -> float | None: ...
-    def has(self, symbol: str) -> bool: ...
-
-
-def _bps(now: float | None, then: float | None) -> float | None:
-    return None if now is None or then is None or then <= 0 else round((now / then - 1) * 1e4, 1)
-
-
-def live_moves(symbols: tuple[str, ...], since: int | None, now: int, book: Quotes | None) -> dict[str, dict[str, Any]]:
-    """Each priced symbol's move today (against the previous close) and, for an item the app recorded in market hours
-    in the last hour, since then. Symbols the app does not price are left out."""
-    if book is None:
-        return {}
-    recent = (since is not None and session_of(since) == "market" and 0 <= now - since <= SINCE_MAX_SEC
-              and ist_day(since) == ist_day(now))
-    out: dict[str, dict[str, Any]] = {}
-    for symbol in symbols[:MAX_PRICED]:
-        if not book.has(symbol):
-            continue
-        last = getattr(book, "last", {}).get(symbol) or book.at(symbol, now)
-        out[symbol] = {"day": _bps(last, getattr(book, "prev", {}).get(symbol)),
-                       "since": _bps(last, book.at(symbol, since)) if recent else None}
-    return out
 
 
 def link_text(link: dict[str, Any], names: int = 4) -> str:

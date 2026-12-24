@@ -36,6 +36,7 @@ from .net import BrokerError, Http, UrllibHttp
 from .news import LIVE_SOURCES, SAMPLE
 from .newsdesk import NewsBook, NewsDesk, SourceState, off_message
 from .newsprice import NewsPrices
+from .newstrack import NewsTracker
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
 from .optwatch import OptionWatch
 from .priority import NotifyPrefs, Router, parse_windows
@@ -59,6 +60,7 @@ log = logging.getLogger(__name__)
 MAX_CHART_BARS = 2000
 ALERTS_LIMIT = 300
 NEWS_MODES = ("settings", "live", "sample", "off")  # settings: live when Settings > News is on
+TRACK_KEYS_MAX = 60  # rows one tracker refresh may name (a screen names the rows it shows)
 
 
 class ApiError(Exception):
@@ -66,6 +68,17 @@ class ApiError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+def _keys(query: dict[str, str]) -> list[str] | None:
+    """The row keys a screen names, one a line (a key is a link's host and path: never a line break); None: all."""
+    raw = query.get("keys")
+    if raw is None:
+        return None
+    keys = [k for k in raw.split("\n") if k]
+    if len(keys) > TRACK_KEYS_MAX:
+        raise ApiError(400, f"at most {TRACK_KEYS_MAX} keys")
+    return keys
 
 
 def _int(query: dict[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -117,6 +130,10 @@ class Controller:
         # The price around each live item, from the prices the feed already sends: observation only.
         self._news_prices = NewsPrices(store.path.parent / "newsprice" if store is not None else None,
                                        self._price_book, self._trade_value)
+        # The live tracker on each item: the price before its news and since (kept across restarts, in memory).
+        # Practice items are made up, so they are tracked from their arrival on the practice feed's own clock.
+        self._news_trackers = {"live": NewsTracker(self._price_book),
+                               "sample": NewsTracker(self._price_book, practice=True)}
         self.news: NewsDesk | None = None
 
     # ----- lifecycle -------------------------------------------------------------------------
@@ -192,7 +209,8 @@ class Controller:
             return None
         specs = (SAMPLE,) if mode == "sample" else tuple(s for s in LIVE_SOURCES if s.key in settings.news.sources)
         return NewsDesk(self._news_books[mode], specs, mode, watch=self._watchlist, kept=self._news_states[mode],
-                        prices=self._news_prices if mode == "live" else None) if specs else None
+                        prices=self._news_prices if mode == "live" else None,
+                        tracker=self._news_trackers[mode]) if specs else None
 
     def _price_book(self) -> PriceBook | None:
         """The feed's prices, once it has sent any (with no broker linked there is nothing to check against)."""
@@ -275,6 +293,10 @@ class Controller:
             return guide_payload()
         if route == "/api/news":  # nor does the news, which needs no broker
             return self.news_message()
+        if route == "/api/news/track":  # the live tracker's numbers, refreshed every few seconds by the Events tab
+            return self.news.track_message(_keys(query)) if self.news is not None else {
+                "type": "news_track", "mode": "off", "now": int(time.time()), "feed": "none", "opens": None,
+                "items": {}}
         rt = self._rt()
         if route == "/api/meta":
             return rt.meta()

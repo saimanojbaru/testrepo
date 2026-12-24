@@ -160,7 +160,7 @@ HELP = (
     "/review - research: how finished plan trades did, by grade and against random entries, and the latest ones\n"
     "/news [SYMBOL] - the latest events from every source, each with its times and the sectors and stocks it may "
     "move (display only)\n"
-    "/grades - what grade A, B and C mean, in plain words and rupees\n"
+    "/grades - what grade A, B and C mean, in plain words and rupees; /grades why - why A needs 13:00\n"
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
     "/level [critical|high|medium|low] - which alerts reach this chat\n"
@@ -360,7 +360,7 @@ class TelegramBot:
             return self._review(args)
         handlers: dict[str, Callable[[list[str]], str]] = {
             "/start": lambda _a: START, "/help": lambda _a: HELP, "/guide": lambda _a: guide_text(),
-            "/grades": lambda _a: grades_text(),
+            "/grades": lambda a: grades_text(a[0] if a else None),
             "/words": lambda a: words_text(" ".join(a)), "/status": self._status, "/picks": self._picks,
             "/near": self._near, "/drivers": self._drivers,
             "/zones": self._zones, "/mute": self._mute, "/unmute": self._unmute, "/flip": self._flip,

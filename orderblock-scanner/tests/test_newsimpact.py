@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 
 from obscan import news
+from obscan.drivers import PriceBook
 from obscan.indices import BY_SYMBOL
+from obscan.models import Tick
 from obscan.news import FILING, HEADLINE, NewsItem, find_symbols
 from obscan.newsdesk import NewsBook, NewsDesk, item_row, news_text, read_interval, sample_items
 from obscan.newsimpact import (
@@ -17,10 +19,10 @@ from obscan.newsimpact import (
     impact_of,
     impact_text,
     link_text,
-    live_moves,
     session_of,
 )
 from obscan.newsthemes import THEMES
+from obscan.newstrack import NewsTracker
 from obscan.sectors import OTHER, SECTOR_MEMBERS, sector_of
 from obscan.settings import NEWS_SOURCES, NEWS_SOURCES_0_15, from_dict
 from obscan.stocknames import FNO_NAMES
@@ -168,34 +170,26 @@ def test_session_of_follows_the_indian_clock(hm, want):
     assert session_of(ist(2026, 12, 26, *hm)) == "weekend" and session_of(None) is None
 
 
-class Quotes:
-    def __init__(self) -> None:
-        self.last = {"BPCL": 101.0, "IOC": 99.0}
-        self.prev = {"BPCL": 100.0, "IOC": 100.0}
-
-    def has(self, symbol: str) -> bool:
-        return symbol in self.last
-
-    def at(self, symbol: str, ts: int) -> float | None:
-        return {"BPCL": 100.5, "IOC": 99.0}.get(symbol)
-
-
-def test_live_moves_give_the_day_and_the_move_since_the_app_got_it_within_the_hour():
-    got = live_moves(("BPCL", "IOC", "HINDPETRO"), ist(2026, 12, 24, 10, 0), ist(2026, 12, 24, 10, 20), Quotes())
-    assert got == {"BPCL": {"day": 100.0, "since": 49.8}, "IOC": {"day": -100.0, "since": 0.0}}
-    late = live_moves(("BPCL",), ist(2026, 12, 24, 10, 0), ist(2026, 12, 24, 11, 30), Quotes())
-    overnight = live_moves(("BPCL",), ist(2026, 12, 23, 23, 30), ist(2026, 12, 24, 10, 0), Quotes())
-    assert late["BPCL"]["since"] is None and overnight["BPCL"] == {"day": 100.0, "since": None}
-    assert live_moves(("BPCL",), None, ist(2026, 12, 24, 10, 0), None) == {}
+def quotes() -> NewsTracker:
+    """A tracker on a price record: BPCL 100.5 and IOC 99 in the ten minutes before 10:00, then BPCL 101 and IOC 99;
+    both closed the day before at 100."""
+    book = PriceBook()
+    for h, minutes, bpcl in ((9, range(50, 60), 100.5), (10, range(0, 5), 101.0)):
+        for m in minutes:
+            book.on_tick(Tick("BPCL", ist(2026, 12, 24, h, m, 30), bpcl, prev_close=100.0))
+            book.on_tick(Tick("IOC", ist(2026, 12, 24, h, m, 30), 99.0, prev_close=100.0))
+    return NewsTracker(lambda: book)
 
 
 # ----- rows, Telegram, sources ----------------------------------------------------------------------------
 def test_a_row_carries_impact_session_moves_and_the_watchlist_stocks_it_reaches():
     item = headline("Crude oil falls 3% as OPEC+ agrees to raise output")
-    row = item_row(item, {"BPCL", "TCS"}, now=ist(2026, 12, 24, 10, 5), quotes=Quotes())
+    row = item_row(item, {"BPCL", "TCS"}, now=ist(2026, 12, 24, 10, 5), tracker=quotes())
     assert row["session"] == "market" and row["group"] == "markets" and row["linked_mine"] == ["BPCL"]
     assert not row["mine"] and row["impact"]["sectors"][0] == {"key": "OIL & GAS", "label": "Oil and gas"}
-    assert set(row["moves"]) == {"BPCL", "IOC"} and row["moves"]["BPCL"]["since"] == 49.8
+    assert set(row["moves"]) == {"BPCL", "IOC"} and row["moves"]["BPCL"] == {"symbol": "BPCL", "since": 49.8,
+                                                                            "day": 100.0}
+    assert row["moves"]["IOC"]["since"] == 0.0 and row["track"]["t0"] == ist(2026, 12, 24, 10, 0)
     assert link_text(row["impact"]["links"][0]) == "Fuel retailers likely helped (BPCL IOC HINDPETRO)"
     text = news_text({"mode": "live", "items": [row]}, "IOC")
     assert "may move: Sectors: Oil and gas" in text and "textbook links, not tested" in text
@@ -203,8 +197,10 @@ def test_a_row_carries_impact_session_moves_and_the_watchlist_stocks_it_reaches(
 
 
 def test_without_a_price_feed_a_row_has_no_moves():
-    desk = NewsDesk(NewsBook(None, started=0), [news.ET_MARKETS], "live", clock=lambda: ist(2026, 12, 24, 10, 0))
-    assert desk.update([headline("Rupee falls 28 paise")])["items"][0]["moves"] == {}
+    desk = NewsDesk(NewsBook(None, started=0), [news.ET_MARKETS], "live", clock=lambda: ist(2026, 12, 24, 10, 0),
+                    tracker=NewsTracker(lambda: None))
+    row = desk.update([headline("Rupee falls 28 paise")])["items"][0]
+    assert row["moves"] == {} and row["track"]["stocks"] == [] and row["track"]["feed"] == "none"
 
 
 def test_new_sources_read_iso_dates_and_keep_only_what_moves_markets():
@@ -238,7 +234,7 @@ def test_a_saved_full_set_of_sources_grows_with_the_new_sources():
 
 def test_a_row_says_when_it_came_and_which_watched_stocks_it_names_or_reaches():
     row = item_row(headline("Crude oil falls 3% as OPEC+ agrees to raise output"), {"BPCL", "TCS"},
-                   now=ist(2026, 12, 24, 10, 5), quotes=Quotes())
+                   now=ist(2026, 12, 24, 10, 5))
     assert row["session_label"] == "Market hours" and row["watched"] == ["BPCL"]
     night = NewsItem("n", "bbc", HEADLINE, "Crude oil jumps 4% after the attack", "", "", ist(2026, 12, 24, 1, 10),
                      recorded=ist(2026, 12, 24, 1, 10, 30))

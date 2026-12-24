@@ -14,6 +14,8 @@ from datetime import date
 from typing import Any
 
 from .evidence import (
+    AFTERNOON_SPLIT,
+    EDGE_BY_HOUR,
     FITNESS_PLAIN,
     GRADE_A_NET,
     GRADE_EDGE_R,
@@ -292,9 +294,9 @@ def _per_1000(r: float) -> str:
 
 
 CHECKS_PLAIN = (
-    ("time", "Afternoon", f"The price touched the zone at {_AFTERNOON} or later. The strongest check: on past data "
-     "afternoon touches did about three times better than the rest, and touches between 10:00 and 12:00 did about "
-     "no better than chance."),
+    ("time", "Afternoon", f"The price touched the zone at {_AFTERNOON} or later. In the study that set the grades, "
+     "afternoon touches did about three times better than morning ones; on stocks and years the rule was not set "
+     f"on they still did better, by less (Why {_AFTERNOON}?)."),
     ("tf_low", "Fast zone", "The zone is on the fastest timeframe the app watches (5 minutes unless you changed it). "
      "Fast zones did better than slow ones."),
     ("vwap", "VWAP side", "For a buy idea the price is above VWAP (the day's average price, weighted by volume); for "
@@ -372,18 +374,56 @@ def grade_sheet() -> dict[str, Any]:
         "doing": ("What to do with a grade: treat A as worth watching, not as buy. Write the plan down and don't "
                   "place it until the Practice record and the forward test show a profit after costs."),
         "short": "Even grade A lost money after costs in tests: a grade ranks setups, it is not a buy signal.",
+        "why_time": why_time(),
     }
 
 
-def grades_text() -> str:
-    """What A, B and C mean (Telegram /grades)."""
+def _hour_rupees(r: float) -> str:
+    return "about ₹0" if abs(r) < 0.005 else _per_1000(r)
+
+
+def why_time() -> dict[str, Any]:
+    """Why grade A needs the afternoon: what a touch made by the hour it came (``evidence.EDGE_BY_HOUR``)."""
+    before, after = AFTERNOON_SPLIT["before"][0], AFTERNOON_SPLIT["after"][0]
+    gap, gap_se = AFTERNOON_SPLIT["gap"]
+    total = AFTERNOON_SPLIT["before"][2] + AFTERNOON_SPLIT["after"][2]
+    return {
+        "title": f"Why {_AFTERNOON}?",
+        "text": (f"Grade A needs a touch at {_AFTERNOON} or later because afternoon touches did better. In the study "
+                 "that set the grades they did about three times better than morning touches, in both halves of the "
+                 f"year. On {total:,} touches from stocks and years the rule was not set on, the afternoon still came "
+                 f"out ahead, by less: about {_per_1000(after)} against {_per_1000(before)} for every ₹1,000 risked, "
+                 f"before costs. That gap ({_per_1000(gap)}) is under twice its margin of error (±₹"
+                 f"{gap_se * 1000:,.0f}): a lean, not a law."),
+        "hours": [{"from": lo, "to": hi, "r": r, "se": se, "n": n, "rupees": _hour_rupees(r),
+                   "afternoon": lo >= _AFTERNOON} for lo, hi, r, se, n in EDGE_BY_HOUR],
+        "axis": "What one touch made, for every ₹1,000 risked, before costs, by the hour it came (all grades).",
+        "note": (f"{_AFTERNOON} is a round line, not a switch: 12:00 to 13:00 did as well as the afternoon, and the "
+                 "first 45 minutes after the open did worst. A likely reason, not tested: the morning is still "
+                 "settling the overnight news and the opening gap, so zones get run over; by midday the day's range "
+                 "and VWAP are set. A morning setup can still be grade B, never A. The app keeps "
+                 f"{_AFTERNOON}: moving the line after seeing these numbers would fit it to the past, and the forward "
+                 "test checks the rule as it was set."),
+    }
+
+
+WHY_WORDS = ("why", "time", "13", "13:00", "afternoon")  # /grades why: the afternoon check's reason
+
+
+def grades_text(part: str | None = None) -> str:
+    """What A, B and C mean (Telegram /grades); ``/grades why`` answers why grade A needs the afternoon."""
     sheet = grade_sheet()
+    why = sheet["why_time"]
+    if part is not None and part.lower() in WHY_WORDS:
+        hours = "\n".join(f"- {h['from']}-{h['to']}: {h['rupees']}" for h in why["hours"])
+        return f"{why['title']}\n\n{why['text']}\n\n{why['axis']}\n{hours}\n\n{why['note']}"
     grades = "\n\n".join(f"{g['grade']} ({g['word'].lower()}): {g['rule']} {g['before']} {g['use']}"
                           for g in sheet["grades"])
     checks = "\n".join(f"- {c['name']}: {c['text']}" for c in sheet["checks"])
     tiers = "\n".join(f"- {t['tier']}: {t['text']}" for t in sheet["tiers"])
     return (f"What the grades mean\n\n{sheet['lead']}\n\n{grades}\n\n{sheet['after_costs']}\n\nThe five checks\n"
-            f"{checks}\n\nR, in rupees\n{sheet['r']}\n\nHow loud an alert is\n{tiers}\n\n{sheet['doing']}")
+            f"{checks}\n{why['title']} Send /grades why.\n\nR, in rupees\n{sheet['r']}\n\nHow loud an alert is\n"
+            f"{tiers}\n\n{sheet['doing']}")
 
 
 def guide_payload() -> dict[str, Any]:
