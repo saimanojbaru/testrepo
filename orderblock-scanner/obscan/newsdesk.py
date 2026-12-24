@@ -41,6 +41,7 @@ from .news import (
     HEADLINE,
     MAX_FEED_BYTES,
     SAMPLE,
+    SOURCE_GROUPS,
     NewsError,
     NewsItem,
     SourceSpec,
@@ -55,6 +56,7 @@ from .news import (
     parse_rss,
     safe_link,
 )
+from .newsimpact import SESSIONS, Quotes, impact_of, impact_text, live_moves, session_of
 from .newsprice import NewsPrices
 from .timeutil import ist_day, ist_seconds_of_day
 
@@ -122,7 +124,8 @@ def fetch(url: str, validators: dict[str, str] | None = None, timeout: float = F
 
 
 def read_interval(spec: SourceSpec, now: int) -> int:
-    if spec.parser == "sample" or DAY_SECONDS[0] <= ist_seconds_of_day(now) < DAY_SECONDS[1]:
+    daytime = DAY_SECONDS[0] <= ist_seconds_of_day(now) < DAY_SECONDS[1]
+    if spec.parser == "sample" or not spec.slow_at_night or daytime:
         return spec.poll_sec
     return spec.poll_sec * NIGHT_FACTOR
 
@@ -382,15 +385,18 @@ class NewsDesk:
                  "last_ok": s.last_ok, "last_try": s.last_try, "next_at": int(s.next_at) if s.next_at else None,
                  "every_sec": read_interval(s.spec, now), "listed": s.listed, "reading_since": s.reading_since,
                  "price": price.get(s.spec.key) if self.prices is not None else None,
+                 "group": s.spec.group, "group_name": SOURCE_GROUPS.get(s.spec.group, s.spec.group),
                  **stats.get(s.spec.key, {"median_gap": None, "gap_n": 0})} for s in self.states]
 
     def update(self, new: list[NewsItem]) -> dict[str, Any]:
         """What a read pushes to the screens: the new items and every source's state."""
         now = int(self.clock())
         watch = set(self.watch())
+        quotes = self.prices.prices() if self.prices is not None else None
         return {"type": "news", "partial": True, "mode": self.mode, "now": now, "started": self.book.started,
                 "prices": self.prices is not None, "sources": self.sources(now),
-                "items": [item_row(i, watch, self.prices.for_item(i, now) if self.prices else None) for i in new]}
+                "items": [item_row(i, watch, self.prices.for_item(i, now) if self.prices else None, now=now,
+                                   quotes=quotes) for i in new]}
 
     def message(self) -> dict[str, Any]:
         """The whole list, for a screen that opens the tab."""
@@ -398,20 +404,31 @@ class NewsDesk:
         return {**msg, "partial": False}
 
 
-def off_message(now: int, note: str = "News is off. Turn it on in Settings, News.") -> dict[str, Any]:
+def off_message(now: int, note: str = "News is off. Turn it on in Settings, Events (news).") -> dict[str, Any]:
     return {"type": "news", "partial": False, "mode": "off", "now": now, "started": now, "sources": [], "items": [],
             "note": note}
 
 
-def item_row(item: NewsItem, watch: set[str], price: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """One row for the screens. ``price``: each tag's price check (``NewsPrices.for_item``), if there is a record."""
+def item_row(item: NewsItem, watch: set[str], price: list[dict[str, Any]] | None = None, *, now: int | None = None,
+             quotes: Quotes | None = None) -> dict[str, Any]:
+    """One row for the screens. ``price``: each tag's price check (``NewsPrices.for_item``), if there is a record.
+    ``impact``: the sectors and stocks it may move, and why (``obscan.newsimpact``); ``moves``: how those the app
+    prices are moving now (``quotes``, the live feed's prices)."""
     spec = ALL_SOURCES.get(item.source)
+    impact = impact_of(item)
+    linked = sorted(watch & set(impact.symbols()) - set(item.symbols))
+    session = session_of(item.published if item.published is not None else item.recorded)
+    moves = live_moves(impact.symbols(), None if item.backlog else item.recorded, now, quotes) if now else {}
     return {"key": item.key, "source": item.source, "source_name": spec.name if spec else item.source,
+            "group": spec.group if spec else "markets",
             "kind": item.kind, "title": item.title, "text": item.text, "link": item.link,
             "published": item.published, "filed": item.filed, "recorded": item.recorded, "gap": item.gap,
             "backlog": item.backlog, "time_label": spec.time_label if spec else "Source time",
-            "symbols": list(item.symbols), "mine": bool(watch & set(item.symbols)),
-            "weights": index_weights(item.symbols), "price": price or []}
+            "symbols": list(item.symbols), "mine": bool(watch & set(item.symbols)), "linked_mine": linked,
+            "watched": sorted(watch & (set(item.symbols) | set(impact.symbols()))),
+            "weights": index_weights(item.symbols), "price": price or [],
+            "session": session, "session_label": SESSIONS.get(session or "", ""),
+            "impact": impact.row(), "moves": moves}
 
 
 # ----- practice samples (no network): made up, labelled as such on every row ----------------------------
@@ -424,8 +441,11 @@ SAMPLE_ROWS: tuple[tuple[str, str, str, tuple[str, ...], int], ...] = (
     (HEADLINE, "Practice sample: a headline that names a watched stock, such as Infosys, gets its tag", "", (), 75),
     (HEADLINE, "Practice sample: GDELT's time is when its crawler saw a story, in 15-minute batches", "", (), 300),
     (FILING, "Practice sample: ICICI Bank Limited", "Compliance certificate (made-up example)", ("ICICIBANK",), 9),
+    (HEADLINE, "Practice sample: crude oil falls 3% as supply fears ease (made-up example)", "", (), 95),
+    (HEADLINE, "Practice sample: RBI cuts repo rate by 25 basis points (made-up example)", "", (), 60),
+    (HEADLINE, "Practice sample: rupee falls to a record low against the dollar (made-up example)", "", (), 120),
 )
-_FIRST_READ = ((0, 3 * 3600), (1, 25 * 60), (2, 90))  # row, age in seconds: already out when practice starts
+_FIRST_READ = ((0, 3 * 3600), (6, 25 * 60), (1, 90))  # row, age in seconds: already out when practice starts
 
 
 def sample_items(read_no: int, now: int, reading_since: int | None = None) -> list[NewsItem]:
@@ -441,12 +461,24 @@ def sample_items(read_no: int, now: int, reading_since: int | None = None) -> li
     return out
 
 
+def _stories(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same story from several sources once, from the source that had it first; filings stay one each."""
+    first: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        key = r["key"] if r["kind"] == FILING else " ".join(re.findall(r"[a-z0-9]+", r["title"].lower()))
+        if key not in first or r["recorded"] < first[key]["recorded"]:
+            first[key] = r
+    keep = {id(r) for r in first.values()}
+    return [r for r in rows if id(r) in keep]
+
+
 def news_text(msg: dict[str, Any], symbol: str | None = None, limit: int = 10) -> str:
     """The latest items for Telegram ``/news [SYMBOL]``."""
     if msg.get("mode") == "off":
-        return msg.get("note") or "News is off. Turn it on in Settings, News."
-    rows = [r for r in msg.get("items", []) if symbol is None or symbol in r["symbols"]][:limit]
-    head = (f"News{' for ' + symbol if symbol else ''}, newest first. Indian time; gap = when the app got it "
+        return msg.get("note") or "News is off. Turn it on in Settings, Events (news)."
+    rows = [r for r in _stories(msg.get("items", [])) if symbol is None or symbol in r["symbols"]
+            or any(symbol in x["symbols"] for x in (r.get("impact") or {}).get("links", []))][:limit]
+    head = (f"Events{' for ' + symbol if symbol else ''}, newest first. Indian time; gap = when the app got it "
             "minus the source's own time.")
     if not rows:
         return head + "\n\nNothing yet."
@@ -455,8 +487,13 @@ def news_text(msg: dict[str, Any], symbol: str | None = None, limit: int = 10) -
         tags = f" [{', '.join(r['symbols'][:3])}]" if r["symbols"] else ""
         subject = f": {r['text']}" if r["kind"] == FILING and r["text"] else ""
         late = " (already out when the app began reading)" if r["backlog"] else ""
+        when = SESSIONS.get(r.get("session") or "", "")
+        session = f" ({when.lower()})" if when else ""
         lines.append(f"{hms(r['published'])} {r['source_name']}{tags} - {r['title']}{subject}\n"
-                     f"   got {hms(r['recorded'])}, gap {gap_text(r['gap'])}{late}")
+                     f"   got {hms(r['recorded'])}, gap {gap_text(r['gap'])}{late}{session}")
+        impact = impact_text(r.get("impact") or {})
+        if impact:
+            lines.append(f"   may move: {impact} (textbook links, not tested)")
         lines.extend(f"   price {price_text(p)}" for p in r.get("price", [])[:2])
     return "\n".join([*lines, *price_summary_lines(msg.get("sources", [])), "",
                       "Shown as it arrives. It changes no alert, grade or plan."])

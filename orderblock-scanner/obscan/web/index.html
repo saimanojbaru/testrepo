@@ -41,7 +41,7 @@
     <p id="pagePurpose" class="page-purpose">The market and your watchlist, right now</p>
     <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
       <button type="button" data-left="market" class="on">Market</button>
-      <button type="button" data-left="news" title="NSE filings and market headlines, each with the source's time, the time the app recorded it and the gap: shown as it arrives, it changes no alert">News</button>
+      <button type="button" data-left="news" title="live news from every source, day and night, with the sectors and stocks it may move: context, it changes no alert">Events</button>
       <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
       <button type="button" data-left="board" title="stock setups in or near a zone, each with its option, after-costs verdict and clock: research rows, not trade calls">Board</button>
       <button type="button" data-left="research" title="how finished plan trades did, by factor, against random entries: for research, not for changing the forward test">Research</button>
@@ -99,7 +99,8 @@
         <canvas id="sinceCanvas" aria-label="every stock's move since the open"></canvas>
       </div>
       <div class="block">
-        <div class="block-head"><h2>Setups now</h2><small id="picksNote">graded A or B, in or near the zone</small></div>
+        <div class="block-head"><h2>Setups now</h2><small id="picksNote">graded A or B, in or near the zone</small>
+          <button class="link g-link" type="button" data-grades>What A, B, C mean</button></div>
         <div id="picks" class="picks"></div>
       </div>
       <div class="block">
@@ -160,7 +161,7 @@
     <button type="button" data-view="market" class="on"
       data-purpose="The market and your watchlist, right now"><svg class="ico"><use href="#i-grid"/></svg><span>Market</span></button>
     <button type="button" data-view="news"
-      data-purpose="Filings and headlines, timed to the second"><svg class="ico"><use href="#i-news"/></svg><span>News</span><i id="newsDot" hidden aria-label="new items on your watchlist"></i></button>
+      data-purpose="News from every source, and what it may move"><svg class="ico"><use href="#i-news"/></svg><span>Events</span><i id="newsDot" hidden aria-label="new items on your watchlist"></i></button>
     <button type="button" data-view="flow"
       data-purpose="Where today's money is going, not a signal"><svg class="ico"><use href="#i-flow"/></svg><span>Flow</span></button>
     <button type="button" data-view="board"
@@ -296,22 +297,43 @@
       </fieldset>
 
       <fieldset>
-        <legend>News</legend>
-        <p class="hint">The News tab reads these sources straight from this device and shows each item's own time,
-          the time the app recorded it and the gap. NSE, ET Markets and Business Standard answer "unchanged" in a few
-          hundred bytes; the other three send their whole feed on every read (the data use shown is for a whole day;
-          from 23:00 to 07:00 every source is read five times less often). It changes no alert, grade or plan.</p>
-        <label class="check"><input id="newsEnabled" type="checkbox"> Show news</label>
+        <legend>Events (news)</legend>
+        <p class="hint">The Events tab reads these sources straight from this device, day and night, and shows each
+          item's own time, the time the app recorded it, the gap, and the sectors and stocks it may move. Sources
+          marked "unchanged" answer in a few hundred bytes when nothing is new; the others send their whole feed on
+          every read (the data use shown is for a whole day). With every source on, expect about 90 MB a day on
+          mobile data: switch off what you don't read. It changes no alert, grade or plan.</p>
+        <label class="check"><input id="newsEnabled" type="checkbox"> Show events</label>
         <div id="newsSources" class="news-sources">
-          <label class="check"><input type="checkbox" value="nse"> NSE filings (every 30 s)</label>
-          <label class="check"><input type="checkbox" value="et"> ET Markets (every minute)</label>
-          <label class="check"><input type="checkbox" value="bs"> Business Standard (every 2 min)</label>
+          <p class="src-group">Exchange filings</p>
+          <label class="check"><input type="checkbox" value="nse"> NSE filings (every 30 s, unchanged)</label>
+          <p class="src-group">Markets</p>
+          <label class="check"><input type="checkbox" value="et"> ET Markets (every minute, unchanged)</label>
+          <label class="check"><input type="checkbox" value="bs"> Business Standard (every 2 min, unchanged)</label>
           <label class="check"><input type="checkbox" value="cnbc"> CNBC-TV18 (every 2 min, about 25 MB a day)</label>
           <label class="check"><input type="checkbox" value="mint"> Mint (every minute, about 10 MB a day)</label>
           <label class="check"><input type="checkbox" value="bl"> BusinessLine (every 2 min, about 6 MB a day)</label>
+          <label class="check"><input type="checkbox" value="ndtv"> NDTV Profit (every 2 min, about 3 MB a day)</label>
+          <label class="check"><input type="checkbox" value="bt"> Business Today (every 3 min, about 8 MB a day)</label>
           <label class="check"><input type="checkbox" value="gdelt"> GDELT, many outlets (every 5 min)</label>
+          <p class="src-group">Economy and policy</p>
+          <label class="check"><input type="checkbox" value="et_eco"> ET Economy (every 2 min, unchanged)</label>
+          <label class="check"><input type="checkbox" value="bs_eco"> BS Economy (every 2 min, unchanged)</label>
+          <label class="check"><input type="checkbox" value="mint_eco"> Mint Economy (every 5 min, about 2 MB a day)</label>
+          <label class="check"><input type="checkbox" value="bl_eco"> BusinessLine Economy (every 5 min, about 3 MB a day)</label>
+          <label class="check"><input type="checkbox" value="rbi"> RBI press releases (every 2 min, about 3 MB a day)</label>
+          <p class="src-group">Companies and industry</p>
+          <label class="check"><input type="checkbox" value="et_ind"> ET Industry (every 2 min, up to 8 MB a day)</label>
+          <label class="check"><input type="checkbox" value="bs_co"> BS Companies (every 2 min, unchanged)</label>
+          <label class="check"><input type="checkbox" value="mint_co"> Mint Companies (every 3 min, about 4 MB a day)</label>
+          <label class="check"><input type="checkbox" value="bl_co"> BusinessLine Companies (every 3 min, about 4 MB a day)</label>
+          <p class="src-group">World (read at full pace all night)</p>
+          <label class="check"><input type="checkbox" value="fed"> US Federal Reserve: rate decisions and minutes (every 2 min, unchanged)</label>
+          <label class="check"><input type="checkbox" value="bbc"> BBC Business (every 5 min, about 2 MB a day)</label>
+          <label class="check"><input type="checkbox" value="oil"> OilPrice.com, crude and gas (every 5 min, about 5 MB a day)</label>
         </div>
-        <p class="hint">From 23:00 to 07:00 each source is read five times less often.</p>
+        <p class="hint">From 23:00 to 07:00 the Indian sources are read five times less often; the world sources keep
+          their pace, since the Fed decides around midnight Indian time and crude trades while India sleeps.</p>
       </fieldset>
 
       <fieldset>
@@ -340,6 +362,7 @@
     <div class="g-tabs"><div id="guideTabs" class="seg" role="tablist" aria-label="guide sections">
       <button type="button" data-gtab="start" class="on">Start here</button>
       <button type="button" data-gtab="screens">Screens</button>
+      <button type="button" data-gtab="grades">Grades</button>
       <button type="button" data-gtab="words">Words</button></div></div>
     <div id="guideBody" class="dlg-body"></div>
   </dialog>

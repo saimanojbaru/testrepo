@@ -9,8 +9,12 @@ Where each time comes from
   filing, Indian time to the second, with no zone written. A PDF's file name starts with the company's
   NSE symbol and carries a stamp (ddmmyyyyHHMMSS) that matches the time the file reached NSE; the app
   shows it as "filed".
-* Outlet feeds (ET Markets, Business Standard, CNBC-TV18, Mint, BusinessLine): the RSS ``pubDate``, the
-  outlet's own publication time, to the second, with its zone.
+* Outlet feeds (markets, economy and company news from ET, Business Standard, CNBC-TV18, Mint, BusinessLine,
+  NDTV Profit and Business Today; BBC Business and OilPrice.com for the world): the RSS ``pubDate``, the outlet's
+  own publication time, to the second, with its zone (Business Today writes it in ISO 8601).
+* Official releases (RBI press releases, the US Federal Reserve): the RSS ``pubDate``, the time of release. Only
+  the releases that can move a market are kept (``SourceSpec.keep`` and ``skip``): not the RBI's daily auction
+  notices or the Fed's bank-supervision notices.
 * GDELT: the GDELT Project's DOC 2.0 API. ``seendate`` is when GDELT's crawler first saw the article,
   in 15-minute batches. It is not the outlet's time, and it is up to 15 minutes coarse.
 
@@ -38,10 +42,24 @@ from .timeutil import IST, IST_OFFSET_SEC, to_epoch
 
 NSE_RSS = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
 ET_RSS = "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"
+ET_ECO_RSS = "https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms"
+ET_IND_RSS = "https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms"
 BS_RSS = "https://www.business-standard.com/rss/markets-106.rss"
+BS_ECO_RSS = "https://www.business-standard.com/rss/economy-102.rss"
+BS_CO_RSS = "https://www.business-standard.com/rss/companies-101.rss"
 CNBC_RSS = "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"
 MINT_RSS = "https://www.livemint.com/rss/markets"
+MINT_ECO_RSS = "https://www.livemint.com/rss/economy"
+MINT_CO_RSS = "https://www.livemint.com/rss/companies"
 BL_RSS = "https://www.thehindubusinessline.com/markets/feeder/default.rss"
+BL_ECO_RSS = "https://www.thehindubusinessline.com/economy/feeder/default.rss"
+BL_CO_RSS = "https://www.thehindubusinessline.com/companies/feeder/default.rss"
+NDTV_RSS = "https://feeds.feedburner.com/ndtvprofit-latest"
+BT_RSS = "https://www.businesstoday.in/rssfeeds?id=home"
+RBI_RSS = "https://www.rbi.org.in/pressreleases_rss.xml"
+FED_RSS = "https://www.federalreserve.gov/feeds/press_all.xml"
+BBC_RSS = "https://feeds.bbci.co.uk/news/business/rss.xml"
+OIL_RSS = "https://oilprice.com/rss/main"
 GDELT_DOC = "https://api.gdeltproject.org/api/v2/doc/doc"
 # Indian outlets (FIPS country code IN) in English, on the market. GDELT asks for one request per 5 seconds.
 GDELT_QUERY = '(sensex OR nifty OR "stock market" OR sebi OR "reserve bank") sourcecountry:IN sourcelang:eng'
@@ -63,16 +81,25 @@ class NewsError(RuntimeError):
 
 @dataclass(frozen=True)
 class SourceSpec:
-    key: str          # "nse", "et", "bs", "cnbc", "mint", "bl", "gdelt", "sample"
+    key: str          # "nse", "et", "bs_eco", "fed", ...
     name: str         # as the app shows it
     kind: str         # FILING or HEADLINE
     time_label: str   # what the source's own time means
     poll_sec: int     # seconds between reads, 07:00-23:00 Indian time
     parser: str       # "nse", "rss", "gdelt" or "sample"
     url: str = ""
+    group: str = "markets"      # for Settings: "filings", "markets", "economy", "companies" or "world"
+    slow_at_night: bool = True  # read five times less often 23:00-07:00 (not for news from abroad)
+    keep: str = ""              # if set, only items whose title matches this pattern (case ignored)
+    skip: str = ""              # items whose title matches this pattern are dropped (case ignored)
+
+    def wanted(self, title: str) -> bool:
+        if self.keep and not re.search(self.keep, title, re.IGNORECASE):
+            return False
+        return not (self.skip and re.search(self.skip, title, re.IGNORECASE))
 
 
-NSE = SourceSpec("nse", "NSE filings", FILING, "NSE published", 30, "nse", NSE_RSS)
+NSE = SourceSpec("nse", "NSE filings", FILING, "NSE published", 30, "nse", NSE_RSS, "filings")
 ET_MARKETS = SourceSpec("et", "ET Markets", HEADLINE, "Published", 60, "rss", ET_RSS)
 BUSINESS_STANDARD = SourceSpec("bs", "Business Standard", HEADLINE, "Published", 120, "rss", BS_RSS)
 # These three send the whole feed on every read (no "unchanged" replies): CNBC-TV18's is about 47 KB compressed,
@@ -80,9 +107,46 @@ BUSINESS_STANDARD = SourceSpec("bs", "Business Standard", HEADLINE, "Published",
 CNBC_TV18 = SourceSpec("cnbc", "CNBC-TV18", HEADLINE, "Published", 120, "rss", CNBC_RSS)
 MINT = SourceSpec("mint", "Mint", HEADLINE, "Published", 60, "rss", MINT_RSS)
 BUSINESSLINE = SourceSpec("bl", "BusinessLine", HEADLINE, "Published", 120, "rss", BL_RSS)
+# NDTV Profit and Business Today send their whole feed on every read too (6 KB and 22 KB).
+NDTV_PROFIT = SourceSpec("ndtv", "NDTV Profit", HEADLINE, "Published", 120, "rss", NDTV_RSS,
+                         skip=r"\b(?:gold|silver) (?:rate|price)s? today\b|\bpetrol(?:,| and) diesel prices? today\b")
+BUSINESS_TODAY = SourceSpec("bt", "Business Today", HEADLINE, "Published", 180, "rss", BT_RSS)
 GDELT = SourceSpec("gdelt", "GDELT", HEADLINE, "GDELT saw", 300, "gdelt")  # it updates in 15-minute batches
+
+# Economy and company news, as each outlet files it. ET's and Business Standard's feeds answer "unchanged" when
+# nothing is new; the others send the whole feed (10-16 KB), hence the slower reads.
+ET_ECONOMY = SourceSpec("et_eco", "ET Economy", HEADLINE, "Published", 120, "rss", ET_ECO_RSS, "economy")
+BS_ECONOMY = SourceSpec("bs_eco", "BS Economy", HEADLINE, "Published", 120, "rss", BS_ECO_RSS, "economy")
+MINT_ECONOMY = SourceSpec("mint_eco", "Mint Economy", HEADLINE, "Published", 300, "rss", MINT_ECO_RSS, "economy")
+BL_ECONOMY = SourceSpec("bl_eco", "BusinessLine Economy", HEADLINE, "Published", 300, "rss", BL_ECO_RSS, "economy")
+# The RBI's own releases: policy, rates, actions against banks. Its daily auction and money-market notices are not
+# news a trader acts on.
+RBI = SourceSpec("rbi", "RBI press releases", HEADLINE, "Released", 120, "rss", RBI_RSS, "economy",
+                 skip=r"\bauction\b|\bmoney market operations\b|\btreasury bills?\b|\bt-bills?\b|\bunderwriting\b"
+                      r"|\bvariable rate (?:reverse )?repo\b|\bstate government securities\b|\bweekly statistical\b"
+                      r"|\breserve money\b|\bsovereign gold bond\b|\bco-?operative bank\b|\bsahakari\b")
+ET_INDUSTRY = SourceSpec("et_ind", "ET Industry", HEADLINE, "Published", 120, "rss", ET_IND_RSS, "companies")
+BS_COMPANIES = SourceSpec("bs_co", "BS Companies", HEADLINE, "Published", 120, "rss", BS_CO_RSS, "companies")
+MINT_COMPANIES = SourceSpec("mint_co", "Mint Companies", HEADLINE, "Published", 180, "rss", MINT_CO_RSS, "companies")
+BL_COMPANIES = SourceSpec("bl_co", "BusinessLine Companies", HEADLINE, "Published", 180, "rss", BL_CO_RSS,
+                          "companies")
+
+# From abroad, read at the same pace all night: the Fed's decisions land around 23:30-00:30 Indian time, and crude
+# trades while India sleeps. The Fed's feed is kept to monetary policy, not its bank-supervision notices.
+FED = SourceSpec("fed", "US Federal Reserve", HEADLINE, "Released", 120, "rss", FED_RSS, "world", False,
+                 keep=r"\bFOMC\b|\bFederal Open Market Committee\b|\bmonetary policy\b|\bdiscount rate\b"
+                      r"|\bfederal funds\b|\beconomic projections\b|\bPowell\b|\bBeige Book\b",
+                 skip=r"\bschedule\b|\bCollege Fed\b")
+BBC_BUSINESS = SourceSpec("bbc", "BBC Business", HEADLINE, "Published", 300, "rss", BBC_RSS, "world", False)
+OILPRICE = SourceSpec("oil", "OilPrice.com", HEADLINE, "Published", 300, "rss", OIL_RSS, "world", False)
 SAMPLE = SourceSpec("sample", "Practice samples", HEADLINE, "Sample time", 20, "sample")
-LIVE_SOURCES: tuple[SourceSpec, ...] = (NSE, ET_MARKETS, BUSINESS_STANDARD, CNBC_TV18, MINT, BUSINESSLINE, GDELT)
+LIVE_SOURCES: tuple[SourceSpec, ...] = (
+    NSE, ET_MARKETS, BUSINESS_STANDARD, CNBC_TV18, MINT, BUSINESSLINE, NDTV_PROFIT, BUSINESS_TODAY, GDELT,
+    ET_ECONOMY, BS_ECONOMY, MINT_ECONOMY, BL_ECONOMY, RBI,
+    ET_INDUSTRY, BS_COMPANIES, MINT_COMPANIES, BL_COMPANIES,
+    FED, BBC_BUSINESS, OILPRICE)
+SOURCE_GROUPS = {"filings": "Exchange filings", "markets": "Markets", "economy": "Economy and policy",
+                 "companies": "Companies and industry", "world": "World"}
 ALL_SOURCES: dict[str, SourceSpec] = {s.key: s for s in (*LIVE_SOURCES, SAMPLE)}
 
 
@@ -137,6 +201,22 @@ def rfc822_time(text: str | None) -> int | None:
     except (TypeError, ValueError, IndexError):
         return None
     if dt is None:
+        return None
+    return int((dt if dt.tzinfo else dt.replace(tzinfo=IST)).timestamp())
+
+
+def feed_time(text: str | None) -> int | None:
+    """A feed's date: RFC 822 as RSS asks, or ISO 8601 (``2026-12-24T09:58:15+05:30``) as some outlets write it.
+    A date without a zone is read as Indian time."""
+    found = rfc822_time(text)
+    if found is not None:
+        return found
+    raw = (text or "").strip()
+    if not raw[:4].isdigit():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00").replace(" ", "T", 1))
+    except ValueError:
         return None
     return int((dt if dt.tzinfo else dt.replace(tzinfo=IST)).timestamp())
 
@@ -254,13 +334,14 @@ def parse_nse(raw: bytes) -> list[NewsItem]:
 
 
 def parse_rss(raw: bytes, source: str) -> list[NewsItem]:
+    spec = ALL_SOURCES[source]
     out = []
-    for item in _xml_root(raw, ALL_SOURCES[source].name).iter("item"):
+    for item in _xml_root(raw, spec.name).iter("item"):
         title = clean(item.findtext("title"), TITLE_MAX)
         link = safe_link(item.findtext("link") or item.findtext("guid"))
-        if not title or not link:
+        if not title or not link or not spec.wanted(title):
             continue
-        published = rfc822_time(item.findtext("pubDate"))
+        published = feed_time(item.findtext("pubDate"))
         out.append(NewsItem(headline_key(link), source, HEADLINE, title, "", link, published))
         if len(out) >= MAX_ROWS:
             break
@@ -333,6 +414,12 @@ def _patterns(watch: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str]], ...]
 
 def find_symbols(text: str, watch: Iterable[str] = ()) -> tuple[str, ...]:
     return tuple(symbol for symbol, rx in _patterns(tuple(watch)) if rx.search(text))
+
+
+def symbol_spans(text: str, watch: Iterable[str] = ()) -> list[tuple[str, int, int]]:
+    """Each place the text names a stock or an index: (symbol, start, end). It lets "Hindustan Zinc" be blanked
+    before themes are read (it is no news about zinc), and tells the order winner from the buyer."""
+    return [(symbol, *m.span()) for symbol, rx in _patterns(tuple(watch)) for m in rx.finditer(text)]
 
 
 def company_key(name: str) -> str:

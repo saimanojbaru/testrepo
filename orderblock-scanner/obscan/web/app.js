@@ -5,7 +5,7 @@ import { paintHead, setClock, setConnection, setDataLine, wireChrome } from "./c
 import { FlowView } from "./flow.js";
 import { wireGuide } from "./guide.js";
 import { tweenNumber } from "./fx.js";
-import { MarketView, esc, fmtPx, fmtR, paintCalendar, rTone } from "./market.js";
+import { MarketView, esc, fmtPx, fmtR, gradeBadge, paintCalendar, rTone } from "./market.js";
 import { NewsView } from "./news.js";
 import { ReviewView } from "./review.js";
 import { wireSettings } from "./settings.js";
@@ -198,8 +198,7 @@ function paintChartHead() {
   $("planKey").hidden = !(s && s.entry != null);  // an index has levels, no plan lines
   const own = t?.costs?.rows?.[state.instrument];
   const net = own ? `<span class="tag ${rTone(own.net_r)}" title="an estimate, not a forecast">${fmtR(own.net_r)} after costs</span>` : "";
-  $("planStrip").innerHTML = s ? `<span class="grade g${s.grade}">${s.grade === "-" ? "" : s.grade}</span>`
-    + `<span>${esc(s.action)}</span>${net}` : "";
+  $("planStrip").innerHTML = s ? `${gradeBadge(s.grade)}<span>${esc(s.action)}</span>${net}` : "";
 }
 
 function buildTfSeg(timeframes) {
@@ -278,7 +277,7 @@ function alertRow(a, fresh) {
     <div class="alert tier-${esc(tier)}${seen ? " seen" : ""}${enter}">
       <button class="a-main" type="button" data-symbol="${esc(a.symbol)}" data-key="${esc(key)}">
         <span class="a-top">${label}<b class="${dirClass(a)}">${esc(a.symbol)}</b>
-          ${a.grade ? `<span class="grade g${a.grade}">${a.grade}</span>` : ""}${a.practice ? '<span class="tag">practice</span>' : ""}
+          ${gradeBadge(a.grade)}${a.practice ? '<span class="tag">practice</span>' : ""}
           <span class="t">${esc(a.time)}</span></span>
         <span class="a-text">${esc(a.text)}</span>${a.plain ? `<span class="a-plain ${dirClass(a)}">${esc(a.plain)}</span>` : ""}
         ${a.plan ? `<span class="a-plan">${esc(a.plan)}</span>` : ""}
@@ -359,7 +358,7 @@ function paintRecord() {
   const practice = lastRecord?.practice;
   const rows = ["A", "B", "C", "all"].filter((g) => rec[g]).map((g) => {
     const r = rec[g];
-    return `<span>${g === "all" ? "All" : `<span class="grade g${g}">${g}</span>`}</span><span>${r.n} · ${Math.round(r.win * 100)}% win</span>`
+    return `<span>${g === "all" ? "All" : gradeBadge(g)}</span><span>${r.n} · ${Math.round(r.win * 100)}% win</span>`
       + `<b class="${rTone(r.avg_r) === "down" ? "down" : rTone(r.avg_r) ? "up" : ""}">${fmtR(r.avg_r)}</b>`
       + (r.days < 2 ? '<span class="muted" title="The margin of error needs trades from two or more days">±—</span>'
         : `<span class="muted">±${r.se.toFixed(2)}</span>`);

@@ -2,7 +2,7 @@
 // plan would use, with the forward test's own clock and the after-costs verdict always in view.
 // Research rows, not trade calls: no buy or sell word, no button that places anything, and a row opens the
 // stock's existing card. Nothing here feeds an alert, a tier or the forward test (tests/test_research.py).
-import { esc, fmtPx, fmtR } from "./market.js";
+import { esc, fmtPx, fmtR, gradeHint } from "./market.js";
 import { api, errorText } from "./transport.js";
 
 const BOARD_POLL_MS = 5000;     // the entry window is 60 s; the countdown ticks every second between reads
@@ -85,7 +85,7 @@ function timeHtml(row, replay) {
 }
 
 function stockRow(row, board) {
-  const tags = row.grade ? `<span class="tag grade" title="grade">${esc(row.grade)}</span>` : "";
+  const tags = row.grade ? `<span class="tag grade" title="${esc(gradeHint(row.grade) || "grade")}">${esc(row.grade)}</span>` : "";
   const caps = (row.caps || []).map((c) => `<div class="notice warn">${icon("alert")}<span>${esc(c)}</span></div>`).join("");
   const warn = row.warning ? `<div class="notice warn">${icon("alert")}<span>${esc(row.warning)}</span></div>` : "";
   const why = row.class === "watch" && row.why

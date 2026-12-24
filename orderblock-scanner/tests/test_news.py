@@ -374,7 +374,7 @@ def test_rows_tag_index_weights_and_whether_a_stock_is_on_the_watchlist():
 
 
 # ----- display only ----------------------------------------------------------------------------------
-NEWS_MODULES = {"news", "newsdesk", "newsprice", "stocknames"}
+NEWS_MODULES = {"news", "newsdesk", "newsprice", "newsimpact", "newsthemes", "stocknames"}
 ALERT_ROOTS = ("engine", "insights", "priority", "journal", "protocol", "options", "optwatch", "evaluate",
                "calibrate", "evidence", "quality", "costs", "runtime", "board", "review", "profiles", "factors")
 
@@ -391,7 +391,8 @@ def test_nothing_on_the_alert_grade_plan_or_forward_test_path_imports_the_news_e
         todo.extend(_imports(path))
     assert set(ALERT_ROOTS) <= reached
     assert not reached & NEWS_MODULES, sorted(reached & NEWS_MODULES)
-    seen = _imports(pkg / "controller.py") | _imports(pkg / "newsdesk.py") | _imports(pkg / "news.py")
+    seen = (_imports(pkg / "controller.py") | _imports(pkg / "newsdesk.py") | _imports(pkg / "news.py")
+            | _imports(pkg / "newsimpact.py"))
     assert NEWS_MODULES <= seen  # the check can see them
     importers = {p.stem for p in pkg.glob("*.py") if _imports(p) & NEWS_MODULES} - NEWS_MODULES
     assert importers == {"controller", "telegram"}, importers

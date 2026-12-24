@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "obscan"
-version = "0.15.0"
+version = "0.16.0"
 description = "Live order-block and liquidity scanner for NSE F&O underlyings (personal decision-support tool)"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -8,7 +8,16 @@ from pathlib import Path
 from obscan.config import ScannerConfig
 from obscan.controller import Controller, config_hash
 from obscan.evidence import GRADE_EDGE_R, VOL_POINT_R_MEDIAN
-from obscan.guide import SCREEN_KEYS, TAB_PURPOSE, guide_payload, plain_plan, start_text, with_plain, words_text
+from obscan.guide import (
+    SCREEN_KEYS,
+    TAB_PURPOSE,
+    grades_text,
+    guide_payload,
+    plain_plan,
+    start_text,
+    with_plain,
+    words_text,
+)
 from obscan.journal import Journal
 from obscan.live import scanner_config
 from obscan.protocol import LOOKS
@@ -219,3 +228,53 @@ def test_a_stock_card_carries_its_plan_in_plain_words_and_waits_away_from_the_zo
     inside = setup_dict(Setup(**{**base, "entry": 14600.0}, state="in_zone", distance_pct=0.0))
     assert inside["plain"].startswith("Buy idea: get in near ₹14,600.00")
     assert setup_dict(Setup(**{**base, "bias": "neutral"}, state="no_zone"))["plain"] is None
+
+
+# ----- 0.16.0: the grades, explained where they are shown -----------------------------------------------------
+def test_the_grade_sheet_puts_each_grade_in_words_and_rupees_from_the_evidence():
+    from obscan.evidence import GRADE_A_NET, GRADE_N
+    from obscan.guide import grade_sheet
+    from obscan.insights import CHECK_LABELS
+
+    sheet = grade_sheet()
+    assert [g["grade"] for g in sheet["grades"]] == ["A", "B", "C"] and "not a buy signal" in sheet["lead"]
+    for g in sheet["grades"]:
+        assert f"₹{GRADE_EDGE_R[g['grade']] * 1000:,.0f} for every ₹1,000 risked" in g["before"]
+        assert f"{GRADE_N[g['grade']]:,} past trades" in g["before"]
+    assert f"−₹{abs(GRADE_A_NET['futures'][0]) * 1000:,.0f} per ₹1,000" in sheet["after_costs"]
+    assert [c["key"] for c in sheet["checks"]] == list(CHECK_LABELS) and len(sheet["tiers"]) == 4
+    assert guide_payload()["grades"] == sheet and "13:00" in sheet["grades"][0]["rule"]
+
+
+def test_why_a_setup_has_its_grade_is_the_grade_rule_read_out_for_every_combination_of_checks():
+    import itertools
+
+    from obscan.guide import grade_reason
+    from obscan.insights import Check, grade_of
+
+    keys = ("time", "tf_low", "vwap", "room", "fresh")
+    for oks in itertools.product((True, False, None), repeat=len(keys)):
+        checks = tuple(Check(k, ok) for k, ok in zip(keys, oks, strict=True))
+        assert grade_reason(c.key for c in checks if c.ok).endswith(f"grade {grade_of(checks)}.")
+    assert grade_reason(["tf_low", "vwap", "fresh"]) == (
+        "2 of the 3 core checks, but before 13:00 (A needs the afternoon), so grade B.")
+
+
+def test_telegram_explains_the_grades_and_every_plan_alert_says_its_grade_in_words():
+    from obscan.telegram import HELP, START, format_alert
+
+    bot_text = grades_text()
+    assert bot_text.startswith("What the grades mean") and "A (top)" in bot_text and "R, in rupees" in bot_text
+    assert "/grades" in HELP and "/grades" in START
+    plain = format_alert({**PLAN, "text": "Price in fresh 5m supply", "plan": "Grade A · stop 1316.50"}).split("\n")[1]
+    assert plain.endswith("Grade A is the top of three: a ranking, not a buy signal (/grades).")
+
+
+def test_every_grade_letter_on_screen_says_what_it_means():
+    js = {name: (WEB / f"{name}.js").read_text(encoding="utf-8") for name in ("app", "board", "card", "market")}
+    assert all('class="grade g${' not in js[n] for n in ("app", "board"))  # lists use gradeBadge: a hint on hold
+    assert "gradeHint" in js["board"] and "export function gradeBadge" in js["market"]
+    assert "data-grades" in js["card"] and "grade_why" in js["card"]  # the card's grade opens the sheet
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert 'data-gtab="grades"' in html and html.count("data-grades") == 1  # the guide tab and the Market link
+    assert any("grade is not a buy signal" in line for line in guide_payload()["start"])

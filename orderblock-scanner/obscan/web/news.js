@@ -1,9 +1,11 @@
-// The News tab: NSE filings and market headlines as they arrive. Each row shows three times to the second, Indian
-// time: the source's own (when NSE or the outlet published it, or when GDELT saw it), when this app recorded it,
-// and the gap between them. Display only: nothing here feeds an alert, a grade, a plan or the forward test
-// (tests/test_news.py), and no row offers a trade. Every text a feed sends is escaped before it is drawn, and a
-// link is kept only if it is http(s). With live news a row also shows the price of the stock or index it names,
-// 2 minutes before the app recorded it and 30 minutes after: did the news come before the move?
+// The Events tab: news from every source as it arrives, day and night (NSE filings; market, economy and company
+// news; the RBI; the US Fed, BBC Business and crude). Each row says when it came (before the open, market hours...)
+// and shows three times to the second, Indian time: the source's own, when this app recorded it, and the gap. Under
+// the headline, May move lists the sectors and F&O stocks the item touches and why (obscan/newsimpact.py: textbook
+// links, not tested), with each priced stock's live move. Display only: nothing here feeds an alert, a grade, a plan
+// or the forward test (tests/test_news.py), and no row offers a trade. Every text a feed sends is escaped before it
+// is drawn, and a link is kept only if it is http(s). With live news a row also shows the price of the stock or
+// index it names, 2 minutes before the app recorded it and 30 minutes after: did the news come before the move?
 import { esc } from "./market.js";
 import { api, errorText } from "./transport.js";
 
@@ -12,7 +14,15 @@ const HOLD_MS = 4000;         // rows never move under a finger
 const REFRESH_MS = 60000;     // every read is pushed; a full read each minute covers a dropped connection
 const IST_SEC = 19800;
 const DAY_SEC = 86400;
-const FILTERS = [["all", "All"], ["filing", "Filings"], ["headline", "Headlines"], ["mine", "Watchlist"]];
+const FILTERS = [["all", "All"], ["linked", "Stocks"], ["mine", "Watchlist"], ["filing", "Filings"]];
+const PICK = {
+  all: () => true,
+  linked: (r) => (r.impact?.links || []).length > 0,
+  mine: (r) => r.mine || (r.linked_mine || []).length > 0,
+  filing: (r) => r.kind === "filing",
+};
+const LINKS_SHOWN = 3;        // the strongest links on the row; the rest behind "more"
+const SYMS_SHOWN = 4;         // stocks named on one link line
 const STATE_TEXT = { ok: "Reading", error: "Not reachable", waiting: "Starting" };
 
 const icon = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
@@ -40,6 +50,22 @@ function gapText(gap) {
   if (g < 3600) return `${sign}${Math.floor(g / 60)} m ${two(g % 60)} s`;
   if (g < 2 * DAY_SEC) return `${sign}${Math.floor(g / 3600)} h ${two(Math.floor((g % 3600) / 60))} m`;
   return `${sign}${Math.floor(g / DAY_SEC)} d`;
+}
+
+/** The same story from several sources (an outlet's markets and economy feeds, or a wire story many outlets carry)
+ * is one row: the first to arrive, with when the others listed it. Filings stay one row each. */
+const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function stories(rows) {
+  const byTitle = new Map();
+  for (const r of rows) {
+    const k = r.kind === "filing" ? `f:${r.key}` : norm(r.title);
+    if (byTitle.has(k)) byTitle.get(k).push(r); else byTitle.set(k, [r]);
+  }
+  return [...byTitle.values()].map((g) => {
+    if (g.length === 1) return g[0];
+    const [first, ...rest] = [...g].sort((a, b) => a.recorded - b.recorded);
+    return { ...first, also: rest.map((x) => ({ name: sourceLabel(x), after: x.recorded - first.recorded })) };
+  });
 }
 
 function dayLabel(day, today) {
@@ -78,9 +104,66 @@ function priceHtml(p) {
   return text ? `<div class="nw-p quiet"><b class="nw-p-sym">${esc(p.symbol)}</b><span>${text(p)}</span></div>` : "";
 }
 
+// ----- May move: the sectors and stocks an item touches, each link with its verdict in words ----------------------
+
+/** A link's verdict as a mark and words, so it never rests on colour alone. */
+function verdict(l) {
+  if (l.kind === "named") {
+    if (l.effect > 0) return ["up", "▲", "good news for it"];
+    if (l.effect < 0) return ["down", "▼", "bad news for it"];
+    return ["", "●", ""];
+  }
+  if (l.effect > 0) return ["up", "▲", "likely helped"];
+  if (l.effect < 0) return ["down", "▼", "likely hurt"];
+  if (l.kind === "theme" && l.when_up) return ["", "↕", `${l.when_up > 0 ? "helped" : "hurt"} when ${l.rises}`];
+  return ["", "↕", "either way"];
+}
+
+/** A stock on a link line, with its live move: since the news when the row has that, else today. */
+function symHtml(sym, r, since) {
+  const m = r.moves?.[sym];
+  const v = m ? (since ? m.since : m.day) : null;
+  const mine = (r.watched || []).includes(sym);
+  return `<span class="nw-sym${mine ? " mine" : ""}"${mine ? ' title="on your watchlist"' : ""}>${esc(sym)}`
+    + `${v != null ? ` <i class="num ${tone(v)}">${pct(v)}</i>` : ""}</span>`;
+}
+
+function linkHtml(l, r, since) {
+  const [cls, mark, words] = verdict(l);
+  const syms = l.symbols.slice(0, SYMS_SHOWN).map((x) => symHtml(x, r, since)).join("");
+  const extra = l.symbols.length > SYMS_SHOWN ? `<small>+${l.symbols.length - SYMS_SHOWN} more</small>` : "";
+  const theme = l.kind === "theme" ? `<small class="nw-th">${esc(l.theme)}</small>` : "";
+  const basis = l.kind === "theme" ? `${esc(l.theme)}: a textbook link, not tested by the app.`
+    : l.kind === "peer" ? "Read-across: a textbook link, not tested by the app."
+      : "Read from the item's own words, not tested by the app.";
+  return `<details class="nw-link"><summary><span class="nw-mark ${cls}" aria-hidden="true">${mark}</span>`
+    + `<span class="nw-lt">${theme}<b>${esc(l.label)}</b>${words ? ` <span class="nw-vw ${cls}">${esc(words)}</span>` : ""}`
+    + `</span><span class="nw-syms">${syms}${extra}</span></summary>`
+    + `<p>${esc(l.why)}</p><small>${basis}</small></details>`;
+}
+
+function impactHtml(r) {
+  const links = r.impact?.links || [];
+  if (!links.length) return "";
+  const moves = Object.values(r.moves || {});
+  const since = moves.some((m) => m.since != null);
+  const key = !moves.length ? "" : `<small class="nw-live">${since ? `% since the news, ${hms(r.recorded)}` : "% today"}</small>`;
+  const chips = (r.impact.sectors || []).map((x) => `<span class="nw-sec">${esc(x.label)}</span>`).join("");
+  const rest = links.slice(LINKS_SHOWN);
+  const more = rest.length ? `<details class="nw-more"><summary>${rest.length} more link${rest.length > 1 ? "s" : ""}`
+    + `</summary>${rest.map((l) => linkHtml(l, r, since)).join("")}</details>` : "";
+  const reach = (r.linked_mine || []).length
+    ? `<p class="nw-reach">Reaches your watchlist: <b>${r.linked_mine.map(esc).join(", ")}</b></p>` : "";
+  return `<div class="nw-impact"><div class="nw-ih"><b>May move</b>${key}</div>`
+    + `${chips ? `<div class="nw-secs">${chips}</div>` : ""}`
+    + `${links.slice(0, LINKS_SHOWN).map((l) => linkHtml(l, r, since)).join("")}${more}${reach}</div>`;
+}
+
 function rowHtml(r) {
   const tags = r.symbols.slice(0, 4).map((s) => `<span class="tag">${esc(s)}</span>`).join("");
   const mine = r.mine ? '<span class="nw-mine">watchlist</span>' : "";
+  const when = r.session_label ? `<span class="nw-when w-${esc(r.session)}">${esc(r.session_label)}</span>` : "";
+  const reaches = r.mine || (r.linked_mine || []).length;
   const w = r.weights?.length ? `<small class="nw-weight">${esc(r.weights[0].symbol)} weighs ${r.weights
     .map((x) => `${x.pct.toFixed(1)}% of ${esc(x.index)}`).join(" · ")} (est.)</small>` : "";
   const notes = [];
@@ -90,9 +173,12 @@ function rowHtml(r) {
     notes.push(`Filed ${hms(r.filed)} (the time in the file's name)${before}.`);
   }
   if (r.backlog) notes.push("Already out when the app began reading: not counted in the typical gap.");
-  return `<article class="nw-row${r.mine ? " mine" : ""}${r.backlog ? " bk" : ""}" data-key="${esc(r.key)}">
-    <div class="nw-top"><span class="nw-src">${esc(sourceLabel(r))}</span>${mine}<span class="nw-tags">${tags}</span></div>
-    ${titleHtml(r)}${w}
+  if (r.also?.length) {
+    notes.push(`Also from ${r.also.map((a) => `${esc(a.name)} (${gapText(a.after)} later)`).join(", ")}.`);
+  }
+  return `<article class="nw-row${reaches ? " mine" : ""}${r.backlog ? " bk" : ""}" data-key="${esc(r.key)}">
+    <div class="nw-top"><span class="nw-src">${esc(sourceLabel(r))}</span>${when}${mine}<span class="nw-tags">${tags}</span></div>
+    ${titleHtml(r)}${w}${impactHtml(r)}
     <dl class="nw-times num">
       <div><dt>${esc(r.time_label)}</dt><dd>${hms(r.published)}</dd></div>
       <div><dt>App recorded</dt><dd>${hms(r.recorded)}</dd></div>
@@ -129,6 +215,7 @@ export class NewsView {
     this.meta = null;
     this.error = null;
     this.filter = "all";
+    this.sector = null;            // a sector key from the strip, or every sector
     this.visible = false;
     this.timer = null;
     this.holdUntil = 0;
@@ -175,7 +262,7 @@ export class NewsView {
     }
     const fresh = this.take(msg).filter((r) => !r.backlog);
     if (!fresh.length && !this.visible) return;
-    if (!this.visible && this.dot && fresh.some((r) => r.mine)) this.dot.hidden = false;
+    if (!this.visible && this.dot && fresh.some(PICK.mine)) this.dot.hidden = false;
     if (this.visible && fresh.length && this.host.scrollTop >= 40) { this.unseen += fresh.length; }
     if (this.visible) this.paint();
   }
@@ -197,6 +284,8 @@ export class NewsView {
   click(e) {
     const filter = e.target.closest("[data-nfilter]")?.dataset.nfilter;
     if (filter) { this.filter = filter; this.paint(true); return; }
+    const sector = e.target.closest("[data-nsector]");
+    if (sector) { this.sector = sector.dataset.nsector || null; this.paint(true); return; }
     if (e.target.closest("[data-k=pill]")) {
       this.unseen = 0;
       this.paintPill();
@@ -246,19 +335,20 @@ export class NewsView {
     }
     const practice = m.mode === "sample" ? `<div class="notice warn">${icon("alert")}<span>Practice: made-up sample
       items, not real news.</span></div>` : "";
-    this.set("banner", `${practice}<div class="notice info">${icon("info")}<span>Shown as it arrives. It changes no
-      alert, grade or plan.</span></div>`);
+    this.set("banner", `${practice}<div class="notice info">${icon("info")}<span>Shown as it arrives, day and night.
+      May move links are textbook, not tested: check the live % before acting. It changes no alert, grade or plan.
+      </span></div>`);
     const sources = m.sources || [];
     const reading = sources.filter((s) => s.state === "ok").length;
-    const all = [...this.rows.values()].sort((a, b) => sortTime(b) - sortTime(a));
+    const all = stories([...this.rows.values()]).sort((a, b) => sortTime(b) - sortTime(a));
     this.set("sub", m.mode === "off" ? "off" : `${reading} of ${sources.length} source${sources.length === 1 ? "" : "s"} reading`
       + `${all.length ? ` · newest ${hms(Math.max(...all.map((r) => r.recorded)))}` : ""}`);
-    const pick = { all: () => true, filing: (r) => r.kind === "filing", headline: (r) => r.kind === "headline",
-      mine: (r) => r.mine };
     this.set("filter", FILTERS.map(([k, label]) => `<button type="button" data-nfilter="${k}" class="${k === this.filter
-      ? "on" : ""}" aria-pressed="${k === this.filter}">${label}<small class="num">${all.filter(pick[k]).length}</small>`
+      ? "on" : ""}" aria-pressed="${k === this.filter}">${label}<small class="num">${all.filter(PICK[k]).length}</small>`
       + "</button>").join(""));
-    const rows = all.filter(pick[this.filter]);
+    const base = all.filter(PICK[this.filter]);
+    this.set("sectors", this.sectorStrip(base));
+    const rows = this.sector ? base.filter((r) => (r.impact?.sectors || []).some((x) => x.key === this.sector)) : base;
     const today = dayOf(m.now);
     const groups = [];
     for (const r of rows) {
@@ -266,28 +356,68 @@ export class NewsView {
       if (!groups.length || groups[groups.length - 1].day !== day) groups.push({ day, rows: [] });
       groups[groups.length - 1].rows.push(r);
     }
-    const empty = m.mode === "off" ? esc(m.note || "News is off.")
+    const empty = m.mode === "off" ? esc(m.note || "Events are off.")
       : this.filter === "all" ? "Nothing yet: the first reads are on their way." : "Nothing in this filter yet.";
     const at = this.anchor();
     this.set("rows", groups.map((g) => `<section class="nw-day"><div class="bd-gh"><h3>${dayLabel(g.day, today)}</h3>`
       + `<small>${g.rows.length}</small></div>${g.rows.map(rowHtml).join("")}</section>`).join("")
       || `<div class="empty">${empty}</div>`);
     this.restore(at);
-    this.set("sources", sources.length ? sources.map(sourceHtml).join("") : '<div class="empty small">No source.</div>');
+    this.set("sources", sources.length ? sourceGroups(sources) : '<div class="empty small">No source.</div>');
+  }
+
+  /** Every sector the listed items touch, most items first; tap one to see only its items. */
+  sectorStrip(rows) {
+    const counts = new Map();
+    for (const r of rows) {
+      for (const x of r.impact?.sectors || []) counts.set(x.key, { label: x.label, n: (counts.get(x.key)?.n || 0) + 1 });
+    }
+    if (this.sector && !counts.has(this.sector)) this.sector = null;
+    if (!counts.size) return "";
+    const chip = (key, label, n) => `<button type="button" data-nsector="${esc(key)}" class="${(this.sector || "") === key
+      ? "on" : ""}" aria-pressed="${(this.sector || "") === key}">${esc(label)}${n == null ? "" : `<small class="num">${n}`
+      + "</small>"}</button>`;
+    return chip("", "Every sector", null) + [...counts.entries()].sort((a, b) => b[1].n - a[1].n)
+      .map(([key, v]) => chip(key, v.label, v.n)).join("");
   }
 }
 
+/** The sources under their group's heading: filings, markets, economy and policy, companies, world. */
+function sourceGroups(sources) {
+  const groups = new Map();
+  for (const s of sources) {
+    const key = s.group || "markets";
+    if (!groups.has(key)) groups.set(key, { name: s.group_name || key, list: [] });
+    groups.get(key).list.push(s);
+  }
+  return [...groups.values()].map((g) => `<h3 class="nw-sg">${esc(g.name)}</h3><div class="nw-sources">`
+    + `${g.list.map(sourceHtml).join("")}</div>`).join("");
+}
+
 const SHELL = `
-  <div class="flow-head"><h2>News</h2><small data-k="sub"></small></div>
+  <div class="flow-head"><h2>Events</h2><small data-k="sub"></small></div>
   <div class="nw-banner" data-k="banner"></div>
   <div class="seg nw-filter" data-k="filter" aria-label="show"></div>
+  <div class="nw-strip" data-k="sectors" role="group" aria-label="sector"></div>
   <button type="button" class="nw-pill" data-k="pill" hidden></button>
   <div class="nw-rows" data-k="rows"></div>
   <div class="block">
     <div class="block-head"><h2>Sources</h2><small>each read on its own clock</small></div>
-    <div class="nw-sources" data-k="sources"></div>
+    <div class="nw-sgroups" data-k="sources"></div>
   </div>
-  <small class="note nw-how">How to read the times (Indian time, to the second). <b>NSE published</b>: when NSE put
+  <small class="note nw-how"><b>May move</b>: the sectors and F&amp;O stocks an item touches, and why. <i>Named</i>:
+    the item names the stock; when the wording is clear company news (an order won, profit up or down, a penalty, an
+    FDA warning) it says good or bad news for it. <i>Theme</i> (small grey word above the group): the item is about
+    something a group of stocks depends on, such as crude for fuel retailers, paint makers and airlines, the rupee for
+    IT and pharma exporters, or rates for lenders and real estate. ▲ likely helped and ▼ likely hurt when the
+    headline says which way the theme moved; ↕ when it does not, with which way the group usually goes. <i>Same
+    sector</i>: results at one company often move its peers the same way, less strongly. Tap a line for why. These
+    are textbook links, not tested by the app, and public news is usually priced within minutes: the % beside each
+    stock is its live move (since the news when it came in market hours within the hour, else today), so you can see
+    whether the market agrees before you act. Only stocks on the app's price feed have one (your watchlist, the
+    indices and their members). <b>When</b>: before the open, market hours (09:15 to 15:30), after the close,
+    overnight (23:00 to 07:00) or weekend, by Indian time; exchange holidays are not known to the app.
+    How to read the times (Indian time, to the second). <b>NSE published</b>: when NSE put
     the filing out, from NSE's own feed. <b>Published</b>: the outlet's own time on its feed. <b>GDELT saw</b>: when the
     GDELT project's crawler first saw the story, in 15-minute batches, not the outlet's time. <b>App recorded</b>: when
     the reply reached this app, by this device's clock. <b>Gap</b>: recorded minus the source's time, which is the

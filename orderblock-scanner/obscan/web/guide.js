@@ -19,6 +19,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
 let guide = null;
 let tab = "start";
 let query = "";
+let picked = null;  // the setup the grade sheet was opened from: { grade, checks: [{ key, label, ok }] }
 
 async function load() {
   if (guide) return guide;
@@ -38,9 +39,34 @@ function screensHtml(g) {
     `<dt id="g-${esc(s.key)}">${esc(s.title)}</dt><dd>${esc(s.text)}</dd>`).join("")}</dl>`;
 }
 
+function gradesHtml(g) {
+  const sh = g.grades;
+  if (!sh) return '<p class="empty">Not available.</p>';
+  const names = Object.fromEntries(sh.checks.map((c) => [c.key, c.name]));
+  const why = picked?.grade_why ? `<p>${esc(picked.grade_why)}</p>` : "";
+  const mine = picked?.checks?.length ? `<div class="g-mine"><b>This setup: grade ${esc(picked.grade)}</b>${why}<ul>${picked
+    .checks.map((c) => `<li class="${c.ok == null ? "na" : c.ok ? "ok" : "no"}"><i>${c.ok == null ? "?" : c.ok ? "✓"
+      : "✗"}</i>${esc(names[c.key] || c.label)}<small>${c.ok == null ? "not known yet" : c.ok ? "passes" : "fails"}`
+      + "</small></li>").join("")}</ul></div>` : "";
+  const cards = sh.grades.map((x) => `<div class="g-grade"><span class="grade g${esc(x.grade)}">${esc(x.grade)}</span>
+    <div><b>${esc(x.word)}</b><p>${esc(x.rule)}</p><p class="g-num">${esc(x.before)}</p><p>${esc(x.use)}</p></div></div>`)
+    .join("");
+  const checks = sh.checks.map((c) => `<dt>${esc(c.name)}</dt><dd>${esc(c.text)}</dd>`).join("");
+  const tiers = sh.tiers.map((t) => `<dt>${esc(t.tier)}</dt><dd>${esc(t.text)}</dd>`).join("");
+  return `<p class="g-lead">${esc(sh.lead)}</p>${mine}<div class="g-grades">${cards}</div>
+    <p class="g-cost">${esc(sh.after_costs)}</p>
+    <h3 class="g-h">The five checks</h3><dl class="g-dl">${checks}</dl>
+    <h3 class="g-h">R, in rupees</h3><p class="g-p">${esc(sh.r)}</p>
+    <h3 class="g-h">No grade</h3><p class="g-p">${esc(sh.none)}</p>
+    <h3 class="g-h">How loud an alert is: tiers</h3><dl class="g-dl">${tiers}</dl>
+    <p class="g-do">${esc(sh.doing)}</p>`;
+}
+
 function wordsList(g) {
   const q = query.trim().toLowerCase();
-  const rows = g.words.filter((w) => !q || w.term.toLowerCase().includes(q) || w.text.toLowerCase().includes(q));
+  const named = (w) => w.term.toLowerCase().includes(q);  // words named by the search first, then those that use it
+  const rows = !q ? g.words : [...g.words.filter(named), ...g.words.filter((w) => !named(w) && w.text.toLowerCase()
+    .includes(q))];
   return rows.length ? `<dl class="g-dl g-words">${rows.map((w) => `<dt>${esc(w.term)}</dt><dd>${esc(w.text)}</dd>`)
     .join("")}</dl>` : `<p class="empty">No word matches "${esc(query)}".</p>`;
 }
@@ -54,19 +80,31 @@ function render(focus) {
   const body = $("guideBody");
   $("guideTabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.gtab === tab));
   if (!guide) { body.innerHTML = '<p class="empty">Loading…</p>'; return; }
-  body.innerHTML = tab === "screens" ? screensHtml(guide) : tab === "words" ? wordsHtml(guide) : startHtml(guide);
+  body.innerHTML = tab === "screens" ? screensHtml(guide) : tab === "words" ? wordsHtml(guide)
+    : tab === "grades" ? gradesHtml(guide) : startHtml(guide);
   body.scrollTop = 0;
   const here = focus && document.getElementById(`g-${focus}`);
   if (here) { here.classList.add("g-here"); here.scrollIntoView({ block: "start" }); }
 }
 
 /** Open the guide on a section; on Screens, ``focus`` scrolls to one screen (a view key such as "flow"). */
-export async function openGuide(section = "start", focus = null) {
+export async function openGuide(section = "start", focus = null, setup = null) {
   tab = section;
+  picked = setup;
   if (!$("guide").open) $("guide").showModal();
   render();
   await load();
   render(focus);
+}
+
+/** The Grades sheet once the guide has loaded (null until then), for the words beside a grade on a card. */
+export function gradeSheetNow() {
+  return guide?.grades || null;
+}
+
+/** What A, B and C mean; opened from a card, with that setup's checks at the top. */
+export function openGrades(setup = null) {
+  return openGuide("grades", null, setup);
 }
 
 function closeGuide() {
@@ -140,7 +178,12 @@ export function wireGuide() {
     query = e.target.value;
     $("guideWords").innerHTML = wordsList(guide);
   });
+  // Any "What A, B and C mean" button opens the Grades sheet; a card's own button adds its setup's checks first.
+  document.addEventListener("click", (e) => {
+    if (!e.defaultPrevented && e.target.closest?.("[data-grades]")) openGrades();
+  });
   wireHints();
+  load();  // fetched early so a card can put the grade in words before the guide is ever opened
   let seen = false;
   try { seen = localStorage.getItem(SEEN_KEY) === "1"; } catch { /* private mode */ }
   if (!seen) openGuide("start");

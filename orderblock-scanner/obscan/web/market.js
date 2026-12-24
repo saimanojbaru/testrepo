@@ -3,6 +3,27 @@ import { flash, flipOrder, sparkPath, sparkZero, tweenNumber } from "./fx.js";
 
 export const fmtPx = (v) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const fmtPct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(2)}%`);
+// What a grade letter means, on hold (phone) or hover (computer). No numbers here: the Grades sheet in the guide
+// quotes them from the evidence, so this text cannot drift from what was measured.
+const GRADE_HINT = {
+  A: "Grade A, top of three: a first touch in the afternoon that passes two of three more checks. Even A lost money "
+    + "after costs in tests: a ranking, not a buy signal.",
+  B: "Grade B, middle of three: an afternoon touch or two of three checks, not both. It made less than trading costs "
+    + "in tests.",
+  C: "Grade C, lowest of three: neither, or a zone touched before. It made less than trading costs in tests.",
+};
+const MORE = " For the full sheet: ? at the top, then Grades.";
+
+/** A grade letter with its meaning in its hint, for lists and tiles. */
+export function gradeHint(g) {
+  return GRADE_HINT[g] ? GRADE_HINT[g] + MORE : "";
+}
+
+export function gradeBadge(g, cls = "") {
+  if (!GRADE_HINT[g]) return "";
+  return `<span class="grade g${g}${cls ? ` ${cls}` : ""}" title="${esc(gradeHint(g))}">${g}</span>`;
+}
+
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const arrow = (bias) => (bias === "bull" || bias === "bear"
   ? `<svg class="ico tri"><use href="#i-${bias === "bull" ? "up" : "down"}"/></svg>` : "");
@@ -207,7 +228,7 @@ export class MarketView {
         title="${esc(`${t.name}: ${bull ? "long" : "short"}, grade ${s.grade}; the after-cost figure is an estimate`)}">
       <span class="p-side">${arrow(s.bias)}</span>
       <span class="p-main">
-        <span class="p-name"><b>${esc(t.name)}</b><span class="grade g${s.grade}">${s.grade}</span>
+        <span class="p-name"><b>${esc(t.name)}</b>${gradeBadge(s.grade)}
           <small>${bull ? "Long · CE" : "Short · PE"} · ${STATE_TEXT[s.state].toLowerCase()}</small></span>
         <span class="p-levels num"><span>Entry <b>${fmtPx(s.entry)}</b></span><span>Stop <b>${fmtPx(s.stop)}</b></span>`
       + `<span class="p-t1">2R <b>${s.target != null ? fmtPx(s.target) : "\u2014"}</b></span></span>
@@ -317,6 +338,7 @@ function paintTile(node, t) {
   const grade = q(".t-grade");
   grade.textContent = s.grade === "-" ? "" : s.grade;
   grade.className = `grade t-grade g${s.grade}`;
+  if (grade.title !== gradeHint(s.grade)) grade.title = gradeHint(s.grade);
   const zeroY = sparkZero(t.spark, 24);
   q(".t-spark path").setAttribute("d", sparkPath(t.spark, 100, 24));
   q(".t-spark path").setAttribute("class", (t.move || 0) >= 0 ? "up" : "down");

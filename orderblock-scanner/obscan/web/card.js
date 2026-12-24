@@ -8,6 +8,7 @@
 // The layout is built once per stock/state; live numbers are patched in place every second,
 // so buttons never disappear under a finger and nothing re-animates.
 import { STATE_TEXT, arrow, esc, fmtPct, fmtPx, fmtR, rSign, rTone } from "./market.js";
+import { gradeSheetNow, openGrades } from "./guide.js";
 import { chainHtml } from "./flow.js";
 import { sparkPath, sparkZero, tweenNumber } from "./fx.js";
 import { api, errorText } from "./transport.js";
@@ -41,6 +42,7 @@ const rupees = (v) => {
   return `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 };
 const grade = (g) => (ctx.evidence?.grades || []).find((r) => r.grade === g);
+const GRADE_WORD = { A: "top", B: "middle", C: "lowest" };
 
 export function renderCard(host, t, count) {
   host._t = t;
@@ -59,6 +61,10 @@ export function renderCard(host, t, count) {
       if (opt) loadOption(host, opt);
       const lv = e.target.closest("[data-lv]")?.dataset.lv;
       if (lv) loadLevels(host, lv);
+      if (e.target.closest("[data-grades]")) {
+        e.preventDefault();  // the page-wide handler would open the sheet without this setup's checks
+        openGrades(host._t?.setup);
+      }
     });
   }
   if (!t) {
@@ -96,7 +102,9 @@ function shell(t, animate) {
     <div class="card ${s.bias}${animate ? " enter" : ""}">
       ${head(t, t.sector)}
       <div class="c-tags"><span class="tag ${s.bias}">${arrow(s.bias)}&nbsp;${side}</span>
-        ${s.grade !== "-" ? `<span class="grade g${s.grade}" title="grade ${s.grade}">${s.grade}</span>` : ""}
+        ${GRADE_WORD[s.grade] ? `<button class="grade-chip" type="button" data-grades
+          aria-label="grade ${s.grade}, ${GRADE_WORD[s.grade]} of three: what the grades mean"><span class="grade g${s.grade}">${s.grade}</span>
+          Grade ${s.grade} · ${GRADE_WORD[s.grade]} of 3</button>` : ""}
         <span class="tag s-${s.state}">${esc(STATE_TEXT[s.state] || "")}</span></div>
       <div class="c-meta" data-k="meta"></div>
       ${hasPlan ? '<p class="c-plain" data-k="plain"></p>' : ""}
@@ -383,23 +391,29 @@ function metaText(t, count) {
   return parts.join(" · ");
 }
 
+// The grade in words: its rule, what it made before costs (from the guide's Grades sheet, which quotes the
+// evidence) and what it is not. Until the guide has loaded, the measured numbers alone.
 function gradeNote(s) {
-  const ev = ctx.evidence;
-  if (!ev) return "";
-  const parts = ev.grades.map((g) => `${g.grade} ${fmtR(g.edge_r)} ±${g.se.toFixed(2)}`).join(", ");
-  return `Measured on stocks and years the rules were not designed on (${ev.grades.reduce((n, g) => n + g.n, 0)
-    .toLocaleString("en-IN")} alerts, entry at the alert's close, before costs): ${parts} a trade. `
-    + `Grade ${esc(s.grade)}'s edge sits ${s.grade === "A" ? "below" : "far below"} typical costs; see After costs.`;
+  const sheet = gradeSheetNow();
+  const row = sheet?.grades.find((g) => g.grade === s.grade);
+  const why = s.grade_why ? `<b>${esc(s.grade_why)}</b> ` : "";
+  if (row) return `${why}${esc(`${row.before} ${sheet.short}`)}`;
+  const ev = grade(s.grade);
+  return ev ? why + esc(`Grade ${s.grade} made ${fmtR(ev.edge_r)} a trade before costs on past data (${ev.n
+    .toLocaleString("en-IN")} trades). A ranking, not a buy signal.`) : why;
 }
 
 function checks(s) {
   if (!s.checks.length) return "";
+  const names = Object.fromEntries((gradeSheetNow()?.checks || []).map((c) => [c.key, c.name]));
   const rows = s.checks.map((c) => {
     const mark = c.ok === null ? "" : icon(c.ok ? "check" : "x");
-    return `<li class="${c.ok === null ? "na" : c.ok ? "ok" : "no"}"><i>${mark}</i>${esc(c.label)}</li>`;
+    const name = names[c.key] ? `<b>${esc(names[c.key])}</b> <small>${esc(c.label)}</small>` : esc(c.label);
+    return `<li class="${c.ok === null ? "na" : c.ok ? "ok" : "no"}"><i>${mark}</i><span>${name}</span></li>`;
   }).join("");
   return `<div class="section c-checks"><span class="c-sub">Why grade ${esc(s.grade)}</span><ul>${rows}</ul>
-    <small class="note" data-k="gnote"></small></div>`;
+    <small class="note" data-k="gnote"></small>
+    <button class="g-open" type="button" data-grades>What A, B and C mean</button></div>`;
 }
 
 /** Opened from an alert: that alert's own plan, the one the record scores, above the card's plan from the price now. */

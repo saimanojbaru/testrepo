@@ -262,3 +262,11 @@ def test_plan_target_matches_the_backtests_fixed_2r():
     from obscan.evidence import PLAN_RR
 
     assert PLAN_RR == EvalConfig().rr == 2.0
+
+
+def test_the_pulse_says_why_each_stock_setup_has_its_grade():
+    rt = Runtime(IdleFeed(["AAA", "BBB"]), CFG, 0)
+    for b in SimulatedFeed(symbols=["AAA", "BBB"], seed=3, warmup_days=0).bars(2):
+        rt.process(b)
+    setups = [t["setup"] for t in rt.pulse_message()["tiles"] if t["setup"]["checks"]]
+    assert setups and all(s["grade_why"].endswith(f"grade {s['grade']}.") for s in setups)

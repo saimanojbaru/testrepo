@@ -450,6 +450,60 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Grades in plain words, and the Events tab (0.16.0)
+
+Two things were asked: the grades were explained nowhere in the app, and the news tab should bring real-time news
+from every kind of source, at any hour, saying which sectors and stocks each item may move.
+
+**Grades.** The rule that sets a grade is unchanged (a test reads every new explanation back against
+`insights.grade_of`, for every combination of checks). What is new is that the app says what a grade means wherever
+it shows one:
+
+- **? → Grades** (also *What A, B, C mean* above the setups, and a tap on the grade of a stock's card) opens one
+  sheet: what each grade asks for, in plain words; what it made before costs, in rupees for every ₹1,000 risked
+  (A about +₹146 over 2,857 past trades, B +₹47 over 4,551, C +₹41 over 12,290); what grade A came to after costs
+  (about −₹246 per ₹1,000 risked in futures and −₹204 in cash; options between −₹110 and −₹10 at a 1% spread); the
+  five checks by name (*Afternoon*, *Fast zone*, *VWAP side*, *Room to run*, *First touch*); what R is; the tiers.
+- Opened from a stock's card, it starts with *This setup: grade B*, one sentence on why (*2 of the 3 core checks,
+  but before 13:00 (A needs the afternoon), so grade B.*) and each check passed or failed. The card's chip reads
+  *Grade B · middle of 3*, and the card's *Why grade B* gives the same sentence under its checks.
+- Every grade letter in a list says what it means when pressed and held.
+- Telegram: `/grades` sends the sheet, and the plain line of every plan alert ends *Grade A is the top of three: a
+  ranking, not a buy signal (/grades).*
+
+**The Events tab** (was News) reads 21 sources in five groups, straight from the phone, day and night:
+
+| Group | Sources (read every) |
+|---|---|
+| Exchange filings | NSE filings (30 s) |
+| Markets | ET Markets (1 min), Business Standard (2 min), CNBC-TV18 (2 min), Mint (1 min), BusinessLine (2 min), NDTV Profit (2 min), Business Today (3 min), GDELT (5 min) |
+| Economy and policy | ET Economy (2 min), BS Economy (2 min), Mint Economy (5 min), BusinessLine Economy (5 min), RBI press releases (2 min; not routine auctions and money-market notes) |
+| Companies and industry | ET Industry (2 min), BS Companies (2 min), Mint Companies (3 min), BusinessLine Companies (3 min) |
+| World | US Federal Reserve (2 min; rate decisions, statements and minutes only), BBC Business (5 min), OilPrice.com (5 min) |
+
+- **At any hour.** From 23:00 to 07:00 the Indian sources are read five times less often and the world sources at
+  full pace: the Fed decides around midnight Indian time and crude trades while India sleeps. Each row says when it
+  came: *Before the open*, *Market hours*, *After the close*, *Overnight* or *Weekend*.
+- **May move.** The sectors and F&O stocks an item may move, which way and why, in three kinds of link, strongest
+  first. *Named*: the item names the stock; when the wording is an order win, a downgrade, profit up or down or an
+  FDA warning letter, the link gives the usual direction. *Theme*: the item is about something a group of stocks
+  depends on; 45 themes (crude oil, the rupee, Indian and US rates, inflation, the monsoon, steel, gold, tariffs, US
+  visas, the F&O rules and more), each written down with the group's usual direction and its reason, and when the
+  headline says which way the theme moved (*crude falls 3%*) the link says *likely helped* or *likely hurt*. *Same
+  sector*: results or big news at one bank, IT company, carmaker or drugmaker often move its peers the same way, less
+  strongly. Theme and sector links are **textbook links, not tested by the app**, and each one says so.
+- **The reaction beside the news.** Next to each stock, its move since the app recorded the item (within the hour)
+  or on the day, so the market's answer is in front of you before you act. *Reaches your watchlist* names the
+  watched stocks an item touches.
+- A strip of sectors above the list filters by sector; the filters are *All*, *Stocks*, *Watchlist* and *Filings*.
+  The same story from several outlets is shown once, with *Also from …* and how much later it came there.
+- **How often there is a link.** Of 536 headlines read from 14 of the 21 sources at 06:29 on 24 Dec 2026 (repeats
+  removed), 170 (32%) got one: economy and policy 48%, companies 27%, markets 25%, world 13%. The others show the
+  headline and its times only. No link does not mean no effect: the app has no rule for that item.
+- **Data.** With every source on, about 90 MB a day; Settings → *Events (news)* shows each source's share.
+- **Display only**, as before: no alert, grade, plan, cost or forward-test count reads it (`tests/test_news.py`
+  checks that none of the modules behind them imports the news code).
+
 ## Is the news early enough to trade? (0.15.0)
 
 Two things were asked: test whether reading a company's results the moment they are filed, and trading at
@@ -502,10 +556,11 @@ minute 2, pays after costs; and show on the phone, for every headline, whether i
 - Like the rest of the tab, this is observation only: no alert, grade, plan, cost or forward-test count reads it
   (`tests/test_news.py` follows every import from the alert path).
 
-## News: filings and headlines, timed to the second (0.14.0)
+## Events: news from every source, timed to the second (0.14.0, 0.16.0)
 
-The **News** tab (second on the phone; *Market | News | …* above the left column on a computer) lists NSE company
-filings and market headlines as they arrive. Every row carries three times, Indian time, to the second:
+The **Events** tab (second on the phone; *Market | Events | …* above the left column on a computer; called News
+before 0.16.0) lists NSE company filings and news from 21 sources as they arrive, with what each may move (see
+*Grades in plain words, and the Events tab* above). Every row carries three times, Indian time, to the second:
 
 | On the row | What it is |
 |---|---|
@@ -527,12 +582,14 @@ were stamped 3 s, 25 s, 4 m 00 s and 4 m 47 s before NSE published them.
 | BusinessLine | The Hindu BusinessLine markets RSS feed | 2 min | Published |
 | GDELT | GDELT DOC API: Indian sources in English naming the Sensex, the Nifty, the stock market, SEBI or the Reserve Bank | 5 min | GDELT saw (in 15-minute batches, not the publisher's time) |
 
-From 23:00 to 07:00 each source is read five times less often. Each feed is read straight from the phone (or the
+From 23:00 to 07:00 each Indian source is read five times less often; the world sources keep their pace. Each feed is read straight from the phone (or the
 computer running the server), with no account and no server of ours in between. A read sends back the feed's ETag
 and Last-Modified, so a feed that has not changed answers *304 Not Modified* with no body; NSE's, ET's and Business
 Standard's feeds were checked to do so. CNBC-TV18, Mint and BusinessLine do not: each read sends the whole feed,
 about 47, 9 and 11 KB compressed (24 Dec 2026): roughly 25, 10 and 6 MB over a whole day (from 23:00 to 07:00
-every source is read five times less often). **Settings → News** turns the tab off or picks the sources.
+the Indian sources are read five times less often). The sources added in 0.16.0 are listed above, with how often
+each is read; with all 21 on, expect about 90 MB a day. **Settings → Events (news)** turns the tab off or picks
+the sources.
 
 **What the gap measures, and what it does not**
 
@@ -555,8 +612,9 @@ weight in each index. *Bank Nifty* is not tagged NIFTY, *Vedanta Aluminium* is n
 another tab.
 
 **It changes nothing else.** No alert, grade, plan, cost or forward-test count reads the news: a test checks that
-none of the modules behind them imports the news code, even indirectly, and the tab says *Shown as it arrives. It
-changes no alert, grade or plan.* By the time news reaches any app the market has often moved: use it to see why
+none of the modules behind them imports the news code, even indirectly, and the tab says *Shown as it arrives, day
+and night. May move links are textbook, not tested: check the live % before acting. It changes no alert, grade or
+plan.* By the time news reaches any app the market has often moved: use it to see why
 something is moving, not as a signal.
 
 On the phone the tab reads the real sources whenever news is on in Settings, practice prices or not. `obscan serve`
@@ -580,7 +638,7 @@ app's screens do:
 | Tab | The line under its name |
 |---|---|
 | Market | The market and your watchlist, right now |
-| News | Filings and headlines, timed to the second |
+| Events | News from every source, and what it may move |
 | Flow | Where today's money is going, not a signal |
 | Board | Setups near a zone, with option and costs |
 | Chart | Price chart with buyer and seller zones |
@@ -657,17 +715,18 @@ levels** (tap *Read levels*) show the walls, max pain, the straddle and on expir
 not a plan* and *not a tested signal on indices*: an index never gets an entry, a stop or a target, in any form
 (see *Flow*).
 
-**The News tab** (after Market) lists NSE filings and market headlines as they arrive, each with the source's own
-time, the time the app recorded it and the gap between them, to the second; see *News*.
+**The Events tab** (after Market) lists NSE filings and news from 21 sources (markets, economy and policy,
+companies, world) as they arrive, day and night, each with the source's own time, the time the app recorded it and
+the gap between them, to the second, and the sectors and stocks it may move; see *Events*.
 
-**The Flow tab** (between News and the chart on the phone; *Market | News | Flow* above the left column on the desktop)
+**The Flow tab** (between Events and the chart on the phone; *Market | Events | Flow* above the left column on the desktop)
 says where today's money is going and what it does to each index: stocks by traded value with relative volume,
 delta and heavy minutes, each index's move split into its top five and the rest, the option levels around the
 money, India VIX against its past year, and a risk strip. All of it is description: see *Flow* for each number,
 how it was tested where it could be, and why none of it changes an alert.
 
-**The Board and Research tabs** (*Market | News | Flow | Board | Research* above the left column on the desktop; on
-the phone the tabs read Market · News · Flow · Board · Chart · Alerts · Research) are research instruments, not signals. The
+**The Board and Research tabs** (*Market | Events | Flow | Board | Research* above the left column on the desktop; on
+the phone the tabs read Market · Events · Flow · Board · Chart · Alerts · Research) are research instruments, not signals. The
 Board lists today's plan touches and the stocks near their zones, each with the option a plan would use, its
 after-costs verdict and the forward test's clock (*Enter by* one minute after the touch, *Exit by* the stop, the 2R
 target, 120 minutes or 15:25). Research takes every finished plan trade apart and slices the results by grade, stop
@@ -805,7 +864,8 @@ your chat id.
 | `/factors SBIN` | every factor behind the stock's last grade-A plan: what decides it, the tested context, what is not measured |
 | `/record` | how the app's plan alerts have actually done, by grade, and where the forward test stands |
 | `/events` | today's expiries and events, and the next week's events (enter events in Settings) |
-| `/news`, `/news SBIN` | the latest NSE filings and headlines, each with the source's time, when the app got it and the gap (display only) |
+| `/news`, `/news SBIN` | the latest events from every source, each with the source's time, when the app got it, the gap and the sectors and stocks it may move (display only) |
+| `/grades` | what grade A, B and C mean, in plain words and rupees per ₹1,000 risked |
 | `/mute 30`, `/mute SBIN 60`, `/unmute` | pause everything, or one symbol |
 
 **Telegram without the app.** `obscan bot` runs the scanner headless with Telegram as the only
@@ -1114,6 +1174,9 @@ Mornings were the surprise: touches between 10:00 and 12:00 had about **zero** e
 - **B**: in the window, **or** at least two of those three.
 - **C**: the rest. A zone that has already been tested is never better than C. (That last rule is a
   judgement call: the study only covers first touches, so retests were not measured.)
+
+In the app, **? → Grades** says the same in plain words and rupees, and a stock's card says which checks its setup
+passed and why that makes its grade (0.16.0).
 
 | Grade | First half | Second half | Share of touches |
 |-------|-----------|-------------|------------------|

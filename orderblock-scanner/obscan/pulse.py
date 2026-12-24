@@ -10,7 +10,7 @@ from statistics import fmean
 from typing import Any
 
 from .engine import Scanner, SymbolEngine
-from .guide import plain_plan
+from .guide import grade_reason, plain_plan
 from .indices import BY_SYMBOL, INDEX_SYMBOLS
 from .insights import INDEX_NOTE, Setup
 from .models import Zone
@@ -50,6 +50,8 @@ def setup_dict(s: Setup) -> dict[str, Any]:
         out.update(support=_zone_dict(s.support), resistance=_zone_dict(s.resistance), note=INDEX_NOTE)
     else:  # the plan in plain words; away from the zone it waits for the price to come back
         out["plain"] = plain_plan(s.bias, s.entry, s.stop, s.target, waits=(s.distance_pct or 0) > 0)
+        if s.checks:  # why it has its grade, from the same rule (display only: the grade is computed above)
+            out["grade_why"] = grade_reason(c.key for c in s.checks if c.ok)
     return out
 
 

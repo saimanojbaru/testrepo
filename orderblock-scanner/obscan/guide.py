@@ -9,10 +9,20 @@ what was measured.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
-from .evidence import FITNESS_PLAIN, GRADE_EDGE_R, PLAN_RR, VIX_REALISED_RATIO, VOL_POINT_R_MEDIAN
+from .evidence import (
+    FITNESS_PLAIN,
+    GRADE_A_NET,
+    GRADE_EDGE_R,
+    GRADE_N,
+    PLAN_RR,
+    VIX_REALISED_RATIO,
+    VOL_POINT_R_MEDIAN,
+)
+from .insights import AFTERNOON_SEC, CHECK_LABELS, CORE_CHECKS
 from .protocol import LOOKS, REGISTERED
 
 # The measurement says no way of trading the alerts is above zero after costs (evidence.FITNESS), so every plain
@@ -62,6 +72,9 @@ START = (
     "Before any real money: the Practice record on the Alerts tab and the forward test below it must show a profit "
     f"after costs. The forward test started on {REGISTERED_TEXT} and is first judged after {LOOKS[0]} grade-A "
     "trades.",
+    "The letter beside a setup (A, B or C) ranks how it looked when the price touched its zone: A top, C lowest. "
+    "Even grade A lost money after costs in two years of tests, so a grade is not a buy signal. Grades, above, "
+    "explains each one.",
     "Press and hold any label, number or button to see what it means. The ? button at the top opens this guide "
     "and the list of words.",
 )
@@ -82,7 +95,7 @@ TOP_BAR = (
 # (data-purpose); test_guide keeps the two the same.
 TAB_PURPOSE = {
     "market": "The market and your watchlist, right now",
-    "news": "Filings and headlines, timed to the second",
+    "news": "News from every source, and what it may move",
     "flow": "Where today's money is going, not a signal",
     "board": "Setups near a zone, with option and costs",
     "chart": "Price chart with buyer and seller zones",
@@ -95,13 +108,16 @@ SCREENS = (
      "stocks are up today and how many down. Each stock shows its price, today's change and whether it sits in or "
      "near a zone. Tap one for its card: the plan in plain words, the levels, the option and the reasons. Tap an "
      "index to see which sectors and stocks are moving it."),
-    ("news", "News", "NSE filings and market headlines as they arrive. Each row shows three times to the second, "
-     "Indian time: the source's own (when NSE or the outlet published it, or when GDELT saw it), when this app "
-     "recorded it, and the gap between the two. A row that names an F&O stock or an index is tagged, with the "
-     "stock's weight in an index. In market hours a tagged row also shows the price from 2 minutes before the app "
-     "got it to 30 minutes after, and each source counts how often its news came before the move. It is context: "
-     "by the time news reaches any app the market has often moved, and nothing on this tab changes an alert, a "
-     "grade or a plan."),
+    ("news", "Events", "Live news from every source, day and night: NSE filings; market, economy and company news "
+     "from the business outlets; the RBI; and, from abroad, the US Fed, BBC Business and crude-oil news. Each row "
+     "says when it came (before the open, market hours, after the close, overnight) and shows three times to the "
+     "second: the source's own, when this app recorded it, and the gap. Under the headline, May move lists the "
+     "sectors and F&O stocks it touches and why: a stock it names (with good or bad news for it when the wording is "
+     "clear), groups that depend on what it is about (crude, the rupee, rates, the monsoon, metals and more, with "
+     "which way they usually go), and same-sector peers after results. These are textbook links, not tested by the "
+     "app. Beside each stock the app prices you see its move today and since the news came, so you can see whether "
+     "the market cares. Tap a sector at the top to see only its news. Public news is usually priced within "
+     "minutes: it is context, and nothing on this tab changes an alert, a grade or a plan."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
     ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "
@@ -128,11 +144,18 @@ WORDS = (
     ("Zone (demand, supply)", "A price band where a strong move started, so big buyers or sellers acted there "
      "before. Demand (green) sits below the price: buyers may step in again. Supply (red) sits above: sellers "
      "may. The score (0-100) says how strong the zone looked when it formed; fresh means not touched since."),
-    ("News gap", "On the News tab: the time this app recorded an item minus the source's own time (when NSE or "
+    ("News gap", "On the Events tab: the time this app recorded an item minus the source's own time (when NSE or "
      "the outlet published it, or when GDELT saw it), to the second. It is the source's delay in listing the item "
      "plus up to one read of this app. Items already out when the app began reading are marked and left out of "
      "the typical gap. By the time news reaches any app the market has often moved."),
-    ("News first", "On the News tab: the stock a row names moved 0.2% or more between 2 minutes before the app got "
+    ("May move (Events)", "The sectors and F&O stocks an item touches, and why. Named: the item names the stock; "
+     "when its wording is clear company news (an order won, profit up or down, a penalty, an FDA warning) the app "
+     "says good or bad news for it. Theme: the item is about something a group of stocks depends on, such as crude "
+     "for fuel retailers and airlines, the rupee for IT exporters, or rates for lenders and real estate; the app "
+     "shows which way the group usually goes and, when the headline says which way the theme moved, whether that "
+     "likely helped or hurt. Same sector: results at one company often move its peers the same way, less strongly. "
+     "Textbook links, not tested by the app; the live move beside each stock shows what the market is doing."),
+    ("News first", "On the Events tab: the stock a row names moved 0.2% or more between 2 minutes before the app got "
      "the item and 30 minutes after, and at least half of that move came after. If it says price moved first, the "
      "market had the news before you did. From minute 2 is what was left to a fast trade, against a round trip's "
      "costs; it does not say which way to trade."),
@@ -155,10 +178,12 @@ WORDS = (
      "the backtest measured. The next level is shown too; exiting there instead made no measurable difference."),
     ("1:x (next level)", "How far the next price level is, in multiples of the risk: 1:0.8 means it is 0.8 times as "
      "far as the stop, so the price may stall there before the 2R target."),
-    ("Grade A, B, C", "The setup's quality grade, A best, from rules calibrated on two years of past data. Before "
-     "costs, grade A made "
-     f"+{GRADE_EDGE_R['A']:.2f}R a trade on average, B +{GRADE_EDGE_R['B']:.2f}R and C "
-     f"+{GRADE_EDGE_R['C']:.2f}R; after costs none of them made money."),
+    ("Grade A, B, C", "A rank of how a setup looked when the price touched its zone: A top, B middle, C low. A is "
+     "a first touch in the afternoon (13:00 or later) that passes at least two of three more checks (fast zone, VWAP "
+     "side, room to run); B has one of the two; C neither, and every retest is C. Before costs, grade A made "
+     f"+{GRADE_EDGE_R['A']:.2f}R a trade on past data (about ₹{GRADE_EDGE_R['A'] * 1000:.0f} for every ₹1,000 "
+     f"risked), B +{GRADE_EDGE_R['B']:.2f}R and C +{GRADE_EDGE_R['C']:.2f}R; after costs none of them made money. "
+     "A grade is a ranking, not a buy signal. Tap Grades in this guide for the full sheet."),
     ("Critical, high, medium, low", "How loudly an alert reaches you. Your notification setting decides which "
      "tiers buzz (high and above unless you change it); the rest wait in the Alerts list. The tier comes from the "
      "grade and whether the stop is wide enough to cover costs."),
@@ -257,6 +282,110 @@ WORDS = (
 )
 
 
+# ----- the grades, explained -------------------------------------------------------------------------------------
+# The rules are insights.grade_of's and the numbers evidence's, restated: nothing here changes a grade.
+_AFTERNOON = f"{AFTERNOON_SEC // 3600:02d}:00"
+
+
+def _per_1000(r: float) -> str:
+    return f"{'+' if r >= 0 else '−'}₹{abs(r) * 1000:,.0f}"
+
+
+CHECKS_PLAIN = (
+    ("time", "Afternoon", f"The price touched the zone at {_AFTERNOON} or later. The strongest check: on past data "
+     "afternoon touches did about three times better than the rest, and touches between 10:00 and 12:00 did about "
+     "no better than chance."),
+    ("tf_low", "Fast zone", "The zone is on the fastest timeframe the app watches (5 minutes unless you changed it). "
+     "Fast zones did better than slow ones."),
+    ("vwap", "VWAP side", "For a buy idea the price is above VWAP (the day's average price, weighted by volume); for "
+     "a sell idea, below it. The weakest check: it helped only a little."),
+    ("room", "Room to run", f"The first level in the way is at least {PLAN_RR:g}R from the entry, so the target is "
+     "not blocked."),
+    ("fresh", "First touch", "The zone has not been touched since it formed. A retest is never above C: the study "
+     "measured first touches only."),
+)
+GRADES_PLAIN = (
+    ("A", "Top", f"A first touch at {_AFTERNOON} or later that passes at least two of: fast zone, VWAP side, room "
+     "to run.",
+     "Grade-A plans are the only ones that buzz at the default setting (critical or high), and only when the stop is "
+     "wide enough for costs. Watch it, write the plan down, paper-trade it."),
+    ("B", "Middle", f"A first touch at {_AFTERNOON} or later, or one that passes two of the three core checks (fast "
+     "zone, VWAP side, room to run), but not both.",
+     "Background: it sits in the low tier and does not buzz unless you set notifications to low."),
+    ("C", "Low", f"A first touch before {_AFTERNOON} that passes fewer than two of the core checks (fast zone, VWAP "
+     "side, room to run), and every retest of a zone touched before.",
+     "Background, like B."),
+)
+TIERS_PLAIN = (
+    ("Critical", "A grade-A plan touched before 15:00 whose stop is wide enough that its estimated result after costs "
+     "is clearly above zero (with options: a liquid contract, volatility not too high). Buzzes."),
+    ("High", "A grade-A plan whose after-costs estimate is only just above zero, whose costs are unknown, whose "
+     "option is thin or dear, or that comes after 15:00; also when the zone behind a grade-A plan breaks. Buzzes at "
+     "the default setting."),
+    ("Medium", "A grade-A plan whose costs take its whole edge (a narrow stop), and breakouts of yesterday's high or "
+     "low on an index. Listed; it does not buzz at the default setting."),
+    ("Low", "Everything else: grade B and C, plans after the 15:25 square-off, new zones, sweeps and other events. "
+     "Listed only."),
+)
+
+
+def grade_reason(passed: Iterable[str]) -> str:
+    """Why a setup has its grade, in one sentence: ``insights.grade_of``'s rule read out for the checks it passed
+    (test_guide keeps the two in step for every combination of checks)."""
+    passed = set(passed)
+    if "fresh" not in passed:
+        return "The zone was touched before, and a retest is always grade C."
+    core = sum(1 for key in CORE_CHECKS if key in passed)
+    if "time" in passed:
+        return (f"Afternoon touch with {core} of the 3 core checks, so grade A." if core >= 2 else
+                f"Afternoon touch, but {core} of the 3 core checks (A needs two), so grade B.")
+    if core >= 2:
+        return f"{core} of the 3 core checks, but before {_AFTERNOON} (A needs the afternoon), so grade B."
+    return f"Before {_AFTERNOON}, with {core} of the 3 core checks, so grade C."
+
+
+def grade_sheet() -> dict[str, Any]:
+    """What A, B and C mean, the checks behind them, what each made, and what to do with one."""
+    grades = []
+    for grade, word, rule, use in GRADES_PLAIN:
+        r = GRADE_EDGE_R[grade]
+        grades.append({"grade": grade, "word": word, "rule": rule, "use": use, "edge_r": r, "n": GRADE_N[grade],
+                       "before": f"{r:+.2f}R a trade before costs: about {_per_1000(r)} for every ₹1,000 risked "
+                                 f"({GRADE_N[grade]:,} past trades)."})
+    futures, cash = GRADE_A_NET["futures"][0], GRADE_A_NET["cash"][0]
+    return {
+        "lead": ("A, B and C rank how a setup looked when the price touched its zone, by five checks: A is the top "
+                 "of three, C the lowest. A grade is a ranking, not a buy signal: even grade A lost money after "
+                 "trading costs in two years of tests."),
+        "grades": grades,
+        "after_costs": (f"After costs, grade A made about {_per_1000(futures)} per ₹1,000 risked in futures and "
+                        f"{_per_1000(cash)} in cash (options: between −₹110 and −₹10 at a 1% spread). B and C made "
+                        "too little before costs to cover any of them."),
+        "checks": [{"key": key, "name": name, "label": CHECK_LABELS[key], "text": text}
+                   for key, name, text in CHECKS_PLAIN],
+        "r": (f"R is the risk of one trade: the distance from the entry to the stop. Risk ₹1,000 and get stopped out: "
+              f"−1R, −₹1,000. Reach the {PLAN_RR:g}R target: +{PLAN_RR:g}R, +₹{PLAN_RR * 1000:,.0f}. Results are in R "
+              "so a ₹100 stock and a ₹5,000 stock compare fairly."),
+        "none": ("No grade: an index (zone trades lost money on all six indices), or no zone near the price. The "
+                 "card then shows no plan."),
+        "tiers": [{"tier": tier, "text": text} for tier, text in TIERS_PLAIN],
+        "doing": ("What to do with a grade: treat A as worth watching, not as buy. Write the plan down and don't "
+                  "place it until the Practice record and the forward test show a profit after costs."),
+        "short": "Even grade A lost money after costs in tests: a grade ranks setups, it is not a buy signal.",
+    }
+
+
+def grades_text() -> str:
+    """What A, B and C mean (Telegram /grades)."""
+    sheet = grade_sheet()
+    grades = "\n\n".join(f"{g['grade']} ({g['word'].lower()}): {g['rule']} {g['before']} {g['use']}"
+                          for g in sheet["grades"])
+    checks = "\n".join(f"- {c['name']}: {c['text']}" for c in sheet["checks"])
+    tiers = "\n".join(f"- {t['tier']}: {t['text']}" for t in sheet["tiers"])
+    return (f"What the grades mean\n\n{sheet['lead']}\n\n{grades}\n\n{sheet['after_costs']}\n\nThe five checks\n"
+            f"{checks}\n\nR, in rupees\n{sheet['r']}\n\nHow loud an alert is\n{tiers}\n\n{sheet['doing']}")
+
+
 def guide_payload() -> dict[str, Any]:
     """The guide as the screens show it."""
     return {
@@ -264,6 +393,7 @@ def guide_payload() -> dict[str, Any]:
         "top_bar": [{"label": label, "text": text} for label, text in TOP_BAR],
         "screens": [{"key": key, "title": title, "text": text} for key, title, text in SCREENS],
         "words": [{"term": term, "text": text} for term, text in WORDS],
+        "grades": grade_sheet(),
         "registered": REGISTERED, "tested_rules": TESTED_RULES,
     }
 

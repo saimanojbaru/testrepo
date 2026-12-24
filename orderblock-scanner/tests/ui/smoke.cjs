@@ -90,13 +90,38 @@ async function openTab(page, name, tab) {
 const HMS = /^\d\d:\d\d:\d\d$/;
 const GAP = /^−?(\d+ s|\d+ m \d\d s|\d+ h \d\d m|\d+ d|no time)$/;
 
+// Events (0.16.0): what an item may move, every link labelled untested, and the sector strip filtering the list.
+async function checkMayMove(page, name) {
+  const blocks = await page.$$eval("#news .nw-impact", (els) => els.map((el) => ({
+    head: el.querySelector(".nw-ih b").textContent,
+    bases: [...el.querySelectorAll(".nw-link > small")].map((x) => x.textContent),
+  })));
+  check(blocks.length > 0, `${name}: no practice event shows what it may move`);
+  for (const b of blocks) {
+    check(b.head === "May move" && b.bases.length > 0 && b.bases.every((x) => /not tested by the app/.test(x)),
+      `${name}: a May move block has a link not labelled untested (${b.bases.join(" | ")})`);
+  }
+  const sector = await page.$('#news [data-nsector]:not([data-nsector=""])');
+  check(sector, `${name}: the Events tab has no sector strip`);
+  const label = (await sector.evaluate((el) => el.firstChild.textContent)).trim();
+  const n = Number(await sector.evaluate((el) => el.querySelector("small").textContent));
+  await sector.evaluate((el) => el.click());
+  await page.waitForSelector('#news [data-nsector].on:not([data-nsector=""])', { timeout: 5_000 });
+  const listed = await page.$$eval("#news .nw-row", (els) => els.map((el) => [...el.querySelectorAll(".nw-sec")]
+    .map((x) => x.textContent)));
+  check(listed.length === n && listed.every((secs) => secs.includes(label)),
+    `${name}: the ${label} chip says ${n} but lists ${listed.length} rows, not all of them in ${label}`);
+  await page.$eval('#news [data-nsector=""]', (el) => el.click());
+  await page.waitForSelector('#news [data-nsector=""].on', { timeout: 5_000 });
+}
+
 async function checkNews(page, name) {
   await openTab(page, name, "news");
   await page.waitForSelector("#news .nw-row", { timeout: 30_000 });
   check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden on the News tab`);
   const banner = await page.textContent("#news .nw-banner");
-  check(/Shown as it arrives\. It changes no alert, grade or plan\./.test(banner.replace(/\s+/g, " ")),
-    `${name}: the News tab does not say it changes no alert`);
+  check(/Shown as it arrives, day and night\..*textbook, not tested.*It changes no alert, grade or plan\./
+    .test(banner.replace(/\s+/g, " ")), `${name}: the Events tab does not say its links are untested or that it changes no alert`);
   check(/made-up sample items, not real news/.test(banner.replace(/\s+/g, " ")),
     `${name}: practice news is not labelled made-up`);
   const rows = await page.$$eval("#news .nw-row", (els) => els.map((el) => ({
@@ -115,7 +140,8 @@ async function checkNews(page, name) {
       check(/^https?:\/\//.test(href) && /noopener/.test(rel) && target === "_blank", `${name}: unsafe news link ${href}`);
     }
   }
-  for (const k of ["filing", "headline", "mine", "all"]) {  // each chip counts the rows it lists
+  await checkMayMove(page, name);
+  for (const k of ["filing", "linked", "mine", "all"]) {  // each chip counts the rows it lists
     await page.click(`#news [data-nfilter="${k}"]`);
     await page.waitForSelector(`#news [data-nfilter="${k}"].on`, { timeout: 5_000 });
     const [chip, listed] = await page.evaluate((f) => [
@@ -204,13 +230,35 @@ async function checkFirstRunGuide(page, name) {
   const lead = await page.textContent("#guide .g-start li");
   check(/^Not a tip service/.test(lead), `${name}: the guide does not lead with the verdict ("${lead}")`);
   await page.click('#guideTabs [data-gtab="screens"]');
-  for (const screen of ["Market", "Flow", "Board", "Chart", "Alerts", "Research", "Settings"]) {
+  for (const screen of ["Market", "Events", "Flow", "Board", "Chart", "Alerts", "Research", "Settings"]) {
     check(await page.isVisible(`#guideBody dt:text-is("${screen}")`), `${name}: the guide has no "${screen}" screen`);
   }
+  await page.click('#guideTabs [data-gtab="grades"]');  // 0.16.0: the grades in plain words and rupees
+  await page.waitForSelector("#guideBody .g-grade", { timeout: 5_000 });
+  const sheet = await page.textContent("#guideBody");
+  const letters = await page.$$eval("#guideBody .g-grade > .grade", (els) => els.map((el) => el.textContent).join(""));
+  check(letters === "ABC" && /not a buy signal/.test(sheet) && /for every ₹1,000 risked/.test(sheet)
+    && /After costs/.test(sheet), `${name}: the Grades sheet does not explain the grades in rupees`);
   await page.click('#guideTabs [data-gtab="words"]');
   await page.fill("#guideFind", "vwap");
   const words = await page.textContent("#guideWords");
   check(/^VWAP/.test(words.trim()) && /average traded price/.test(words), `${name}: the guide cannot find VWAP`);
+  await page.click("#guideClose");
+  await page.waitForSelector("#guide:not([open])", { state: "attached", timeout: 5_000 });
+}
+
+// The card's grade (0.16.0) says its place in words and opens the Grades sheet at this setup: its checks and why.
+async function checkGradeChip(page, name, card) {
+  const chip = await page.$(`${card} .grade-chip`);
+  check(chip, `${name}: the card's grade is not a button that explains it`);
+  const words = (await chip.textContent()).replace(/\s+/g, " ");
+  const grade = (/Grade ([ABC]) · (top|middle|lowest) of 3/.exec(words) || [])[1];
+  check(grade, `${name}: the card's grade does not say its place ("${words}")`);
+  await chip.evaluate((el) => el.click());
+  await page.waitForSelector("#guide[open] .g-mine", { timeout: 5_000 });
+  const mine = (await page.textContent("#guide .g-mine")).replace(/\s+/g, " ");
+  check(mine.includes(`This setup: grade ${grade}`) && mine.includes(`so grade ${grade}.`)
+    && (mine.match(/passes|fails|not known yet/g) || []).length === 5, `${name}: the Grades sheet does not explain this setup ("${mine}")`);
   await page.click("#guideClose");
   await page.waitForSelector("#guide:not([open])", { state: "attached", timeout: 5_000 });
 }
@@ -329,6 +377,7 @@ async function run(browser, name, options) {
   if (await page.$(`${card} [data-k="tgt"]`)) {
     check(/2R, as tested/.test(plan), `${name}: the card's target is not labelled as the tested 2R`);
   }
+  await checkGradeChip(page, name, card);
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });

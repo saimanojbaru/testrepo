@@ -1,5 +1,6 @@
-/* The News tab (news.js): filings and headlines, each with the source's time, the app's recorded time and the gap.
-   Loaded after styles.css and phone.css, whose tokens it uses. On a computer it takes the left column, like Flow. */
+/* The Events tab (news.js): news from every source, each with the source's time, the app's recorded time, the gap,
+   and the sectors and stocks it may move. Loaded after styles.css and phone.css, whose tokens it uses. On a computer
+   it takes the left column, like Flow. */
 
 .news { overflow-y: auto; padding: 14px 16px 20px; gap: 14px; display: none; }
 @media (min-width: 901px) {
@@ -91,3 +92,56 @@ a.nw-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px
 .nw-p-v.flat { color: var(--ink-3); }
 .nw-p.quiet { color: var(--ink-3); }
 .nw-s-price { color: var(--ink-2); }
+
+/* When it came: before the open, market hours, after the close, overnight, weekend. */
+.nw-when { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--s3);
+  color: var(--ink-2); white-space: nowrap; }
+.nw-when.w-market { background: rgba(61, 139, 253, .14); color: var(--accent-ink); }
+
+/* May move: the sectors and stocks an item touches, each link with its verdict in words and the live move. */
+.nw-impact { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 6px; border-radius: var(--r2);
+  background: var(--s1); border: 1px solid var(--line); }
+.nw-ih { display: flex; align-items: baseline; gap: 8px; }
+.nw-ih b { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+.nw-live { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.nw-secs { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 2px; }
+.nw-sec { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-2);
+  color: var(--ink); }
+.nw-link + .nw-link, .nw-more { border-top: 1px solid var(--line); }
+.nw-link summary { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px 6px; padding: 7px 0;
+  cursor: pointer; list-style: none; }
+.nw-link summary::-webkit-details-marker { display: none; }
+.nw-link summary:focus-visible, .nw-more > summary:focus-visible, .nw-strip button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.nw-mark { grid-row: 1 / span 2; font-size: 12px; line-height: 1.45; text-align: center; color: var(--ink-3); }
+.nw-mark.up, .nw-vw.up { color: var(--up-ink); }
+.nw-mark.down, .nw-vw.down { color: var(--down-ink); }
+.nw-lt { font-size: 13px; line-height: 1.4; color: var(--ink); }
+.nw-lt b { font-weight: 650; }
+.nw-th { display: block; font-size: 10.5px; line-height: 1.3; color: var(--ink-3); }
+.nw-vw { color: var(--ink-2); font-weight: 600; }
+.nw-syms { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 12px; }
+.nw-sym { font-weight: 650; color: var(--ink-2); letter-spacing: .01em; white-space: nowrap; }
+.nw-sym.mine { color: var(--accent-ink); }
+.nw-sym i { font-style: normal; font-weight: 600; }
+.nw-syms small { font-size: 11px; color: var(--ink-3); }
+.nw-link p { margin: 0 0 3px 22px; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+.nw-link > small { display: block; margin: 0 0 7px 22px; font-size: 11px; color: var(--ink-3); }
+.nw-more > summary { padding: 7px 0 3px; font-size: 12px; font-weight: 600; color: var(--accent-ink); cursor: pointer; }
+.nw-reach { margin: 3px 0 2px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px;
+  color: var(--accent-ink); }
+.nw-reach b { font-weight: 700; }
+
+/* The sector strip: tap one to see only its items. */
+.nw-strip { display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0; padding-bottom: 2px; scrollbar-width: none; }
+.nw-strip::-webkit-scrollbar { display: none; }
+.nw-strip:empty { display: none; }
+.nw-strip button { flex: none; height: 32px; padding: 0 12px; border-radius: 16px; font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; }
+.nw-strip button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.nw-strip button small { margin-left: 6px; font-size: 10.5px; color: inherit; opacity: .75; }
+
+/* Sources, under their group's heading. */
+.nw-sgroups { display: flex; flex-direction: column; gap: 6px; }
+.nw-sg { margin: 8px 0 0; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--ink-3); }

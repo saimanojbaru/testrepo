@@ -213,8 +213,8 @@ class Controller:
             return self.news.message()
         n = self.settings().news
         none_ticked = self.news_mode in ("settings", "live") and n.enabled and not n.sources
-        return off_message(int(time.time()), "No source is ticked in Settings, News." if none_ticked
-                           else "News is off. Turn it on in Settings, News.")
+        return off_message(int(time.time()), "No source is ticked in Settings, Events (news)." if none_ticked
+                           else "News is off. Turn it on in Settings, Events (news).")
 
     async def stop(self) -> None:
         for task in self._tasks:
