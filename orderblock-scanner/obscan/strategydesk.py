@@ -513,10 +513,20 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
         lines.append(f"  {e['name']} ({e.get('code') or e['instrument']}): next {e['window']}, for the {e['expiry']} "
                      f"expiry. " + (e["note"] or shadow_tally_text(e)))
         lines.extend(f"    Open since {o['since']}: {o['text']}" for o in e.get("open") or [])
+    chain = msg.get("chain")
+    if chain:
+        today = chain.get("today")
+        size = f" Today's file: {size_text(today['size'])}, shared from the Signals tab." if today else ""
+        lines.append(f"\nNIFTY option-chain recorder: {chain['line']}{size}")
     lines.append(msg.get("exit_note", ""))
     lines.append("Not financial advice.")
     text = "\n".join(lines)
     return text if len(text) <= limit else text[:limit - 20].rsplit("\n", 1)[0] + "\n... (more in the app)"
+
+
+def size_text(size: int) -> str:
+    """A file's size in words: "880 KB", "24.6 MB"."""
+    return f"{size / 1e6:.1f} MB" if size >= 1e6 else f"{max(1, round(size / 1e3))} KB"
 
 
 def shadow_tally_text(e: dict[str, Any]) -> str:

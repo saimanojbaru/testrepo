@@ -58,6 +58,26 @@ export async function api(method, path, body) {
 export const errorText = (res) => res.body?.detail || `error ${res.status}`;
 
 /**
+ * A day of the NIFTY option-chain recorder: the Android share sheet in the app (the app reads the file itself: it is
+ * too big to pass as text), a download on the desktop.
+ * @param {string} name  e.g. "nifty-chain-2026-12-29.csv"
+ * @returns {"native"|"download"}
+ */
+export function shareChainFile(name) {
+  if (bridge?.shareChain) {
+    bridge.shareChain(name);
+    return "native";
+  }
+  const a = document.createElement("a");
+  a.href = `/api/chain/files/${encodeURIComponent(name)}`;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  return "download";
+}
+
+/**
  * Hand a text file to the user: the Android share sheet in the app, a download on the desktop.
  * @param {string} name  e.g. "obscan-research-trades-2026-12-14.csv"
  * @param {string} text

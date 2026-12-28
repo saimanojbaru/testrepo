@@ -16,6 +16,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const PYTHON = process.env.PYTHON || "python";
 const START_TIMEOUT_MS = 60_000;
 const WARM_TIMEOUT_MS = 45_000;
+const CHAIN_DAY = "nifty-chain-2026-12-29.csv";  // a recorded day placed in the server's folder, to share
+const CHAIN_TEXT = "time,epoch,spot\n09:05:00,1767000000,26012.35\n";
 
 function startServer() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "obscan-smoke-"));
@@ -262,7 +264,19 @@ async function checkSignals(page, name) {
     `${name}: the shadow bucket does not show its two experiments with their exact rules`);
   check(/15:15 to 15:26/.test(await page.textContent('#signals [data-k="exit"]')),
     `${name}: the Signals tab lost its MIS square-off note`);
-  check((await page.$$("#signals button")).length === 0, `${name}: the Signals tab has a button`);
+  // The option-chain recorder (0.21.0): off on the practice feed, saying why; the recorded day is listed with its
+  // Download button (Share in the phone app), the only kind of button on the tab: none can place anything.
+  const chain = await page.textContent('#signals [data-k="chain"]');
+  check(/Not recording on the practice feed/.test(chain) && /last 10 days/.test(chain)
+    && /bid_qty/.test(chain) && /Market data only/.test(chain),
+    `${name}: the recorder card does not say what it records and why it is off: ${chain}`);
+  const buttons = await page.$$eval("#signals button", (els) => els.map((el) => [el.dataset.chainShare, el.textContent]));
+  check(buttons.length === 1 && buttons[0][0] === CHAIN_DAY && buttons[0][1] === "Download",
+    `${name}: the Signals tab's buttons ${JSON.stringify(buttons)}`);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }),
+    page.click(`#signals [data-chain-share="${CHAIN_DAY}"]`)]);
+  check(download.suggestedFilename() === CHAIN_DAY && fs.readFileSync(await download.path(), "utf8") === CHAIN_TEXT,
+    `${name}: the recorded day did not download whole`);
   const overflow = await page.evaluate(() => document.querySelector("#signals").scrollWidth
     - document.querySelector("#signals").clientWidth);
   check(overflow <= 1, `${name}: the Signals tab scrolls sideways by ${overflow}px`);
@@ -548,10 +562,12 @@ async function run(browser, name, options) {
 }
 
 (async () => {
-  const { server, log } = startServer();
+  const { server, home, log } = startServer();
   let failed = false;
   try {
     await waitForServer();
+    fs.mkdirSync(path.join(home, "chain"), { recursive: true });
+    fs.writeFileSync(path.join(home, "chain", CHAIN_DAY), CHAIN_TEXT);
     const browser = await chromium.launch();
     try {
       await run(browser, "desktop", { viewport: { width: 1366, height: 860 } });

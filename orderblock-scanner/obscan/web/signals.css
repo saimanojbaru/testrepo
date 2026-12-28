@@ -98,3 +98,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sg-plain summary { transition: none; }
 }
+
+/* The option-chain recorder: one row per day on the phone, with its Share (or Download) button. */
+.sg-chain .notice { font-size: 12px; }
+.sg-chain-file { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sg-chain-file button { min-height: 44px; min-width: 88px; }

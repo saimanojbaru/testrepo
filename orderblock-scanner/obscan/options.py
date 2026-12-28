@@ -85,6 +85,8 @@ class Quote:
     oi: float = 0.0
     volume: float = 0.0
     ltt: int | None = None  # the last trade's time, epoch seconds (None: the broker did not say)
+    bid_qty: float = 0.0    # quantity at the best bid and the best ask, in units, as the broker reports them
+    ask_qty: float = 0.0
 
     @property
     def mid(self) -> float:
@@ -393,7 +395,9 @@ def _depth_quote(row: dict[str, Any]) -> Quote:
     sell = [d for d in depth.get("sell") or [] if d.get("price")]
     return Quote(float(row.get("last_price") or 0), float(buy[0]["price"]) if buy else None,
                  float(sell[0]["price"]) if sell else None, float(row.get("oi") or 0),
-                 float(row.get("volume") or 0), trade_time(row.get("last_trade_time")))
+                 float(row.get("volume") or 0), trade_time(row.get("last_trade_time")),
+                 bid_qty=float(buy[0].get("quantity") or 0) if buy else 0.0,
+                 ask_qty=float(sell[0].get("quantity") or 0) if sell else 0.0)
 
 
 def upstox_quotes(http: Http, token: str, keys: list[str]) -> dict[str, Quote]:

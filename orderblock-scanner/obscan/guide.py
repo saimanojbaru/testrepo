@@ -140,8 +140,11 @@ SCREENS = (
      "filings the app read without a gap; trades under changed settings are listed apart. The shadow bucket below "
      "it holds two NIFTY options paper experiments (the expiry-day wing ratio and the expiry-eve iron condor), "
      "kept apart and never counted with it: each card shows its exact rules, any open paper position and its own "
-     "result in rupees after costs. Paper only: the app places no order, and nothing here "
-     "changes a zone alert, a grade or the zone forward test."),
+     "result in rupees after costs. Below them, the option-chain recorder saves NIFTY's options (the current and "
+     "next weekly, the 13 strikes nearest the money) every 5 seconds from 09:05 to 15:30 into one CSV file a day on "
+     "the phone, with your broker login; Share sends a day's file, and the phone keeps the last 10 days. Paper and "
+     "market data only: the app places no order, and nothing here changes a zone alert, a grade or the zone forward "
+     "test."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
     ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "

@@ -224,22 +224,24 @@ class Got:
     legs: dict[tuple[str, float], tuple[Contract, Quote | None]]
 
 
-def fetch(desk: OptionDesk, job: Job, watched: set[str], clock: Callable[[], float]) -> Got:
-    """The quotes a job needs, asked of the broker now, never from a cache. It waits on the network, so the app runs
-    it off the event loop."""
-    expiry: int | None = None
+def legs(desk: OptionDesk, job: Job, watched: set[str], clock: Callable[[], float]) -> tuple[int | None,
+                                                                                               list[Contract]]:
+    """The contracts a job needs: an open position's legs as stored, or the wanted strikes of the current weekly (and
+    its expiry). Loading the contract list can wait on the network."""
     if job.held:
-        contracts = [Contract(h["key"], UNDERLYING, h["kind"], float(h["strike"]), int(h["expiry"]), int(h["lot"]),
-                              str(h.get("label") or "")) for h in job.held]
-    else:
-        listed = [c for c in desk.contracts(UNDERLYING, job.spot, watched) if c.expiry > clock()]
-        if not listed:
-            raise LookupError("no NIFTY option contracts are listed")
-        expiry = min(c.expiry for c in listed)
-        by = {(c.kind, c.strike): c for c in listed if c.expiry == expiry}
-        contracts = [by[w] for w in job.wanted if w in by]
-    quotes = desk.quotes(contracts, job.spot, live=True) if contracts else {}
-    return Got(int(clock()), expiry, {(c.kind, c.strike): (c, quotes.get(c.key)) for c in contracts})
+        return None, [Contract(h["key"], UNDERLYING, h["kind"], float(h["strike"]), int(h["expiry"]), int(h["lot"]),
+                               str(h.get("label") or "")) for h in job.held]
+    listed = [c for c in desk.contracts(UNDERLYING, job.spot, watched) if c.expiry > clock()]
+    if not listed:
+        raise LookupError("no NIFTY option contracts are listed")
+    expiry = min(c.expiry for c in listed)
+    by = {(c.kind, c.strike): c for c in listed if c.expiry == expiry}
+    return expiry, [by[w] for w in job.wanted if w in by]
+
+
+def got_from(at: int, expiry: int | None, contracts: list[Contract], quotes: dict[str, Quote]) -> Got:
+    """A job's quotes out of a snapshot taken at ``at`` (the option-chain recorder's, which asked for them too)."""
+    return Got(at, expiry, {(c.kind, c.strike): (c, quotes.get(c.key)) for c in contracts})
 
 
 def fresh(quote: Quote | None, moment: int) -> bool:

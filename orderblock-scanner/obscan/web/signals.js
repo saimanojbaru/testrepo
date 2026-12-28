@@ -5,7 +5,7 @@
 // Display and alerts only: no button places anything, and nothing here reaches a zone alert, a grade or the forward
 // test (tests/test_strategydesk.py).
 import { esc, fmtPx } from "./market.js";
-import { api, errorText } from "./transport.js";
+import { api, errorText, isNative, shareChainFile } from "./transport.js";
 
 const POLL_MS = 10000;          // pushes repaint at once; the poll keeps an open trade's running result fresh
 const icon = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
@@ -163,6 +163,25 @@ function shadowHtml(s) {
   return `<div class="sg-tallies">${cards}</div><small class="note">${esc(s.note)}</small>`;
 }
 
+const size = (bytes) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
+
+function chainHtml(c) {
+  if (!c) return "";
+  const warn = c.status === "error" || c.status === "off";
+  const files = (c.files || []).map((f) => `<li class="sg-chain-file"><span><small>${esc(f.day)}</small>
+    <span class="num">${size(f.size)}</span></span><button type="button" data-chain-share="${esc(f.name)}">${
+    isNative ? "Share" : "Download"}</button></li>`).join("");
+  return `<div class="sg-tally sg-chain">
+    <div class="notice ${warn ? "warn" : "info"}">${icon(warn ? "alert" : "clock")}<span>${esc(c.line)}</span></div>
+    <small>${esc(c.what)}</small>
+    ${files ? `<ul class="sg-shadow-list">${files}</ul>` : '<div class="empty small">No day recorded yet.</div>'}
+    <small class="msg" data-k="chainmsg"></small>
+    <small class="note">The phone keeps the last ${c.keep} days, about 25 MB each: share a day's file (Drive, mail)
+      to keep it. Columns: ${esc((c.columns || []).join(", "))}. Quantities are in units; times are IST; the epochs are
+      seconds.</small>
+  </div>`;
+}
+
 function historyHtml(h) {
   const net = h.net_bps == null ? `<span class="muted">${esc(h.state)}</span>`
     : `<b class="num ${tone(h.net_bps)}">${bps(h.net_bps)}</b>`;
@@ -181,6 +200,13 @@ export class SignalsView {
     host.innerHTML = SHELL;
     this.parts = {};
     host.querySelectorAll("[data-k]").forEach((el) => { this.parts[el.dataset.k] = el; });
+    host.addEventListener("click", (e) => {
+      const name = e.target.closest("[data-chain-share]")?.dataset.chainShare;
+      if (!name) return;
+      const how = shareChainFile(name);
+      const msg = host.querySelector('[data-k="chainmsg"]');
+      if (msg) msg.textContent = how === "native" ? `Sharing ${name}…` : `Downloading ${name}…`;
+    });
   }
 
   set(key, html) {
@@ -221,6 +247,7 @@ export class SignalsView {
       this.set("sub", "Off");
       this.set("status", '<div class="notice">Signals is off in Settings. Turn it on to see the two paper strategies.</div>');
       ["rules", "exit", "registered", "tally", "history", "shadow"].forEach((k) => this.set(k, ""));
+      this.set("chain", chainHtml(d.chain));  // the recorder runs with Signals off too
       return;
     }
     this.set("sub", `${esc(d.day)} · ${esc(d.phase)}`);
@@ -232,6 +259,7 @@ export class SignalsView {
     this.set("registered", esc(`${d.registered?.note || ""} Registered settings fingerprints: ${prints}.`));
     this.set("tally", d.tally.map(tallyHtml).join(""));
     this.set("shadow", shadowHtml(d.shadow));
+    this.set("chain", chainHtml(d.chain));
     this.set("history", d.history?.length ? `<ul class="sg-hist">${d.history.map(historyHtml).join("")}</ul>`
       : '<div class="empty small">No finished paper trade yet.</div>');
   }
@@ -288,6 +316,10 @@ const SHELL = `
   <div class="block">
     <div class="block-head"><h2>Shadow bucket</h2><small>NIFTY options paper experiments, never counted above</small></div>
     <div data-k="shadow"></div>
+  </div>
+  <div class="block">
+    <div class="block-head"><h2>Option-chain recorder</h2><small>NIFTY options, read-only, one CSV a day</small></div>
+    <div data-k="chain"></div>
   </div>
   <div class="block">
     <div class="block-head"><h2>Finished paper trades</h2><small>latest first</small></div>

@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
         private const val PREFS = "ui"
         private const val ASKED_BATTERY = "asked_battery"
         private const val EXPORT_DIR = "exports"
+        private const val CHAIN_DIR = "chain"  // the engine's option-chain recorder, beside settings.json
         private const val MAX_EXPORT_CHARS = 8_000_000  // a year of trades is well under 1 MB
         private val EXPORT_NAME = Regex("^[A-Za-z0-9._-]{1,80}\\.csv$")
     }
@@ -173,25 +175,57 @@ class MainActivity : ComponentActivity() {
             }
             pool.execute {
                 val uri = try {
-                    val dir = File(cacheDir, EXPORT_DIR).apply { mkdirs() }
-                    dir.listFiles()?.filter { it.name != name }?.forEach { it.delete() }  // nothing piles up
-                    val file = File(dir, name).apply { writeText(text) }
+                    val file = File(exportDir(name), name).apply { writeText(text) }
                     FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
                 } catch (e: Exception) {
                     Log.e(TAG, "export failed", e)
                     return@execute
                 }
-                main.post {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/csv"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_SUBJECT, name)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching { startActivity(Intent.createChooser(send, name)) }
-                }
+                main.post { sendCsv(uri, name) }
             }
         }
+
+        /**
+         * A day of the NIFTY option-chain recorder to the share sheet. Too big to pass as text, so the file is read
+         * here: copied to the cache, whole lines only, while the engine keeps appending to today's.
+         */
+        @JavascriptInterface
+        fun shareChain(name: String) {
+            if (!Exports.CHAIN_NAME.matches(name)) {
+                Log.w(TAG, "chain share refused: not a recorder file name")
+                return
+            }
+            pool.execute {
+                val uri = try {
+                    val source = File(File(filesDir, CHAIN_DIR), name)
+                    if (!source.isFile) return@execute
+                    val file = File(exportDir(name), name)
+                    Exports.copyWholeLines(source, file)
+                    FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
+                } catch (e: Exception) {
+                    Log.e(TAG, "chain share failed", e)
+                    return@execute
+                }
+                main.post { sendCsv(uri, name) }
+            }
+        }
+    }
+
+    /** The cache's exports folder, emptied of every other file first: nothing piles up. */
+    private fun exportDir(keep: String): File {
+        val dir = File(cacheDir, EXPORT_DIR).apply { mkdirs() }
+        dir.listFiles()?.filter { it.name != keep }?.forEach { it.delete() }
+        return dir
+    }
+
+    private fun sendCsv(uri: Uri, name: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(Intent.createChooser(send, name)) }
     }
 
     /** Settings, App updates (window.ObscanUpdater): [Updater] does the work and reports through __obscanUpdate. */

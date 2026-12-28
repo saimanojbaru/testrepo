@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
 
@@ -26,8 +27,9 @@ from obscan.shadow import (
     Job,
     ShadowBook,
     ShadowRun,
-    fetch,
+    got_from,
     hour_of,
+    legs,
     next_window,
     read_shadow,
     result,
@@ -35,6 +37,14 @@ from obscan.shadow import (
 )
 from obscan.strategydesk import TRADES_FILE, Context, StrategyDesk, sample_message, strategies_text
 from obscan.timeutil import day_start_utc
+
+
+def fetch(desk: OptionDesk, job: Job, watched: set[str], clock: Callable[[], float]) -> shadow.Got:
+    """A job's quotes asked of the broker on their own, as the app's option snapshot asks for them (with the recorder's
+    contracts besides): the legs, one live request, the quotes taken out."""
+    expiry, contracts = legs(desk, job, watched, clock)
+    quotes = desk.quotes(contracts, job.spot, live=True) if contracts else {}
+    return got_from(int(clock()), expiry, contracts, quotes)
 
 
 def day_of(y: int, m: int, d: int) -> int:
@@ -447,7 +457,9 @@ def test_telegram_shows_each_experiments_tally_and_open_position() -> None:
 
 def test_the_controller_runs_the_shadow_bucket_off_the_loop_and_never_in_practice() -> None:
     controller = Controller()
-    assert asyncio.run(controller.shadow_step()) is False  # no runtime yet
+    assert asyncio.run(controller.option_step()) is False  # no runtime yet
+    controller._strategy_prefs = replace(controller._strategy_prefs, enabled=True)
+    controller.strategies.load(at(9, 0, EVE))  # as start() does when Signals is on
     desk = Desk(EXP)
     condor_book(desk)
     prices = PriceBook()
@@ -461,13 +473,13 @@ def test_the_controller_runs_the_shadow_bucket_off_the_loop_and_never_in_practic
     sent: list[dict] = []
     controller.hub.broadcast = sent.append  # type: ignore[method-assign]
     controller.strategies_message = lambda: {"type": "strategies"}  # type: ignore[method-assign]
-    assert asyncio.run(controller.shadow_step()) is True
+    assert asyncio.run(controller.option_step()) is True
     assert controller.strategies.shadow_run.positions[0]["decision"]["k"] == 26000.0
     assert sent == [{"type": "strategies"}]
-    assert asyncio.run(controller.shadow_step()) is False  # nothing more due until the t+60 look
+    assert asyncio.run(controller.option_step()) is False  # nothing more due until the t+60 look
     rt.practice = True  # type: ignore[attr-defined]
     now[0] += 60
-    assert asyncio.run(controller.shadow_step()) is False  # practice prices are made up: never traded on
+    assert asyncio.run(controller.option_step()) is False  # practice prices are made up: never traded on
 
 
 def test_a_job_for_known_legs_asks_for_exactly_them() -> None:

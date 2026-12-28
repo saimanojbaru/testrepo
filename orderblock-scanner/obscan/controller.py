@@ -20,6 +20,8 @@ from typing import Any
 
 from .calendar import corporate_actions, parse_events
 from .chain import chain_view
+from .chainrec import ChainRecorder, Snapshot
+from .chainrec import take as chain_take
 from .config import ORDERS_SHUT_MIN, ScannerConfig
 from .costs import after_costs
 from .drivers import PriceBook
@@ -56,7 +58,8 @@ from .settings import (
     public_view,
 )
 from .shadow import UNDERLYING as SHADOW_INDEX
-from .shadow import fetch as shadow_fetch
+from .shadow import Got, Job, got_from
+from .shadow import legs as shadow_legs
 from .stocknames import FNO_NAMES
 from .strategies import BookQuotes, Filing, Filings, prev_session_close
 from .strategydesk import TRADE_VALUE, Context, StrategyDesk, paper_cost_bps
@@ -70,7 +73,7 @@ ALERTS_LIMIT = 300
 NEWS_MODES = ("settings", "live", "sample", "off")  # settings: live when Settings > News is on
 TRACK_KEYS_MAX = 60  # rows one tracker refresh may name (a screen names the rows it shows)
 STRATEGY_STEP_SEC = 1.0   # the paper strategies look at the prices about once a second
-SHADOW_STEP_SEC = 1.0     # and the shadow bucket's options experiments, on a loop of their own
+OPTION_STEP_SEC = 1.0     # NIFTY option snapshots: the chain recorder's and the shadow bucket's, on a loop of their own
 FILINGS_EVERY_SEC = 15    # the night's filings are read from the news record at most this often
 
 
@@ -150,6 +153,8 @@ class Controller:
         self.strategies = StrategyDesk(store.path.parent / "strategies" if store is not None else None,
                                        self._strategy_cost, universe=FNO_NAMES)
         self._strategy_prefs = StrategySettings()
+        # The NIFTY option-chain recorder: one CSV a day beside the settings, shared from the Signals tab.
+        self.chain = ChainRecorder(store.path.parent / "chain" if store is not None else None)
         self._nse_ticked = False
         self._filings_cache: tuple[int, int, Filings] | None = None
 
@@ -225,7 +230,7 @@ class Controller:
             if not self.strategies.loaded:
                 self.strategies.load(int(time.time()))
             self._tasks.append(asyncio.create_task(self._strategy_loop()))
-            self._tasks.append(asyncio.create_task(self._shadow_loop()))
+        self._tasks.append(asyncio.create_task(self._option_loop()))  # the recorder runs with Signals off too
         self.hub.broadcast(self.hello())
 
     def _news_desk(self, settings: Settings) -> NewsDesk | None:
@@ -286,34 +291,57 @@ class Controller:
         self.hub.broadcast({**self.strategies_message(), "alerts_sent": alerts})
         return alerts
 
-    async def _shadow_loop(self) -> None:
+    async def _option_loop(self) -> None:
         while True:
-            await asyncio.sleep(SHADOW_STEP_SEC)
+            await asyncio.sleep(OPTION_STEP_SEC)
             try:
-                await self.shadow_step()
-            except Exception:  # the shadow bucket must never stop the scanner or the registered test
-                log.exception("shadow step failed")
+                await self.option_step()
+            except Exception:  # the recorder and the shadow bucket must never stop the scanner or the registered test
+                log.exception("option step failed")
 
-    async def shadow_step(self) -> bool:
-        """The shadow bucket's two NIFTY options experiments (paper only): the quotes due now, asked of the broker
-        off the event loop, then taken in. Returns whether anything changed. Never in practice: its prices are made
-        up."""
+    async def option_step(self) -> bool:
+        """NIFTY option snapshots, read-only: the chain recorder's every five seconds and the shadow bucket's quotes
+        when its experiments (paper only) need them, in one broker request off the event loop. The recorder writes
+        every snapshot, so its file holds the quotes the shadow fills used. Returns whether the shadow bucket
+        changed. Never in practice: its prices are made up."""
         rt = self.runtime
-        if rt is None or rt.error is not None or rt.practice or rt.options is None:
+        if rt is None or self._chain_blocked(rt) is not None:
             return False
-        run, prices = self.strategies.shadow_run, rt.prices
-        job = run.due(rt.exchange_now(), lambda ts: prices.at(SHADOW_INDEX, ts, stale_min=0))
-        if job is None:
+        assert rt.options is not None
+        now, prices = rt.exchange_now(), rt.prices
+        run = self.strategies.shadow_run
+        job = (run.due(now, lambda ts: prices.at(SHADOW_INDEX, ts, stale_min=0))
+               if self._strategy_prefs.enabled and self.strategies.loaded else None)
+        record = self.chain.claim(now, with_quotes=job is not None and job.kind != "warm")
+        if job is None and not record:
             return False
-        watched = set(rt.scanner.symbols)
+        spot = prices.at(SHADOW_INDEX, now, stale_min=1) or prices.last.get(SHADOW_INDEX) or prices.prev.get(
+            SHADOW_INDEX)
         try:
-            got = await asyncio.to_thread(shadow_fetch, rt.options, job, watched, rt.exchange_now)
+            got: Got | Exception | None = await asyncio.to_thread(
+                _option_moment, rt.options, job, spot, record, set(rt.scanner.symbols), rt.exchange_now, self.chain)
         except Exception as exc:  # the network, the login, a contract list that would not load
             got = exc
+            if record:
+                self.chain.failed(rt.exchange_now(), exc)
+        if job is None or got is None:
+            return False
         changed = run.done(job, got, rt.exchange_now())
         if changed:
             self.hub.broadcast(self.strategies_message())
         return changed
+
+    def _chain_blocked(self, rt: Runtime | None) -> str | None:
+        """Why no option snapshot can be taken now, in words; None when it can."""
+        if rt is None:
+            return "Not recording: the scanner is not running."
+        if rt.practice:
+            return "Not recording on the practice feed: its prices are made up."
+        if rt.error is not None:
+            return "Not recording: the feed is not running. Log in to your broker (Settings) to record."
+        if rt.options is None:
+            return "Not recording: this feed has no option quotes."
+        return None
 
     def _deliver_strategy(self, alert: dict[str, Any]) -> None:
         """To the phone and Telegram, beside the zone alerts' router: its caps and windows are for zone alerts."""
@@ -375,7 +403,8 @@ class Controller:
                       trade_value=TRADE_VALUE,
                       instrument="futures" if rt is not None and rt.instrument == "futures" else "cash",
                       universe=len(quotes.stocks()) if quotes is not None else 0, alerts=prefs.alerts)
-        return {**self.strategies.message(now, quotes, ctx), "enabled": prefs.enabled}
+        return {**self.strategies.message(now, quotes, ctx), "enabled": prefs.enabled,
+                "chain": self.chain.view(now, self._chain_blocked(rt))}
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -438,6 +467,9 @@ class Controller:
             return self.news_message()
         if route == "/api/strategies":  # the Signals tab: shown with or without a broker
             return self.strategies_message()
+        if route == "/api/chain":  # the option-chain recorder's days on the phone
+            rt = self.runtime
+            return self.chain.view(rt.exchange_now() if rt is not None else int(time.time()), self._chain_blocked(rt))
         if route == "/api/news/track":  # the live tracker's numbers, refreshed every few seconds by the Events tab
             return self.news.track_message(_keys(query)) if self.news is not None else {
                 "type": "news_track", "mode": "off", "now": int(time.time()), "feed": "none", "opens": None,
@@ -629,6 +661,20 @@ def settings_view(settings: Settings) -> dict[str, Any]:
     n = settings.notify
     return {**public_view(settings, time.time()), "profile_choices": describe(n.instrument, n.risk_per_trade),
             "registered": REGISTERED}
+
+
+def _option_moment(desk: OptionDesk, job: Job | None, spot: float | None, record: bool, watched: set[str],
+                   clock: Callable[[], float], recorder: ChainRecorder) -> Got | None:
+    """One snapshot for both: the shadow job's legs and, when ``record``, the recorder's band, asked of the broker in
+    one request; the recorder writes it all and the job's quotes come out of it. Runs off the event loop."""
+    expiry, wanted = shadow_legs(desk, job, watched, clock) if job is not None else (None, [])
+    snap: Snapshot = chain_take(desk, spot or (job.spot if job is not None else None), wanted, record, watched, clock)
+    if record:
+        try:
+            recorder.write(snap)
+        except OSError as exc:  # a full disk must not cost the shadow bucket its fills
+            recorder.failed(snap.at, exc)
+    return got_from(snap.at, expiry, wanted, snap.quotes) if job is not None else None
 
 
 def _desk(settings: Settings, feed_name: str, http: Http, practice_clock: Callable[[], float]) -> OptionDesk:

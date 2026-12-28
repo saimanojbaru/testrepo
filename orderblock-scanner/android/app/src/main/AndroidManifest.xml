@@ -43,7 +43,8 @@
             android:name=".UpdateReceiver"
             android:exported="false" />
 
-        <!-- Research exports only (res/xml/exports.xml): not exported; each share grants one read. -->
+        <!-- CSV shares only (res/xml/exports.xml): research exports and the option-chain recorder's days, copied
+             to the cache; not exported; each share grants one read. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.exports"

@@ -123,3 +123,21 @@ def test_runtime_reports_feed_errors():
     asyncio.run(runtime.run())
     assert runtime.status == "error" and "boom" in runtime.error
     assert runtime.meta()["error"] == runtime.error
+
+
+def test_a_recorded_day_downloads_by_its_exact_name_only(tmp_path):
+    from obscan.settings import SettingsStore
+
+    chain = tmp_path / "chain"
+    chain.mkdir()
+    (chain / "nifty-chain-2026-12-29.csv").write_text("time,epoch\n09:05:00,1\n", encoding="utf-8")
+    (tmp_path / "secret.csv").write_text("never", encoding="utf-8")
+    app = create_app(store=SettingsStore(tmp_path / "settings.json"))
+    with TestClient(app) as client:
+        res = client.get("/api/chain/files/nifty-chain-2026-12-29.csv")
+        assert res.status_code == 200 and res.text == "time,epoch\n09:05:00,1\n"
+        assert res.headers["content-type"].startswith("text/csv")
+        assert 'filename="nifty-chain-2026-12-29.csv"' in res.headers["content-disposition"]
+        for bad in ("nifty-chain-2026-12-30.csv", "..%2Fsecret.csv", "settings.json", "%2E%2E%2Fsecret.csv"):
+            assert client.get(f"/api/chain/files/{bad}").status_code == 404, bad
+        assert client.get("/api/chain").json()["files"][0]["name"] == "nifty-chain-2026-12-29.csv"

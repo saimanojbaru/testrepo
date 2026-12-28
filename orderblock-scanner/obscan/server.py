@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import ScannerConfig
@@ -91,6 +91,14 @@ def create_app(
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
+
+    @app.get("/api/chain/files/{name}", response_model=None)
+    async def chain_file(name: str) -> Response:
+        """A day of the option-chain recorder, as a download (the phone shares it through the share sheet)."""
+        path = controller.chain.path(name)
+        if path is None:
+            return JSONResponse({"detail": "no such file"}, status_code=404)
+        return FileResponse(path, media_type="text/csv", filename=name)
 
     @app.get("/api/{rest:path}")
     async def api_get(request: Request) -> JSONResponse:
