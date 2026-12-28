@@ -2,10 +2,13 @@
 nearest the money (50-point steps), every five seconds from 09:05 to 15:30 IST on trading days, to one CSV a day
 beside the settings (chain/nifty-chain-YYYY-MM-DD.csv).
 
-Each snapshot is one full-quote request for all its contracts at once, with NIFTY itself, asked of the broker the app
-is logged in with. It is market data only and places no orders. The shadow bucket's fills come from the same
-snapshots (the controller adds their legs to the request, and they are written too), so the file holds every quote
-those fills were priced at. The phone keeps the newest ``KEEP_FILES`` days; the Signals tab shares a day's file."""
+Each snapshot asks for all its contracts at once, with NIFTY itself, of the broker the app is logged in with: from
+the option stream while it is live (0.24.0: 09:15-15:10, on a connection of its own, ``feeds/optionstream.py``) and
+in one full-quote request otherwise, contract by contract; the ``source`` column says which (a day's file begun by an
+older version keeps its columns). It is market data only and places no orders. The shadow bucket's fills come from
+the same snapshots (the controller adds their legs to the request, and they are written too), so the file holds every
+quote those fills were priced at. The phone keeps the newest ``KEEP_FILES`` days; the Signals tab shares a day's
+file."""
 
 from __future__ import annotations
 
@@ -38,12 +41,14 @@ KEEP_FILES = 10             # days kept on the phone, newest first: about 25 MB 
 FOLDER = "chain"
 NAME = re.compile(r"^nifty-chain-(\d{4}-\d{2}-\d{2})\.csv$")
 COLUMNS = ("time", "epoch", "spot", "expiry", "strike", "type", "ltp", "bid", "bid_qty", "ask", "ask_qty", "oi",
-           "volume", "last_trade_epoch")
+           "volume", "last_trade_epoch", "source")
+OLD_COLUMNS = COLUMNS[:-1]  # 0.21 to 0.23: no source column (every price was a request's)
 HEADER = ",".join(COLUMNS) + "\n"
 EPOCH_DAY = date(1970, 1, 1)
 WHAT = (f"NIFTY options, current and next weekly, the {2 * SIDE_STRIKES + 1} strikes nearest the money "
         f"({STRIKE_STEP}-point steps), every {EVERY_SEC} s from 09:05 to 15:30: last price, bid and ask with their "
-        "quantities, OI, volume and last trade time, plus NIFTY. One CSV a day. Market data only: no orders.")
+        "quantities, OI, volume and last trade time, plus NIFTY, and where each price came from (stream or "
+        "request). One CSV a day. Market data only: no orders.")
 
 
 @dataclass
@@ -92,8 +97,9 @@ def take(desk: OptionDesk, spot: float | None, extra: Sequence[Contract], record
                     list(contracts.values()), quotes)
 
 
-def lines(snap: Snapshot) -> list[str]:
-    """A snapshot as CSV rows, one per contract the broker priced, in ``COLUMNS`` order."""
+def lines(snap: Snapshot, source: bool = True) -> list[str]:
+    """A snapshot as CSV rows, one per contract the broker priced, in ``COLUMNS`` order (``OLD_COLUMNS`` without
+    ``source``: a day's file begun without the column)."""
     when, spot = hms(snap.at), _num(snap.spot)
     out = []
     for c in snap.contracts:
@@ -102,7 +108,7 @@ def lines(snap: Snapshot) -> list[str]:
             continue
         out.append(",".join((when, str(snap.at), spot, day_text(ist_day(c.expiry)), _num(c.strike), c.kind,
                              _num(q.ltp), _num(q.bid), _num(q.bid_qty), _num(q.ask), _num(q.ask_qty), _num(q.oi),
-                             _num(q.volume), str(q.ltt) if q.ltt else "")) + "\n")
+                             _num(q.volume), str(q.ltt) if q.ltt else "", *((q.src,) if source else ()))) + "\n")
     return out
 
 
@@ -118,6 +124,7 @@ class ChainRecorder:
         self._day = -1
         self.error: tuple[int, str] | None = None
         self.fails = 0                  # failed snapshots in a row
+        self._layout: tuple[Path, bool] | None = None  # a day's file and whether it has the source column
 
     @staticmethod
     def in_window(now: int) -> bool:
@@ -144,24 +151,37 @@ class ChainRecorder:
         ``KEEP_FILES`` go. Returns the rows written."""
         if self.folder is None:
             return 0
-        rows = lines(snap)
+        day = ist_day(snap.at)
+        path = self.folder / file_name(day)
+        new = not path.is_file() or path.stat().st_size == 0
+        rows = lines(snap, source=new or self._has_source(path))
         if not rows:
             self.error = (snap.at, "no NIFTY price to pick the strikes from" if snap.spot is None
                           else "the broker sent no quotes for the NIFTY options")
             return 0
-        day = ist_day(snap.at)
-        path = self.folder / file_name(day)
         self.folder.mkdir(parents=True, exist_ok=True)
-        new = not path.is_file() or path.stat().st_size == 0
         with path.open("a", encoding="utf-8", newline="") as fh:
             fh.write((HEADER if new else "") + "".join(rows))
         if new:
+            self._layout = (path, True)
             self._prune()
         if day != self._day:
             self._day, self.snapshots = day, 0
         self.snapshots += 1
         self.last_at, self.last_rows, self.error, self.fails = snap.at, len(rows), None, 0
         return len(rows)
+
+    def _has_source(self, path: Path) -> bool:
+        """Whether a day's file has the source column: read from its header once, so a file begun by 0.23 keeps
+        its 14 columns to the end of the day."""
+        if self._layout is None or self._layout[0] != path:
+            try:
+                with path.open(encoding="utf-8") as fh:
+                    head = fh.readline().strip()
+            except OSError:
+                head = ",".join(COLUMNS)
+            self._layout = (path, head.split(",") != list(OLD_COLUMNS))
+        return self._layout[1]
 
     def failed(self, now: int, exc: BaseException) -> None:
         self.error = (now, (str(exc) or type(exc).__name__)[:160])

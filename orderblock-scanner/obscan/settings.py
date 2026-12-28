@@ -89,6 +89,7 @@ class StrategySettings:
     enabled: bool = True
     alerts: bool = True           # buzz the phone and Telegram: a new idea loudly, the rest quietly
     fno: bool = True              # price every F&O stock for them (quotes only, no history, no zone alerts)
+    stream: bool = True           # NIFTY option prices on a connection of their own, 09:15-15:10 (feeds/optionstream)
 
 
 NOTIFY_LEVELS = ("low", "medium", "high", "critical")
@@ -213,7 +214,7 @@ def from_dict(data: dict[str, Any]) -> Settings:
             news["sources"] = NEWS_SOURCES
     base["news"] = NewsSettings(**news)
     strat = _known(StrategySettings, data.get("strategies"))
-    for key in ("enabled", "alerts", "fno"):
+    for key in ("enabled", "alerts", "fno", "stream"):
         if key in strat:
             strat[key] = _flag(strat[key])
     base["strategies"] = StrategySettings(**strat)
@@ -290,7 +291,7 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
             "events": list(settings.events),
             "news": {"enabled": settings.news.enabled, "sources": list(settings.news.sources)},
             "strategies": {"enabled": settings.strategies.enabled, "alerts": settings.strategies.alerts,
-                           "fno": settings.strategies.fno}}
+                           "fno": settings.strategies.fno, "stream": settings.strategies.stream}}
 
 
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:

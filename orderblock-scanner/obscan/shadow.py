@@ -9,9 +9,11 @@ Bars are 1-minute bars named by their start, as the brokers' candles are: the 15
 wing's 12:00 bar at 12:01:00 (the backtest's 1-minute candles). A decision is made at its bar's close. Its t+0 fill
 is the quote asked for at that moment, the next minute's open: a faster fill than the backtest's. t+60s, about the
 next minute's close, is the backtest-equivalent fill, as the backtest fills at the close of the next 1-minute candle;
-exits are looked at the same two ways. NIFTY's closes come from the live feed. The option prices come from the
-broker's full-quote request (last price, bid, ask and the last trade's time) at each decision, fill and exit, not
-from the stream: it is asked off the event loop, so a slow answer cannot hold up the feed. Costs use the option STT
+exits are looked at the same two ways. NIFTY's closes come from the live feed. The option prices (last price, bid,
+ask and the last trade's time) at each decision, fill and exit are the quote at that moment: from the option stream
+while it is live (0.24.0: 09:15-15:10 on a connection of its own, so the condor's 15:20 moments and the wing's late
+exits are always requests), else the broker's full-quote request; each kept quote's ``src`` says which. Either is
+read off the event loop, so a slow answer cannot hold up the feed. Costs use the option STT
 in force from 1 April 2026 (``obscan.costs.RATES_FROM_APR_2026``).
 
 Finished trades, and eligible days that traded nothing (skipped, with the reason, or missed while the app was not
@@ -269,7 +271,8 @@ def fresh(quote: Quote | None, moment: int) -> bool:
 def snap(at: int, quote: Quote | None) -> dict[str, Any] | None:
     if quote is None:
         return None
-    return {"ts": at, "last": quote.ltp or None, "bid": quote.bid, "ask": quote.ask, "ltt": quote.ltt}
+    return {"ts": at, "last": quote.ltp or None, "bid": quote.bid, "ask": quote.ask, "ltt": quote.ltt,
+            "src": quote.src}
 
 
 def result(legs: list[dict[str, Any]], qty: int, when: str) -> dict[str, float | None]:

@@ -220,6 +220,14 @@ function shadowHtml(s) {
 
 const size = (bytes) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
 
+/** Where the recorder's option prices come from: the option stream while it is live, else one request a snapshot. */
+function streamHtml(s) {
+  if (!s) return "";
+  const counted = s.streamed + s.requested
+    ? ` Today: ${s.streamed} prices streamed, ${s.requested} asked for.` : "";
+  return `<small class="sg-stream" data-stream="${esc(s.state)}">${esc(s.line + counted)}</small>`;
+}
+
 function chainHtml(c) {
   if (!c) return "";
   const warn = c.status === "error" || c.status === "off";
@@ -228,6 +236,7 @@ function chainHtml(c) {
     isNative ? "Share" : "Download"}</button></li>`).join("");
   return `<div class="sg-tally sg-chain">
     <div class="notice ${warn ? "warn" : "info"}">${icon(warn ? "alert" : "clock")}<span>${esc(c.line)}</span></div>
+    ${streamHtml(c.stream)}
     <small>${esc(c.what)}</small>
     ${files ? `<ul class="sg-shadow-list">${files}</ul>` : '<div class="empty small">No day recorded yet.</div>'}
     <small class="msg" data-k="chainmsg"></small>

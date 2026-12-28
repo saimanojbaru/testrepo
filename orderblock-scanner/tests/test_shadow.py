@@ -264,7 +264,7 @@ def test_the_condor_enters_at_1520_and_closes_the_minute_after_nifty_leaves_the_
         ("CE", 26100.0, -1), ("PE", 25900.0, -1), ("CE", 26500.0, 1), ("PE", 25500.0, 1)]
     leg = pos["legs"][0]
     assert leg["in"]["t0"] == {"ts": at(15, 20, EVE), "last": 25.0, "bid": 24.8, "ask": 25.2,
-                               "ltt": at(15, 20, EVE) - 10}
+                               "ltt": at(15, 20, EVE) - 10, "src": "request"}  # 15:20: after the stream's 15:10
     assert leg["in"]["t60"]["ts"] == at(15, 21, EVE) and leg["expiry"] == day_start_utc(EXP) + 930 * 60
     assert desk.asked[0][:2] == ["NIFTY 26000 CE", "NIFTY 26000 PE"] and len(desk.asked) == 2  # entry, t+60
     view = run.view(at(15, 25, EVE))["experiments"][1]

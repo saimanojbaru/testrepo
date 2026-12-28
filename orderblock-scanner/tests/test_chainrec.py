@@ -128,7 +128,7 @@ def test_a_snapshot_is_one_request_with_nifty_and_becomes_one_row_per_priced_con
     assert row == {"time": "09:15:05", "epoch": str(desk.now), "spot": "26012.35", "expiry": "2026-12-29",
                    "strike": "25700", "type": "CE", "ltp": "352.35", "bid": "352.25", "bid_qty": "650",
                    "ask": "352.45", "ask_qty": "975", "oi": "1250000", "volume": "6500000",
-                   "last_trade_epoch": str(desk.now - 2)}
+                   "last_trade_epoch": str(desk.now - 2), "source": "request"}
     desk.unpriced = {f"NIFTY 26000 PE {TUE}"}  # a contract the broker did not price is left out, not made up
     assert rec.write(take(desk, 26_010.0, [], True, set(), lambda: desk.now + 5)) == 51
     assert len(rows_of(path)) == 103 and path.read_text(encoding="utf-8").count("time,epoch") == 1
@@ -196,7 +196,8 @@ def test_after_three_failures_in_a_row_it_tries_every_30_seconds(tmp_path: Path)
 def test_numbers_read_short_and_missing_ones_stay_empty() -> None:
     contract = Contract("k", "NIFTY", "PE", 26_000.0, close_of(TUE), 65, "x")
     snap = Snapshot(at(12, 0, TUE), 26_000.0, [contract], {"k": Quote(0.05, None, 0.1, ltt=None)})
-    assert lines(snap) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,\n"]
+    assert lines(snap) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,,request\n"]
+    assert lines(snap, source=False) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,\n"]
     assert chainrec._num(112.4) == "112.4" and chainrec._num(112.45) == "112.45" and chainrec._num(None) == ""
 
 

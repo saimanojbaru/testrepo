@@ -378,7 +378,7 @@ def test_settings_read_clean_and_drop_the_old_extra_stocks() -> None:
     assert from_dict({}).strategies == StrategySettings()
     updated = apply_update(Settings(), {"strategies": {"alerts": False, "extra": "GRSE"}})
     assert updated.strategies == StrategySettings(alerts=False)
-    assert public_view(updated, 0)["strategies"] == {"enabled": True, "alerts": False, "fno": True}
+    assert public_view(updated, 0)["strategies"] == {"enabled": True, "alerts": False, "fno": True, "stream": True}
 
 
 def test_the_feed_also_prices_the_fno_list_when_on_and_the_rules_read_only_it() -> None:

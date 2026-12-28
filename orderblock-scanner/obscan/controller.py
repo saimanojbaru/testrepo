@@ -28,6 +28,7 @@ from .drivers import PriceBook
 from .evidence import GRADE_EDGE_R, evidence_payload
 from .factors import inventory_payload
 from .feeds.base import Feed
+from .feeds.optionstream import Link, OptionStream, link_for
 from .guide import guide_payload, with_plain
 from .index_members import FITTED
 from .indices import canonical_index
@@ -74,6 +75,7 @@ NEWS_MODES = ("settings", "live", "sample", "off")  # settings: live when Settin
 TRACK_KEYS_MAX = 60  # rows one tracker refresh may name (a screen names the rows it shows)
 STRATEGY_STEP_SEC = 1.0   # the paper strategies look at the prices about once a second
 OPTION_STEP_SEC = 1.0     # NIFTY option snapshots: the chain recorder's and the shadow bucket's, on a loop of their own
+STREAM_STEP_SEC = 0.5     # the option stream's check: it closes within this of the stock feed dropping
 FILINGS_EVERY_SEC = 15    # the night's filings are read from the news record at most this often
 
 
@@ -117,6 +119,7 @@ class Controller:
         alert_score: int | None = None,
         http: Http | None = None,
         news_mode: str = "off",
+        stream_factory: Callable[[Link], OptionStream] = OptionStream,
     ) -> None:
         if news_mode not in NEWS_MODES:
             raise ValueError(f"news mode must be one of {NEWS_MODES}")
@@ -155,6 +158,11 @@ class Controller:
         self._strategy_prefs = StrategySettings()
         # The NIFTY option-chain recorder: one CSV a day beside the settings, shared from the Signals tab.
         self.chain = ChainRecorder(store.path.parent / "chain" if store is not None else None)
+        # NIFTY option prices on a connection of their own, for the recorder and the shadow bucket: one per login,
+        # kept across restarts, so a Settings save neither forgets the day's connections nor a stop for the day.
+        self._stream_factory = stream_factory
+        self._stream_kept: tuple[tuple[str, str, str], OptionStream] | None = None
+        self.stream: OptionStream | None = None  # this runtime's (None: a practice feed, or no login)
         self._nse_ticked = False
         self._filings_cache: tuple[int, int, Filings] | None = None
 
@@ -181,6 +189,8 @@ class Controller:
         runtime.trade_index = self.trade_index
         n = settings.notify
         runtime.options = _desk(settings, feed.name, self.http, runtime.exchange_now)
+        self.stream = self._option_stream(settings, feed.name) if error is None else None
+        runtime.options.stream = self.stream if settings.strategies.stream else None  # off: every ask is a request
         runtime.risk_per_trade = n.risk_per_trade
         runtime.max_spread_pct = n.max_spread_pct
         runtime.set_instrument(n.instrument, n.trade_value)
@@ -231,6 +241,8 @@ class Controller:
                 self.strategies.load(int(time.time()))
             self._tasks.append(asyncio.create_task(self._strategy_loop()))
         self._tasks.append(asyncio.create_task(self._option_loop()))  # the recorder runs with Signals off too
+        if self.stream is not None:
+            self._tasks.append(asyncio.create_task(self._stream_loop()))
         self.hub.broadcast(self.hello())
 
     def _news_desk(self, settings: Settings) -> NewsDesk | None:
@@ -332,6 +344,40 @@ class Controller:
             self.hub.broadcast(self.strategies_message())
         return changed
 
+    def _option_stream(self, settings: Settings, feed_name: str) -> OptionStream | None:
+        """The option stream for the broker the feed uses (None for the practice feeds and without a login): the one
+        kept for the same login, else a new one."""
+        if feed_name not in ("upstox", "kite"):
+            return None
+        auth = settings.auth(feed_name)
+        link = link_for(feed_name, auth.api_key, auth.access_token, self._token_of)
+        if link is None:
+            return None
+        login = (feed_name, auth.api_key, auth.access_token)
+        if self._stream_kept is None or self._stream_kept[0] != login:
+            self._stream_kept = (login, self._stream_factory(link))
+        return self._stream_kept[1]
+
+    def _token_of(self, key: str) -> int | None:
+        """A Kite contract's instrument token, from the day's contract list of the desk running now."""
+        desk = self.runtime.options if self.runtime is not None else None
+        return desk.token_of(key) if desk is not None else None
+
+    async def _stream_loop(self) -> None:
+        while True:
+            await asyncio.sleep(STREAM_STEP_SEC)
+            try:
+                self.stream_step()
+            except Exception:  # the stream must never stop the scanner: the next check tries again
+                log.exception("option stream step failed")
+
+    def stream_step(self) -> None:
+        """Starts the option stream when it may run and closes it when it may not (``OptionStream.step``)."""
+        rt, stream = self.runtime, self.stream
+        if rt is None or stream is None:
+            return
+        stream.step(getattr(rt.feed, "connected", None), self._strategy_prefs.stream)
+
     def _chain_blocked(self, rt: Runtime | None) -> str | None:
         """Why no option snapshot can be taken now, in words; None when it can."""
         if rt is None:
@@ -404,12 +450,17 @@ class Controller:
                       trade_value=TRADE_VALUE,
                       instrument="futures" if rt is not None and rt.instrument == "futures" else "cash",
                       universe=len(quotes.stocks()) if quotes is not None else 0, alerts=prefs.alerts)
-        return {**self.strategies.message(now, quotes, ctx), "enabled": prefs.enabled,
-                "chain": self.chain.view(now, self._chain_blocked(rt))}
+        chain = self.chain.view(now, self._chain_blocked(rt))
+        if self.stream is not None:
+            chain["stream"] = self.stream.view()  # where the recorder's and the shadow fills' prices come from
+        return {**self.strategies.message(now, quotes, ctx), "enabled": prefs.enabled, "chain": chain}
 
     async def stop(self) -> None:
         for task in self._tasks:
             task.cancel()
+        if self.stream is not None:  # first, so the stock feed's next connection never meets this one
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(self.stream.halt)
         if self.runtime is not None:
             with contextlib.suppress(Exception):
                 await self.runtime.feed.close()

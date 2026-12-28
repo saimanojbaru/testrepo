@@ -21,7 +21,9 @@ expiring options tend to pin), because gamma there is extreme.
 These are estimates from one moment, not quotes for execution: volatility is held fixed, the
 path to the stop or target is ignored, dividends are ignored and the rate is a constant. The
 replay of every grade-A alert along its real path (README, "Options") is the measured check.
-Contract lists come from the broker's instrument master; quotes from its REST API.
+Contract lists come from the broker's instrument master; quotes from its REST API (the option-chain recorder's
+and the shadow bucket's live asks can also come from the option stream, ``feeds/optionstream.py``, while it is
+live; a plan's quotes never do).
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .costs import charges as _charges
 from .evidence import GRADE_EDGE_R
@@ -87,6 +89,7 @@ class Quote:
     ltt: int | None = None  # the last trade's time, epoch seconds (None: the broker did not say)
     bid_qty: float = 0.0    # quantity at the best bid and the best ask, in units, as the broker reports them
     ask_qty: float = 0.0
+    src: str = "request"    # where it came from: "request" (a quote request) or "stream" (the option stream)
 
     @property
     def mid(self) -> float:
@@ -294,17 +297,23 @@ def upstox_contracts(rows: Iterable[dict[str, Any]], underlyings: set[str]) -> l
     return out
 
 
-def kite_contracts(text: str, exchange: str, underlyings: set[str]) -> list[Contract]:
+def kite_contracts(text: str, exchange: str, underlyings: set[str],
+                   tokens: dict[str, int] | None = None) -> list[Contract]:
+    """Option contracts of ``underlyings`` in a Kite instruments CSV; ``tokens`` gets each one's instrument token
+    (the option stream subscribes by token)."""
     out = []
     for r in csv.DictReader(io.StringIO(text)):
         if r.get("instrument_type") not in ("CE", "PE") or r.get("name") not in underlyings:
             continue
         try:
-            out.append(Contract(f"{exchange}:{r['tradingsymbol']}", r["name"], r["instrument_type"],
+            contract = Contract(f"{exchange}:{r['tradingsymbol']}", r["name"], r["instrument_type"],
                                 float(r["strike"]), expiry_ts(r["expiry"]), int(float(r["lot_size"])),
-                                r["tradingsymbol"]))
+                                r["tradingsymbol"])
         except (KeyError, ValueError):
             continue
+        out.append(contract)
+        if tokens is not None and str(r.get("instrument_token") or "").isdigit():
+            tokens[contract.key] = int(r["instrument_token"])
     return out
 
 
@@ -418,6 +427,14 @@ def kite_quotes(http: Http, api_key: str, token: str, keys: list[str]) -> dict[s
     return {k: _depth_quote(data[k]) for k in keys if k in data}
 
 
+class QuoteStream(Protocol):
+    """What the desk asks of the option stream (``feeds/optionstream.OptionStream``)."""
+
+    def want(self, keys: Iterable[str]) -> None: ...
+    def quotes(self, keys: Iterable[str]) -> dict[str, Quote]: ...
+    def count(self, streamed: int, requested: int) -> None: ...
+
+
 class OptionDesk:
     """Contract lists (loaded once a day) and short-lived quotes for one broker."""
 
@@ -432,6 +449,11 @@ class OptionDesk:
         self._loaded_day = -1
         self._loaded_for: set[str] = set()
         self._quotes: dict[str, tuple[float, Quote]] = {}
+        self._tokens: dict[str, int] = {}  # Kite instrument tokens by contract key, from the day's list
+        self.stream: QuoteStream | None = None  # the option stream, for live asks (the controller sets it)
+
+    def token_of(self, key: str) -> int | None:
+        return self._tokens.get(key)
 
     def contracts(self, underlying: str, spot: float, watched: set[str]) -> list[Contract]:
         now = self.clock()
@@ -454,9 +476,11 @@ class OptionDesk:
                 found += upstox_contracts(json.loads(gzip.decompress(self.http.get(url))), underlyings)
         else:
             headers = {"X-Kite-Version": "3", "Authorization": f"token {self.api_key}:{self.token}"}
+            tokens: dict[str, int] = {}
             for exchange in ("NFO", "BFO") if need_bse else ("NFO",):
                 text = self.http.get(f"{KITE_API}/instruments/{exchange}", headers).decode()
-                found += kite_contracts(text, exchange, underlyings)
+                found += kite_contracts(text, exchange, underlyings, tokens)
+            self._tokens = tokens
         by_underlying: dict[str, list[Contract]] = {}
         for c in found:
             by_underlying.setdefault(c.underlying, []).append(c)
@@ -464,11 +488,19 @@ class OptionDesk:
 
     def quotes(self, contracts: list[Contract], spot: float, live: bool = False) -> dict[str, Quote]:
         """Quotes by contract key. Up to ``QUOTE_TTL_SEC`` old from the cache, or all asked of the broker now
-        (``live``: the shadow bucket's fills, which must be the quote at that moment)."""
+        (``live``: the recorder's snapshots and the shadow bucket's fills, which must be the quote at that moment).
+        A live ask takes what the option stream has while it is live and asks the broker for the rest; stream quotes
+        are not cached, so a plan's quotes are always the broker's answer to a request."""
         now = self.clock()
         if self.broker == "sim":
             return {c.key: sim_quote(c, spot, now) for c in contracts}
         fresh: dict[str, Quote] = {}
+        stream = self.stream if live else None
+        if stream is not None:
+            keys = [c.key for c in contracts]
+            stream.want(keys)
+            fresh.update(stream.quotes(keys))
+        streamed = len(fresh)
         for c in contracts:
             hit = None if live else self._quotes.get(c.key)
             if hit is not None and now - hit[0] < QUOTE_TTL_SEC:
@@ -481,6 +513,8 @@ class OptionDesk:
             for k, q in got.items():
                 self._quotes[k] = (now, q)
                 fresh[k] = q
+        if stream is not None:
+            stream.count(streamed, len(missing))
         return fresh
 
     def plan(self, underlying: str, direction: str, spot: float, entry: float, stop: float,

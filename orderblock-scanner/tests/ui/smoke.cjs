@@ -452,6 +452,8 @@ async function checkProfileChoice(page, name) {
   await page.waitForSelector("#settings[open] #ntProfile", { timeout: 10_000 });
   check(await page.isHidden("#appUpdates") && await page.isHidden("#autoRun"),
     `${name}: Settings offers app updates or Auto-run outside the Android app`);
+  check(await page.$eval("#sgStream", (el) => el.checked),  // 0.24.0: the option stream's switch, on by default
+    `${name}: Settings has no "Stream NIFTY option prices" switch, on by default`);
   await page.selectOption("#ntProfile", "careful");
   const record = await page.textContent("#ntProfileRecord");
   check(record.startsWith("Careful: ") && record.includes("of its trades lost money after costs"),

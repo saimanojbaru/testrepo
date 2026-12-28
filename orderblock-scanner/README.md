@@ -450,6 +450,35 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Trading ideas: NIFTY option prices streamed (0.24.0)
+
+From Tuesday 29 December, the option-chain recorder and the shadow ideas' fills can price NIFTY options from a live
+stream instead of one request each snapshot. The stock feed, the registered ideas and the zone alerts are untouched.
+Everything is in [`docs/option-chain-recorder.md`](docs/option-chain-recorder.md#the-option-stream-0240).
+
+* **When**: 09:15 to 15:10 on trading days, on a connection of its own. It connects only after the stock feed has
+  been connected for a minute, and it closes at 15:10, before the registered ideas' 15:14 close.
+* **Falls back by itself**: a price is streamed only while the stream is connected, has sent something in the last
+  5 seconds and is no more than 3 seconds behind the broker's clock. Otherwise that snapshot asks for it in a
+  request, as in 0.23.0, and goes back to the stream once it is live again.
+* **The stock feed comes first**: if it drops while the stream runs, the stream closes for the rest of the day. On
+  Upstox's standard plan a user may hold 2 connections, so the stock feed's reconnect must find one free. Stopping
+  the app closes the stream first.
+* **Limits**: at most 3 connections a day; a reconnect waits 30 seconds, then 60. A refusal from the broker, or a
+  close within 10 seconds of opening, stops it for the day. Each Settings save while it runs restarts the scanner,
+  so it uses one of the 3.
+* **Off switch**: Settings, Trading ideas, *Stream NIFTY option prices* (on by default). Off, every price is a request.
+* **Where each price came from**: the recorder's file has a new last column, `source` (`stream` or `request`). A
+  day's file begun by 0.23.0 keeps its 14 columns until the next day. Each shadow fill's quote records `src` too.
+  The condor's 15:20 decision and fills, and any exit after 15:10, are always requests.
+* **Never streamed**: plans, option watch, costs and the zone alerts. Each is still one request.
+* **Unchanged**: the four fingerprints (`8531f2d9a3bd`, `8fe07fd89a4a`, `1aab2422a3c2`, `505fdd780f03`), the
+  rules, the counts and the stock feed's watch list.
+* **The recorder card** on Trading ideas says where the prices come from now, with today's counts of streamed and
+  requested prices. Telegram `/strategies` adds the same line.
+
+Mobile data with the stream is not measured yet. Market data only: no order is placed. Not financial advice.
+
 ## Trading ideas: plain names, what to do, and how sure (0.23.0)
 
 The Signals tab is now **Trading ideas**, and it reads as things to do instead of codes. This is display only: no
@@ -665,7 +694,8 @@ expiry-day studies have their own data. From 0.21.0 the app saves it on the phon
   (50-point steps). That is 52 contracts, plus NIFTY itself, in one quote request.
 * **When**: every 5 seconds from 09:05:00 to 15:30:00 IST on trading days.
 * **Columns**: `time, epoch, spot, expiry, strike, type, ltp, bid, bid_qty, ask, ask_qty, oi, volume,
-  last_trade_epoch`. Quantities are in units, times are IST, and epochs are Unix seconds.
+  last_trade_epoch` (and from 0.24.0 `source`: `stream` or `request`). Quantities are in units, times are IST,
+  and epochs are Unix seconds.
 * **Files**: one CSV a day, `nifty-chain-YYYY-MM-DD.csv`, about 25 MB. The phone keeps the newest 10 days.
 * **Share**: on the Signals tab, *Option-chain recorder* lists each day with a Share button that opens the Android
   share sheet. On the desktop the button is Download.

@@ -287,3 +287,21 @@ counts and the files are as written.
 Each idea on the tab also carries a confidence grade (High, Medium or Experimental) by a fixed rule, from the
 research thread's reported figures and the day's setup. The grade is display only. The tally above stays a running
 estimate until a stopping rule and a verdict threshold are registered here, and the grade does not change that.
+
+## Streamed option prices (28 December 2026, obscan 0.24.0; from Tuesday 29 December)
+
+From 0.24.0 the NIFTY option prices that the shadow bucket's fills and the option-chain recorder use can come from a
+live option stream between 09:15 and 15:10, on a connection of its own. Every other moment, and whenever the stream
+is not live (nothing for 5 seconds, or more than 3 seconds behind the broker's clock), each price is asked for in a
+request, as before. Each kept quote now records where it came from (`src`: `stream` or `request`), and the
+recorder's file has a `source` column. *Stream NIFTY option prices* in Settings turns it off.
+
+Nothing registered changes:
+
+* **The registered ideas** (Results-day short, Gap-down rebound buy) read the stock feed, whose connection, watch
+  list and code are unchanged. The stream never prices them, and it closes for the day if the stock feed drops while
+  it runs.
+* **The shadow rules' text** still holds: each fill is "the quote asked at the decision or exit moment". The
+  condor's 15:20 decision and fills, and any exit after 15:10, are always requests.
+* **Plans, option watch, costs and zone alerts** never use the stream.
+* **The fingerprints are unchanged**: `8531f2d9a3bd`, `8fe07fd89a4a`, `1aab2422a3c2` and `505fdd780f03`.

@@ -407,6 +407,9 @@
           buzzes; entries and exits arrive quietly)</label>
         <label class="check"><input id="sgFno" type="checkbox"> Price every F&amp;O stock for them (about 200 more
           quotes; no chart, no zone alert). The registered test counts only with this on.</label>
+        <label class="check"><input id="sgStream" type="checkbox"> Stream NIFTY option prices (09:15-15:10, on a
+          connection of their own, for the option-chain recorder and the shadow ideas). The stock feed is untouched;
+          if the stream lags or drops, each snapshot asks the broker as before. Off: always ask.</label>
       </fieldset>
 
       <fieldset>

@@ -590,6 +590,8 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
         today = chain.get("today")
         size = f" Today's file: {size_text(today['size'])}, shared from the Trading ideas tab." if today else ""
         lines.append(f"\nNIFTY option-chain recorder: {chain['line']}{size}")
+        if chain.get("stream"):
+            lines.append(chain["stream"]["line"])
     shadow = msg.get("shadow") or {"experiments": []}
     if shadow["experiments"]:
         lines.append(f"\n{shadow['note']}")
