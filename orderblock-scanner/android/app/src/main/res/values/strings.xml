@@ -6,7 +6,12 @@
     <string name="action_stop">Stop scanner</string>
     <string name="channel_updates">App updates</string>
     <string name="update_done_title">obscan updated to %1$s</string>
-    <string name="update_done_body">Tap to open: the scanner starts again when the app opens.</string>
+    <string name="update_done_body">With Auto-run on, the scanner has started again by itself; otherwise tap to open the app.</string>
+    <string name="channel_reminders">Reminders</string>
+    <string name="login_title">Log in to %1$s before 09:00</string>
+    <string name="login_body">Broker logins expire every night, and no app may log in for you. Today\'s Signals ideas need the pre-open prices from 09:00: tap to open Settings and log in.</string>
+    <string name="auto_blocked_title">obscan could not start by itself</string>
+    <string name="auto_blocked_body">Android stopped Auto-run from starting the scanner. Tap to open the app, which starts it. So that it can start by itself, set the app\'s battery use to Unrestricted (Settings, Auto-run).</string>
     <string name="battery_title">Keep scanning with the screen off?</string>
     <string name="battery_body">Android pauses background apps to save battery, which would stop live alerts. Allow obscan to run unrestricted on the next screen.</string>
     <string name="battery_ok">Continue</string>

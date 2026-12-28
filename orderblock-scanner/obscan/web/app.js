@@ -11,6 +11,7 @@ import { ReviewView } from "./review.js";
 import { SignalsView } from "./signals.js";
 import { wireSettings } from "./settings.js";
 import { SinceChart } from "./since.js";
+import { HOME, initTabs, markLeft, markView, wireTabs } from "./tabs.js";
 import { api, isNative, subscribe } from "./transport.js";
 
 const PHONE = window.matchMedia("(max-width: 900px)");
@@ -155,16 +156,17 @@ function wireSheet() {
   });
 }
 
-// Android back button: close the sheet, then return to the market, then leave the app.
+// Android back button: close the sheet, then return to the home screen (Signals), then leave the app.
 window.__obscanBack = () => {
   if (state.sheetOpen) { closeSheet(); return true; }
-  if (document.body.dataset.view !== "market") { showView("market"); return true; }
+  if (document.body.dataset.view !== HOME) { showView(HOME); return true; }
   return false;
 };
 
+let chartFrom = "market";  // the chart's back arrow returns to the screen that opened it
 function showView(view) {
-  document.body.dataset.view = view;
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  if (view === "chart" && document.body.dataset.view !== "chart") chartFrom = document.body.dataset.view;
+  markView(view);
   paintHead(view);
   if (view === "side") { state.unseen = 0; paintAlertBadge(); }
   if (view === "chart" && !state.frames) loadChart();
@@ -172,8 +174,7 @@ function showView(view) {
 }
 
 function showLeft(left) {
-  document.body.dataset.left = left;
-  $("leftSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.left === left));
+  markLeft(left);
   paintTabs();
 }
 
@@ -717,10 +718,10 @@ function openHealth() {
 
 // ----- controls ----------------------------------------------------------------------------------
 function wireControls() {
-  $("tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) showView(v); });
-  $("chartBack").addEventListener("click", () => showView("market"));
-  $("leftSeg").addEventListener("click", (e) => { const v = e.target.closest("[data-left]")?.dataset.left; if (v) showLeft(v); });
+  wireTabs(showView, showLeft);
+  $("chartBack").addEventListener("click", () => showView(chartFrom));
   PHONE.addEventListener("change", paintTabs);
+  paintTabs();  // the home screen, Signals, starts loading
   $("sortSeg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sort]");
     if (!b) return;
@@ -774,6 +775,7 @@ function wireControls() {
 
 async function init() {
   document.body.classList.add("warming");
+  initTabs();
   wireChrome();  // the phone's bar first: the tab's name and the breadth's place do not wait for the engine
   let res = await api("GET", "/api/meta");
   while (!res.ok) {  // the engine may still be starting (app launch)

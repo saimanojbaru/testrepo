@@ -20,8 +20,13 @@ object Notifications {
     const val ENGINE_CHANNEL = "engine"
     const val ALERT_CHANNEL = "alerts"
     const val UPDATE_CHANNEL = "updates"
+    const val REMIND_CHANNEL = "reminders"
     const val ENGINE_ID = 1
     private const val UPDATE_ID = 2
+    private const val LOGIN_ID = 3
+    private const val AUTO_RUN_ID = 4
+    private const val LOGIN_REQUEST = 2
+    private const val AUTO_RUN_REQUEST = 3
     private val nextAlertId = AtomicInteger(100)
 
     fun ensureChannels(context: Context) {
@@ -39,12 +44,25 @@ object Notifications {
             NotificationChannel(UPDATE_CHANNEL, context.getString(R.string.channel_updates),
                 NotificationManager.IMPORTANCE_DEFAULT)
         )
+        manager.createNotificationChannel(
+            NotificationChannel(REMIND_CHANNEL, context.getString(R.string.channel_reminders),
+                NotificationManager.IMPORTANCE_HIGH)
+        )
     }
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
+
+    /** Opens the app on Settings at [section]: one request code per section, so each keeps its own target. */
+    private fun openSettings(context: Context, request: Int, section: String): PendingIntent =
+        PendingIntent.getActivity(
+            context, request,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN, section),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
 
     fun engine(context: Context, status: String): Notification {
         val stop = PendingIntent.getService(
@@ -119,6 +137,43 @@ object Notifications {
             .setContentIntent(openApp(context))
             .build()
         post(context, UPDATE_ID, notification)
+    }
+
+    /** Auto-run, 08:30-09:07 on a session day: the broker's token expired overnight, and no app may log in for you. */
+    fun loginReminder(context: Context, broker: String) {
+        val name = if (broker == "kite") "Zerodha Kite" else "Upstox"
+        val text = context.getString(R.string.login_body)
+        val notification = NotificationCompat.Builder(context, REMIND_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(context.getString(R.string.login_title, name))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openSettings(context, LOGIN_REQUEST, MainActivity.OPEN_LOGIN))
+            .build()
+        post(context, LOGIN_ID, notification)
+    }
+
+    fun cancelLoginReminder(context: Context) {
+        NotificationManagerCompat.from(context).cancel(LOGIN_ID)
+    }
+
+    /** Auto-run rang but Android would not let the scanner start from the background. */
+    fun autoRunBlocked(context: Context) {
+        val text = context.getString(R.string.auto_blocked_body)
+        val notification = NotificationCompat.Builder(context, REMIND_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(context.getString(R.string.auto_blocked_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openSettings(context, AUTO_RUN_REQUEST, MainActivity.OPEN_AUTO_RUN))
+            .build()
+        post(context, AUTO_RUN_ID, notification)
     }
 
     /** Posts only if notifications are allowed; the user can revoke that at any moment. */

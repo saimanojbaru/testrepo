@@ -238,6 +238,7 @@ def test_mobile_host_bridge(tmp_path, monkeypatch):
         assert listener.got_message.wait(10)  # live pushes reach the screen
         mobile.set_foreground(False)
         assert mobile.status_line().startswith("simulated:")
+        assert mobile.login_needed() == ""  # Auto-run's 08:30 reminder: the simulator needs no broker login
     finally:
         mobile.stop()
     assert mobile.status_line() == "stopped"

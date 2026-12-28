@@ -1,4 +1,5 @@
-/* Settings, App updates: the Android app's own update check (updates.js); hidden on a computer. */
+/* Settings, App updates and Auto-run: the Android app's own update check (updates.js) and start (autorun.js);
+   both hidden on a computer. */
 #appUpdates[hidden] { display: none; }  /* fieldset sets display: flex, which would beat the attribute */
 #appUpdates[hidden] + fieldset { border-top: none; }
 #appUpdates [hidden] { display: none; }
@@ -15,3 +16,8 @@
 #settingsBtn { position: relative; }
 #settingsBtn.has-update::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px;
   border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--s1); }
+#autoRun[hidden] { display: none; }
+#autoRun [hidden] { display: none; }
+.ar-fix { display: flex; flex-wrap: wrap; gap: 8px; }
+.ar-fix:not(:has(button:not([hidden]))) { display: none; }
+#autoRun .up-status[data-tone="warn"] { color: var(--warn); }

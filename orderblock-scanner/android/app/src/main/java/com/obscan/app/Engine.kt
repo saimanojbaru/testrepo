@@ -36,6 +36,9 @@ object Engine {
 
     fun statusLine(): String = if (started) module().callAttr("status_line").toString() else "starting"
 
+    /** The broker the feed needs a fresh login for ("upstox" or "kite"), or "" when none is needed. */
+    fun loginNeeded(): String = if (started) module().callAttr("login_needed").toString() else ""
+
     fun stop() {
         synchronized(lock) {
             if (!started) return

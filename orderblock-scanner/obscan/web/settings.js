@@ -1,6 +1,7 @@
 // Settings dialog: app updates (Android app), data feed, watchlist, broker logins, how you trade, notification priority,
 // calendar and Telegram.
 import { api, errorText, isNative, onLoginRedirect, startLogin } from "./transport.js";
+import { wireAutoRun } from "./autorun.js";
 import { wireUpdates } from "./updates.js";
 
 const $ = (id) => document.getElementById(id);
@@ -241,7 +242,13 @@ export function wireSettings() {
   }
   wireDesktopNotify();
   wireUpdates();
+  wireAutoRun();
   $("settingsBtn").addEventListener("click", openSettings);
+  // A notification from the Android app opens Settings at one section: the broker login (feedSet) or Auto-run.
+  window.__obscanOpenSettings = async (section) => {
+    await openSettings();
+    $(section)?.scrollIntoView({ block: "start" });
+  };
   $("setClose").addEventListener("click", () => $("settings").close());
   $("setSave").addEventListener("click", () => save());
   $("ntProfile").addEventListener("change", showProfileRecord);

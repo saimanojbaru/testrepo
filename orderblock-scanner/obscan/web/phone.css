@@ -6,9 +6,9 @@
 
 @media (max-width: 900px) {
   /* ----- the frame ----- */
-  body { grid-template-rows: auto auto auto 1fr; }
+  body { grid-template-rows: auto auto auto auto 1fr; }  /* the 4th, the sub-tabs, is empty on Signals and Events */
   footer, .brand, .left-seg, .session, #healthBtn, #evidenceBtn, #cardDesk, .appbar .breadth { display: none; }
-  main { display: block; background: var(--page); overflow: hidden; }
+  main { grid-row: 5; display: block; background: var(--page); overflow: hidden; }
   main > .panel { height: 100%; display: none; background: var(--page); }
   main > .chart-panel { background: var(--s1); }  /* the chart paints its own surface */
   body[data-view="market"] .market, body[data-view="chart"] .chart-panel, body[data-view="side"] .side,
@@ -53,6 +53,21 @@
   .f-text, #fitnessMore { display: none; }
   .fitness.open .f-text { display: block; grid-column: 1 / -1; padding: 0 10px 2px 0; line-height: 1.5; }
   .fitness.open #fitnessMore { display: inline-flex; grid-column: 1 / -1; justify-self: start; margin-bottom: 2px; }
+
+  /* ----- Market and Zones: a strip of sub-tabs over the screens each holds (0.22.0) ----- */
+  #subtabs { grid-row: 4; display: none; padding: 0 8px; border-bottom: 1px solid var(--line);
+    background: var(--page); }
+  body[data-group="market"] #subtabs, body[data-group="zones"] #subtabs { display: flex; }
+  body[data-group="market"] #subtabs [data-in="zones"],
+  body[data-group="zones"] #subtabs [data-in="market"] { display: none; }
+  #subtabs button { flex: 1; min-width: 0; height: 44px; padding: 0 6px; border: 0; border-radius: 0;
+    background: transparent; color: var(--ink-3); font-size: 14px; font-weight: 600; position: relative; }
+  #subtabs button:hover { background: transparent; }
+  #subtabs button.on { color: var(--ink); }
+  #subtabs button.on::after { content: ""; position: absolute; left: 20%; right: 20%; bottom: -1px; height: 2px;
+    border-radius: 1px; background: var(--accent); }
+  /* Settings, Screens: Zones hidden on this device; a stock's card then offers no chart either */
+  body[data-zones="off"] #tabs [data-group="zones"], body[data-zones="off"] .c-chart { display: none; }
 
   /* ----- the bottom bar: the tab you are on sits in a pill ----- */
   #tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: rgba(18, 21, 27, .97);

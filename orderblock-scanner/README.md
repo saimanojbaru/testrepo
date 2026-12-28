@@ -450,6 +450,65 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Auto-run and four tabs (0.22.0)
+
+You asked for two things: the app should run by itself while the market is live, and it had too many tabs.
+
+**Auto-run** (*Settings → Auto-run*, on the phone, on by default):
+
+* **08:30 on every NSE trading day** the scanner starts by itself. That leaves time to log in before the 09:00
+  pre-open, where the Signals ideas start. Trading days are weekdays that are not a fixed-date holiday (26 Jan,
+  14 Apr, 1 May, 15 Aug, 2 Oct, 25 Dec). On a moving holiday, such as Holi or Diwali, it starts anyway and sees a
+  closed market.
+* **After a restart or an update** it starts again, if it would be running then.
+* **It keeps running overnight by default.** Stopping at 15:45 would void the next morning's Signals session:
+  * both registered rules check the NSE filings from 15:30 the evening before to 09:07;
+  * NSE's filings feed lists only its latest 120 items, which on 28 Dec 2026 covered 18:57-19:50, under an hour
+    of an evening's filings;
+  * so a scanner that sleeps through the night misses filings, and that morning's ideas are then shown but not
+    counted.
+
+  *Stop after 15:45* is there as a switch, for the battery. Its label says what it costs. It also stops only when no
+  app screen is open, and the *Stop scanner* button in the notification still stops it at once. After that button
+  it stays stopped until the next trading day's 08:30.
+* **The broker login cannot be automated.** Upstox's login ends at 03:30 and Kite's at 06:00, and only you can log
+  in. From 08:30 to 09:07 on a trading day, if the feed needs a login, a notification says so. Tap it to land on the
+  login in Settings. It shows once a day, and not while the app is open.
+* **The wake lock is now renewed every hour.** Before, it lasted 10 hours from the start and then let the phone
+  sleep, which could stall the overnight filings reads.
+* **What Android needs:**
+  * battery use set to **Unrestricted**; the card has a button for it;
+  * on Xiaomi, Oppo, Vivo and similar phones, **Autostart** on for obscan in the phone's own settings;
+  * "Alarms and reminders" stays allowed. Android 13 and later grants it at install; the card warns if it was
+    turned off.
+
+  If Android still refuses the start, a notification says so and opens the Auto-run card.
+
+**Four tabs instead of eight** (phone):
+
+| Tab | What it is for |
+| --- | --- |
+| **Signals** (home) | The two registered paper strategies at the open, the shadow bucket's two NIFTY options experiments, and the option-chain recorder. |
+| **Events** | News and NSE filings from every source, timed to the second, with the sectors and stocks each may move. |
+| **Market** | Two sub-tabs. *Market*: your watchlist, the indices and the breadth. *Flow*: where today's money is going (a description, not a signal). |
+| **Zones** | The zone scanner's four screens as sub-tabs: *Board* (setups near a zone, with option and costs), *Chart* (zones drawn on the price), *Alerts* (the day's zone alerts and the practice record) and *Research* (how finished plan trades turned out). |
+
+*Settings → Screens* can hide Zones on the device. That is for the screen only: zone alerts still arrive as set
+under *Notifications*, and the zone forward test carries on. The phone's Back button now returns to Signals.
+
+On a computer the left column's switch reads *Signals · Events · Market · Flow · Board · Research* and opens on
+Signals. Hiding Zones there drops Board and Research; the chart and alert columns stay.
+
+**Unchanged:**
+
+* the registered Signals rules (results-day short `8531f2d9a3bd`, gap fade `8fe07fd89a4a`);
+* the shadow bucket (wing ratio `1aab2422a3c2`, condor `505fdd780f03`);
+* the zone alerts, grades, plans, costs and the zone forward test.
+
+Auto-run and the Zones switch live on the phone, outside the settings those fingerprints cover.
+
+Paper only: no order is placed. Not financial advice.
+
 ## Signals: the shadow rules as the research checked them (0.21.1)
 
 On 28 Dec 2026 the research thread checked the shadow bucket's rules as built. It asked for three changes before the
@@ -1030,8 +1089,8 @@ delta and heavy minutes, each index's move split into its top five and the rest,
 money, India VIX against its past year, and a risk strip. All of it is description: see *Flow* for each number,
 how it was tested where it could be, and why none of it changes an alert.
 
-**The Board and Research tabs** (*Market | Events | Flow | Board | Research* above the left column on the desktop; on
-the phone the tabs read Market · Events · Flow · Board · Chart · Alerts · Research) are research instruments, not signals. The
+**The Board and Research tabs** (*Signals | Events | Market | Flow | Board | Research* above the left column on the
+desktop; on the phone they sit under Zones, with Chart and Alerts) are research instruments, not signals. The
 Board lists today's plan touches and the stocks near their zones, each with the option a plan would use, its
 after-costs verdict and the forward test's clock (*Enter by* one minute after the touch, *Exit by* the stop, the 2R
 target, 120 minutes or 15:25). Research takes every finished plan trade apart and slices the results by grade, stop
@@ -1092,7 +1151,8 @@ It needs Android 7.0+ on a 64-bit phone (almost every phone since 2017). From 0.
    alert through a whole session with the screen off.
 
 While it runs you'll see an ongoing "obscan" notification with the feed status and a *Stop scanner*
-button. Back closes the screen but keeps scanning; *Stop scanner* ends it.
+button. Back closes the screen but keeps scanning; *Stop scanner* ends it until the next trading day's 08:30, when
+Auto-run (0.22.0) starts it again.
 
 **How it works.** A Kotlin shell (`android/app/src/main/java/com/obscan/app/`) runs the Python
 package through [Chaquopy](https://chaquo.com/chaquopy/). The engine lives in a foreground service
@@ -1100,7 +1160,7 @@ with a partial wake lock. The WebView loads the bundled UI and talks to Python o
 not a network port. Settings live in app-private storage with backups switched off; API secrets and
 access tokens are additionally encrypted with an AES key held in the Android Keystore, which never leaves it.
 
-**Status.** Version 0.18.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
+**Status.** Version 0.22.0. The APK builds (about 40 MB: Python 3.13 for arm64 phones and x86_64 emulators)
 with no Android lint errors. The phone's Back button closes the decision card first, then returns to the
 market screen, then leaves the app (the scanner keeps running). Only critical and high alerts make a sound;
 the rest arrive silently. Three parts are tested: the login-redirect detection and the Keystore vault for

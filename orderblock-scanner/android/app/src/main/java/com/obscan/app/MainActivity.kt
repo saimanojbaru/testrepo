@@ -39,6 +39,10 @@ import java.util.concurrent.Executors
  */
 class MainActivity : ComponentActivity() {
     companion object {
+        /** A notification's way to open Settings at one section: [OPEN_LOGIN] or [OPEN_AUTO_RUN]. */
+        const val EXTRA_OPEN = "open"
+        const val OPEN_LOGIN = "feedSet"  // the data feed and, under it, the broker logins
+        const val OPEN_AUTO_RUN = "autoRun"
         private const val TAG = "obscan"
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val PREFS = "ui"
@@ -53,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(2)
     private var pageReady = false
+    private var openOnReady: String? = null  // a Settings section a notification asked for, once the UI has loaded
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { askBatteryExemption() }
@@ -68,7 +73,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ContextCompat.startForegroundService(this, Intent(this, EngineService::class.java))
+        openOnReady = intent?.getStringExtra(EXTRA_OPEN)
         setContentView(buildWebView())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -125,6 +130,7 @@ class MainActivity : ComponentActivity() {
             }
             addJavascriptInterface(Bridge(), "ObscanBridge")
             addJavascriptInterface(UpdateBridge(), "ObscanUpdater")
+            addJavascriptInterface(AutoBridge(), "ObscanAuto")
             loadUrl("https://$ASSET_HOST/static/index.html")
         }
         val frame = FrameLayout(this)
@@ -158,6 +164,7 @@ class MainActivity : ComponentActivity() {
             main.post {
                 pageReady = true
                 attachPushes(true)
+                openRequested()
             }
         }
 
@@ -254,6 +261,53 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Settings, Auto-run (window.ObscanAuto, autorun.js): the choices are kept on the phone, beside the alarm. */
+    inner class AutoBridge {
+        @JavascriptInterface
+        fun state(): String = AutoRun.state(applicationContext)
+
+        @JavascriptInterface
+        fun set(on: Boolean, keep: Boolean) = AutoRun.configure(applicationContext, on, keep)
+
+        /** Android's question to let the app run without battery restrictions, which Auto-run's start needs. */
+        @JavascriptInterface
+        fun openBattery() {
+            main.post {
+                if (AutoRun.batteryExempt(this@MainActivity)) {
+                    runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                    return@post
+                }
+                @SuppressLint("BatteryLife")
+                val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri())
+                runCatching { startActivity(ask) }
+            }
+        }
+
+        /** Android 12+: the "Alarms and reminders" switch, if it was turned off. */
+        @JavascriptInterface
+        fun openAlarms() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+            main.post {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:$packageName".toUri()))
+                }
+            }
+        }
+    }
+
+    /** The Settings section a notification asked for, once the UI is there to open it (settings.js). */
+    private fun openRequested() {
+        if (!pageReady) return
+        val section = openOnReady.also { openOnReady = null }
+        if (section == OPEN_LOGIN || section == OPEN_AUTO_RUN) js("window.__obscanOpenSettings?.('$section')")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openOnReady = intent.getStringExtra(EXTRA_OPEN)
+        openRequested()
+    }
+
     private fun attachPushes(visible: Boolean) {
         PushHub.sink = if (visible) { text -> main.post { js("window.__obscanPush(${JSONObject.quote(text)})") } } else null
         Updater.sink = if (visible) {
@@ -270,6 +324,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        AutoRun.screenOpen = true
+        // Opening the app starts the scanner, and starts it again if Stop or Auto-run's "Stop after 15:45" ended it
+        // while the app was in the background. A running scanner just carries on.
+        ContextCompat.startForegroundService(this, Intent(this, EngineService::class.java))
         if (pageReady) attachPushes(true)
         Updater.launcher = { intent -> main.post { runCatching { startActivity(intent) } } }
         Updater.takeConfirm()?.let { runCatching { startActivity(it) } }  // an update waiting for its confirm screen
@@ -277,6 +335,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        AutoRun.screenOpen = false
         Updater.launcher = null
         attachPushes(false)
         super.onStop()

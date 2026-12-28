@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/signals.css">
   <link rel="stylesheet" href="/static/updates.css">
 </head>
-<body data-view="market" data-left="market">
+<body data-view="signals" data-left="signals" data-group="signals">
   <svg class="sprite" aria-hidden="true" focusable="false">
     <symbol id="i-logo" viewBox="0 0 24 24"><rect x="3" y="4.5" width="12" height="6" rx="1.6"/><rect x="9" y="13.5" width="12" height="6" rx="1.6"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
@@ -35,6 +35,7 @@
     <symbol id="i-news" viewBox="0 0 24 24"><path d="M4.5 5.5h11v13a1.5 1.5 0 0 0 1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M15.5 9h4v9.5a1.5 1.5 0 0 1-3 0"/><path d="M7.5 9h5M7.5 12.5h5M7.5 16h3"/></symbol>
     <symbol id="i-research" viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M7 16v-3.5M11 16V9M15 16v-5"/><circle cx="17.5" cy="6" r="2.5"/><path d="m19.3 7.8 1.7 1.7"/></symbol>
     <symbol id="i-signal" viewBox="0 0 24 24"><path d="M13.5 3 6 13.2h5.2L10.4 21 18 10.6h-5.3z"/></symbol>
+    <symbol id="i-zones" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="5" rx="1.5"/><rect x="4" y="15" width="16" height="5" rx="1.5"/><path d="M7.5 12h9"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5l-5 8.6a1.6 1.6 0 0 0 1.4 2.4h10.2a1.6 1.6 0 0 0 1.4-2.4l-5-8.6V3.5"/><path d="M7.8 14h8.4"/></symbol>
   </svg>
 
@@ -43,9 +44,9 @@
     <h1 id="pageTitle" class="page-title">Market</h1>
     <p id="pagePurpose" class="page-purpose">The market and your watchlist, right now</p>
     <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
-      <button type="button" data-left="market" class="on">Market</button>
+      <button type="button" data-left="signals" class="on" title="two paper strategies from research on the live feed: ideas before the open, their paper trades and results after costs; no order is placed">Signals</button>
       <button type="button" data-left="news" title="live news from every source, day and night, with the sectors and stocks it may move: context, it changes no alert">Events</button>
-      <button type="button" data-left="signals" title="two paper strategies from research on the live feed: ideas before the open, their paper trades and results after costs; no order is placed">Signals</button>
+      <button type="button" data-left="market">Market</button>
       <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
       <button type="button" data-left="board" title="stock setups in or near a zone, each with its option, after-costs verdict and clock: research rows, not trade calls">Board</button>
       <button type="button" data-left="research" title="how finished plan trades did, by factor, against random entries: for research, not for changing the forward test">Research</button>
@@ -88,6 +89,21 @@
     <button id="fitnessMore" class="link" type="button">Evidence</button>
   </div>
 
+  <nav id="subtabs" class="subtabs" aria-label="screens in this tab">
+    <button type="button" data-view="market" data-in="market"
+      data-purpose="The market and your watchlist, right now"><span>Market</span></button>
+    <button type="button" data-view="flow" data-in="market"
+      data-purpose="Where today's money is going, not a signal"><span>Flow</span></button>
+    <button type="button" data-view="board" data-in="zones"
+      data-purpose="Setups near a zone, with option and costs"><span>Board</span></button>
+    <button type="button" data-view="chart" data-in="zones"
+      data-purpose="Price chart with buyer and seller zones"><span>Chart</span></button>
+    <button type="button" data-view="side" data-in="zones"
+      data-purpose="Today's alerts and how the plans did"><span>Alerts</span></button>
+    <button type="button" data-view="research" data-in="zones"
+      data-purpose="How finished plan trades turned out"><span>Research</span></button>
+  </nav>
+
   <main>
     <section class="panel market" aria-label="market">
       <div id="breadthSlot" class="breadth-slot"></div>
@@ -129,7 +145,7 @@
 
     <section class="panel chart-panel" aria-label="chart">
       <div class="chart-head">
-        <button id="chartBack" class="icon-btn back" type="button" aria-label="back to market"><svg class="ico"><use href="#i-back"/></svg></button>
+        <button id="chartBack" class="icon-btn back" type="button" aria-label="back"><svg class="ico"><use href="#i-back"/></svg></button>
         <b id="chartTitle">—</b>
         <span id="chartPrice" class="num"></span>
         <span id="chartTrend" class="tag"></span>
@@ -162,23 +178,13 @@
     </div>
   </div>
 
-  <nav id="tabs" aria-label="views">
-    <button type="button" data-view="market" class="on"
-      data-purpose="The market and your watchlist, right now"><svg class="ico"><use href="#i-grid"/></svg><span>Market</span></button>
+  <nav id="tabs" aria-label="tabs">
+    <button type="button" data-view="signals" class="on" aria-current="page"
+      data-purpose="Paper strategies at the open, after costs"><svg class="ico"><use href="#i-signal"/></svg><span>Signals</span><i id="signalsDot" hidden aria-label="a new strategy idea"></i></button>
     <button type="button" data-view="news"
       data-purpose="News from every source, and what it may move"><svg class="ico"><use href="#i-news"/></svg><span>Events</span><i id="newsDot" hidden aria-label="new items on your watchlist"></i></button>
-    <button type="button" data-view="signals"
-      data-purpose="Paper strategies at the open, after costs"><svg class="ico"><use href="#i-signal"/></svg><span>Signals</span><i id="signalsDot" hidden aria-label="a new strategy idea"></i></button>
-    <button type="button" data-view="flow"
-      data-purpose="Where today's money is going, not a signal"><svg class="ico"><use href="#i-flow"/></svg><span>Flow</span></button>
-    <button type="button" data-view="board"
-      data-purpose="Setups near a zone, with option and costs"><svg class="ico"><use href="#i-board"/></svg><span>Board</span></button>
-    <button type="button" data-view="chart"
-      data-purpose="Price chart with buyer and seller zones"><svg class="ico"><use href="#i-candles"/></svg><span>Chart</span></button>
-    <button type="button" data-view="side"
-      data-purpose="Today's alerts and how the plans did"><svg class="ico"><use href="#i-bell"/></svg><span>Alerts</span><i id="alertBadge" hidden></i></button>
-    <button type="button" data-view="research"
-      data-purpose="How finished plan trades turned out"><svg class="ico"><use href="#i-research"/></svg><span>Research</span></button>
+    <button type="button" data-group="market" title="Market and Flow: your watchlist, the indices and where the money is going"><svg class="ico"><use href="#i-grid"/></svg><span>Market</span></button>
+    <button type="button" data-group="zones" title="The zone scanner: Board, Chart, Alerts and Research (Settings, Screens can hide this tab)"><svg class="ico"><use href="#i-zones"/></svg><span>Zones</span><i id="alertBadge" hidden></i></button>
   </nav>
 
   <dialog id="evidence" class="dlg wide" aria-label="evidence">
@@ -201,9 +207,10 @@
         <div id="upOffer" class="up-offer" hidden>
           <small id="upNotesHead"></small>
           <p id="upNotes" class="up-notes"></p>
-          <p class="hint">Installing closes the app and stops the scanner until you open it again, so update before
-            09:00 or after 15:30. Settings, broker logins and the journal stay: the update must be signed with the
-            same key as this app, which is checked before it installs.</p>
+          <p class="hint">Installing closes the app for a moment. With Auto-run on, the scanner starts again by itself;
+            otherwise open the app again. Update before 09:00 or after 15:31, never while a session's prices are
+            being read. Settings, broker logins and the journal stay: the update must be signed with the same key as
+            this app, which is checked before it installs.</p>
           <progress id="upBar" max="1" value="0" hidden></progress>
           <button id="upInstall" type="button" class="primary"></button>
         </div>
@@ -212,7 +219,32 @@
           it asks GitHub only, and installs nothing without your tap)</label>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="autoRun" hidden>
+        <legend>Auto-run</legend>
+        <label class="check"><input id="arOn" type="checkbox"> Start the scanner by itself at 08:30 on trading days,
+          and again after the phone restarts or the app updates</label>
+        <label class="check"><input id="arStop" type="checkbox"> Stop after 15:45 to save battery. The night's NSE
+          filings are then not read, so the next morning's Signals ideas cannot be checked and that session does not
+          count</label>
+        <p id="arStatus" class="up-status" role="status" aria-live="polite"></p>
+        <div class="ar-fix">
+          <button id="arBattery" type="button" hidden>Let it run in the background (battery: Unrestricted)</button>
+          <button id="arAlarms" type="button" hidden>Allow alarms and reminders</button>
+        </div>
+        <p class="hint">No app can log in to your broker for you: the login ends every night (Upstox at 03:30, Kite at
+          06:00). On a trading day a notification asks you to log in before 09:00 when the feed needs it. On Xiaomi,
+          Oppo, Vivo and similar phones, also turn on Autostart for obscan in the phone's own settings.</p>
+      </fieldset>
+
+      <fieldset id="screens">
+        <legend>Screens</legend>
+        <label class="check"><input id="showZones" type="checkbox" checked> Show the Zones tab: the zone scanner's
+          Board, Chart, Alerts and Research</label>
+        <p class="hint">For this device only, and for the screen only: with it off, zone alerts still arrive as set
+          under Notifications, and the zone forward test carries on.</p>
+      </fieldset>
+
+      <fieldset id="feedSet">
         <legend>Data feed</legend>
         <div class="radios">
           <label><input type="radio" name="feed" value="sim"> Simulator <small>practice prices</small></label>

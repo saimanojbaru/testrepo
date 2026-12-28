@@ -112,6 +112,15 @@ A day the app could not run as registered still shows its ideas: they are listed
   it only at about 09:08, too late to enter as tested.
 * The app running at 15:14 for the exits, and on through 15:30 for the next session's 15:29 prices.
 
+*Settings → Auto-run* (0.22.0, on the phone) covers most of this.
+
+* It starts the app at 08:30 on trading days and keeps it running overnight.
+* From 08:30 to 09:07 a notification asks for the broker login, which no app can make for you.
+* Its *Stop after 15:45* switch saves battery, but it stops the night's filings reads. The next morning's ideas are
+  then shown but not counted.
+
+Auto-run is a phone setting, outside the settings fingerprint: it changes no rule.
+
 ## The weak-open filter in practice
 
 NIFTY's open is known only at about 09:08, after the pre-open stops taking orders at 09:07. Before that, the app

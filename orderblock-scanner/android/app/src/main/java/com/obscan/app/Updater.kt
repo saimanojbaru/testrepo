@@ -167,7 +167,7 @@ object Updater {
             return
         }
         set(context, "installing", "Installing ${chosen.manifest.versionName}: the app closes when it is done. " +
-            "Open it again to restart the scanner.")
+            "With Auto-run on, the scanner starts again by itself; otherwise open the app again.")
         try {
             commit(context, apk)
         } catch (e: Exception) {

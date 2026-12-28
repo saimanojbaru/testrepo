@@ -7,6 +7,9 @@ and receives live pushes through ``listener.onMessage``; alerts also go to
 
 ``listener`` is any object with ``onMessage(str)``, ``onAlert(str)`` and ``onStatus(str)``; when
 it also has ``seal(str)`` and ``open(str)`` (the app's Keystore vault), secrets are sealed at rest.
+
+``login_needed`` serves the app's Auto-run (0.22.0): from 08:30 to 09:07 on a session day it asks whether the feed's
+broker needs a fresh login, and reminds the user once. It only reads the saved settings.
 """
 
 from __future__ import annotations
@@ -15,12 +18,13 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from .controller import ApiError, Controller
 from .guide import with_plain
-from .settings import SettingsStore
+from .settings import BROKERS, Settings, SettingsStore, token_fresh
 from .telegram import routed_to
 
 log = logging.getLogger(__name__)
@@ -108,6 +112,15 @@ class MobileHost:
         problem = rt.error or rt.feed_error
         return f"{rt.feed.name}: {rt.status}" + (f" - {problem}" if problem else "")
 
+    def login_needed(self, now: float) -> str:
+        """The broker whose token expired overnight, if the feed uses one; read on the engine's loop."""
+        store = self.controller.store
+
+        async def check() -> str:
+            return broker_to_log_in(store.load(), now) if store is not None else ""
+
+        return asyncio.run_coroutine_threadsafe(check(), self.loop).result(REQUEST_TIMEOUT_SEC)
+
     # ----- loop-thread internals ---------------------------------------------------------------
     def _set_foreground(self, visible: bool) -> None:
         if visible and self._queue is None:
@@ -138,6 +151,14 @@ class MobileHost:
             log.exception("notification failed")
 
 
+def broker_to_log_in(settings: Settings, now: float) -> str:
+    """``"upstox"`` or ``"kite"`` when the feed is that broker and its token is not from after the last nightly reset;
+    ``""`` for the simulator or a fresh token. A login is the user's own: no app may make it for them."""
+    if settings.feed not in BROKERS:
+        return ""
+    return "" if token_fresh(settings.auth(settings.feed), settings.feed, now) else settings.feed
+
+
 _host: MobileHost | None = None
 
 
@@ -164,6 +185,17 @@ def set_foreground(visible: bool) -> None:
 
 def status_line() -> str:
     return _host.status_line() if _host is not None else "stopped"
+
+
+def login_needed() -> str:
+    """For the app's 08:30 login reminder: the broker to log in to before the session, or ``""``."""
+    if _host is None:
+        return ""
+    try:
+        return _host.login_needed(time.time())
+    except Exception:  # a reminder is a courtesy: it never stops the engine
+        log.exception("login check failed")
+        return ""
 
 
 def stop() -> None:

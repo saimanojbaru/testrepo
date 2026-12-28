@@ -11,5 +11,6 @@ class App : Application() {
             Python.start(AndroidPlatform(this))
         }
         Notifications.ensureChannels(this)
+        AutoRun.schedule(this)  // Settings, Auto-run: the next 08:30 start, whichever way this process began
     }
 }

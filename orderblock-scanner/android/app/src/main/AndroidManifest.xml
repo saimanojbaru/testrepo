@@ -7,6 +7,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Settings, Auto-run: the scanner starts at 08:30 on trading days, after a restart and after an update. Only an
+         exact alarm may start its foreground service from the background: Android 12 grants SCHEDULE_EXACT_ALARM at
+         install, and from 13 USE_EXACT_ALARM, which the user cannot be asked for, takes its place. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- Settings, App updates: install a newer release of this same app, signed with the same key. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
@@ -37,6 +43,17 @@
         <activity
             android:name=".LoginActivity"
             android:exported="false" />
+
+        <!-- Auto-run: the 08:30 alarm (the app's own PendingIntent), the phone's restart and this app's update (two
+             broadcasts only Android may send). -->
+        <receiver
+            android:name=".AutoRunReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- How an in-app update's install ended; only the app's own PendingIntent reaches it. -->
         <receiver

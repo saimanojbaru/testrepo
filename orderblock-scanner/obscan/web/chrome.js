@@ -5,10 +5,11 @@
 const $ = (id) => document.getElementById(id);
 const PHONE = window.matchMedia("(max-width: 900px)");
 
-/** The tab's name and its one-line purpose, both read from its button in the bottom bar. test_guide keeps the
+/** The screen's name and its one-line purpose, both read from the button that opens it: in the bottom bar for
+ *  Signals and Events, in the sub-tab strip for the screens under Market and Zones (0.22.0). test_guide keeps the
  *  purposes equal to guide.py's TAB_PURPOSE. */
 export function paintHead(view) {
-  const tab = document.querySelector(`#tabs button[data-view="${view}"]`);
+  const tab = document.querySelector(`#tabs button[data-view="${view}"], #subtabs button[data-view="${view}"]`);
   if (!tab) return;
   $("pageTitle").textContent = tab.querySelector("span")?.textContent || view;
   $("pagePurpose").textContent = tab.dataset.purpose || "";

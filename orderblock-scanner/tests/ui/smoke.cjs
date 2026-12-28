@@ -60,7 +60,7 @@ const BANNER = "This tab is for research. The forward test is running. Changes t
 
 async function checkFlow(page, name) {
   const card = name === "phone" ? "#cardSheet" : "#cardDesk";
-  await page.click(name === "phone" ? '#tabs button[data-view="flow"]' : '#leftSeg button[data-left="flow"]');
+  await openTab(page, name, "flow");
   await page.waitForSelector("#flow .fs-row[data-fsym]", { timeout: 20_000 });
   check(await page.isVisible("#fitness"), `${name}: the fitness banner is hidden on the Flow tab`);
   const flow = await page.textContent("#flow");
@@ -78,15 +78,60 @@ async function checkFlow(page, name) {
   if (name === "phone") {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
-    await page.click('#tabs button[data-view="market"]');
-  } else {
-    await page.click('#leftSeg button[data-left="market"]');
   }
+  await openTab(page, name, "market");
   await page.waitForSelector("#flow", { state: "hidden", timeout: 5_000 });
 }
 
+// 0.22.0: a phone's bottom bar has Signals, Events, Market and Zones; Market and Zones open a strip of sub-tabs.
+const GROUP_OF = { market: "market", flow: "market", board: "zones", chart: "zones", side: "zones", research: "zones" };
+
 async function openTab(page, name, tab) {
-  await page.click(name === "phone" ? `#tabs button[data-view="${tab}"]` : `#leftSeg button[data-left="${tab}"]`);
+  if (name !== "phone") {
+    await page.click(`#leftSeg button[data-left="${tab}"]`);
+    return;
+  }
+  const group = GROUP_OF[tab];
+  if (!group) {
+    await page.click(`#tabs button[data-view="${tab}"]`);
+    return;
+  }
+  await page.click(`#tabs button[data-group="${group}"]`);
+  await page.click(`#subtabs button[data-view="${tab}"]`);
+  check(await page.$eval(`#tabs button[data-group="${group}"]`, (b) => b.classList.contains("on"))
+    && await page.$eval(`#subtabs button[data-view="${tab}"]`, (b) => b.getAttribute("aria-current") === "page"),
+  `phone: the ${tab} screen is not marked in the bottom bar and its sub-tabs`);
+}
+
+// The home screen is Signals (0.22.0); Settings, Screens hides Zones on this device, and Signals is shown instead.
+async function checkHomeAndZones(page, name) {
+  const home = await page.evaluate(() => [document.body.dataset.view, document.body.dataset.left]);
+  check((name === "phone" ? home[0] : home[1]) === "signals" && await page.isVisible("#signals"),
+    `${name}: the app does not open on Signals (${home})`);
+  if (name === "phone") {
+    const bar = await page.$$eval("#tabs button", (bs) => bs.map((b) => b.querySelector("span").textContent));
+    check(bar.join(" ") === "Signals Events Market Zones", `phone: the bottom bar reads ${bar.join(", ")}`);
+    check(await page.isHidden("#subtabs"), "phone: Signals shows a sub-tab strip");
+  }
+  await openTab(page, name, "board");
+  await page.click("#settingsBtn");
+  await page.waitForSelector("#settings[open] #showZones", { timeout: 10_000 });
+  check(await page.isChecked("#showZones"), `${name}: Zones starts hidden`);
+  await page.uncheck("#showZones");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#settings:not([open])", { state: "attached", timeout: 5_000 });
+  const hidden = name === "phone" ? '#tabs button[data-group="zones"]' : '#leftSeg button[data-left="board"]';
+  check(await page.isHidden(hidden) && await page.isVisible("#signals"),
+    `${name}: switching Zones off leaves its tab, or the screen it was on`);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#signals", { state: "visible", timeout: 30_000 });
+  check(await page.isHidden(hidden), `${name}: Zones comes back after a reload`);
+  await page.click("#settingsBtn");
+  await page.waitForSelector("#settings[open] #showZones", { timeout: 10_000 });
+  await page.check("#showZones");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#settings:not([open])", { state: "attached", timeout: 5_000 });
+  check(await page.isVisible(hidden), `${name}: switching Zones on does not bring its tab back`);
 }
 
 const HMS = /^\d\d:\d\d:\d\d$/;
@@ -315,7 +360,7 @@ async function checkFirstRunGuide(page, name) {
   const lead = await page.textContent("#guide .g-start li");
   check(/^Not a tip service/.test(lead), `${name}: the guide does not lead with the verdict ("${lead}")`);
   await page.click('#guideTabs [data-gtab="screens"]');
-  for (const screen of ["Market", "Events", "Flow", "Board", "Chart", "Alerts", "Research", "Settings"]) {
+  for (const screen of ["Signals", "Events", "Market", "Flow", "Board", "Chart", "Alerts", "Research", "Settings"]) {
     check(await page.isVisible(`#guideBody dt:text-is("${screen}")`), `${name}: the guide has no "${screen}" screen`);
   }
   await page.click('#guideTabs [data-gtab="grades"]');  // 0.16.0: the grades in plain words and rupees
@@ -383,7 +428,8 @@ async function checkRuleWarning(page, name) {
 async function checkProfileChoice(page, name) {
   await page.click("#settingsBtn");
   await page.waitForSelector("#settings[open] #ntProfile", { timeout: 10_000 });
-  check(await page.isHidden("#appUpdates"), `${name}: Settings offers app updates outside the Android app`);
+  check(await page.isHidden("#appUpdates") && await page.isHidden("#autoRun"),
+    `${name}: Settings offers app updates or Auto-run outside the Android app`);
   await page.selectOption("#ntProfile", "careful");
   const record = await page.textContent("#ntProfileRecord");
   check(record.startsWith("Careful: ") && record.includes("of its trades lost money after costs"),
@@ -452,6 +498,15 @@ async function checkUpdates(browser) {
       setAuto: (on) => window.__upCalls.push(`auto:${on}`),
       openInstallSettings: () => window.__upCalls.push("allow"),
     };
+    // Auto-run (0.22.0): a stand-in for the Android app's window.ObscanAuto, battery still optimised.
+    let auto = { on: true, keep: true, next: Date.UTC(2026, 11, 29, 3, 0), exact: true, battery: false, notify: true };
+    window.__arCalls = [];
+    window.ObscanAuto = {
+      state: () => JSON.stringify(auto),
+      set: (on, keep) => { window.__arCalls.push(`set:${on}:${keep}`); auto = { ...auto, on, keep }; },
+      openBattery: () => window.__arCalls.push("battery"),
+      openAlarms: () => window.__arCalls.push("alarms"),
+    };
   });
   const page = await context.newPage();
   const errors = [];
@@ -467,7 +522,7 @@ async function checkUpdates(browser) {
   await page.waitForSelector("#upOffer", { state: "visible", timeout: 5_000 });
   const offer = (await page.textContent("#upOffer")).replace(/\s+/g, " ");
   check(/What is new in 0\.18\.1, published 2026-12-24/.test(offer) && /Same as 0\.18\.0\./.test(offer)
-    && /Download and install 0\.18\.1 \(30\.0 MB\)/.test(offer) && /before 09:00 or after 15:30/.test(offer),
+    && /Download and install 0\.18\.1 \(30\.0 MB\)/.test(offer) && /before 09:00 or after 15:31/.test(offer),
   `updates: the offer reads "${offer}"`);
   check(await page.$eval("#settingsBtn", (el) => el.classList.contains("has-update")),
     "updates: the settings button is not marked when an update is ready");
@@ -475,9 +530,23 @@ async function checkUpdates(browser) {
   await page.uncheck("#upAuto");
   const calls = await page.evaluate(() => window.__upCalls.join(","));
   check(calls === "check,install,auto:false", `updates: the card called ${calls}`);
+  // Auto-run: the next start in India time, the battery fix offered, and the two switches (0.22.0).
+  check(await page.isVisible("#autoRun") && await page.isChecked("#arOn") && !(await page.isChecked("#arStop")),
+    "auto-run: the card does not show its switches as set");
+  const status = await page.textContent("#arStatus");
+  check(/^Next start: Tue,? 29 Dec,? 08:30 \(India time\)\./.test(status) && /Unrestricted/.test(status),
+    `auto-run: the status reads "${status}"`);
+  check(await page.isVisible("#arBattery") && await page.isHidden("#arAlarms"), "auto-run: the wrong fix is offered");
+  await page.click("#arBattery");
+  await page.check("#arStop");
+  await page.uncheck("#arOn");
+  check(await page.isDisabled("#arStop") && /^Off/.test(await page.textContent("#arStatus")),
+    "auto-run: switching it off does not show");
+  const arCalls = await page.evaluate(() => window.__arCalls.join(","));
+  check(arCalls === "battery,set:true:false,set:false:false", `auto-run: the card called ${arCalls}`);
   check(errors.length === 0, `updates: page errors:\n  ${errors.join("\n  ")}`);
   await context.close();
-  console.log("ok - app updates card");
+  console.log("ok - app updates and auto-run cards");
 }
 
 async function run(browser, name, options) {
@@ -488,7 +557,10 @@ async function run(browser, name, options) {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(BASE, { waitUntil: "domcontentloaded" });
   await checkFirstRunGuide(page, name);
+  await page.waitForSelector("#signals", { state: "visible", timeout: 30_000 });
+  await checkHomeAndZones(page, name);
 
+  await openTab(page, name, "market");
   await page.waitForSelector(".tile", { timeout: WARM_TIMEOUT_MS });
   await page.waitForFunction(() => /^Not a tip service/.test(document.querySelector("#fitnessText")?.textContent.trim()),
     null, { timeout: 10_000 });
@@ -522,11 +594,11 @@ async function run(browser, name, options) {
     await page.evaluate(() => document.querySelector("#sheet.open [data-close]")?.click());
     await page.waitForSelector("#sheet:not(.open)", { state: "attached", timeout: 5_000 });
     for (const view of ["chart", "side", "news", "signals", "flow", "board", "research", "market"]) {  // they stay
-      await page.click(`#tabs button[data-view="${view}"]`);
+      await openTab(page, name, view);
       check(await page.isVisible("#fitness") && await page.isVisible("#dataLine"),
         `phone: the fitness banner or the data line is hidden on the ${view} screen`);
       const [title, purpose, label, line] = await page.evaluate((v) => {  // the bar names the tab and its purpose
-        const tab = document.querySelector(`#tabs button[data-view="${v}"]`);
+        const tab = document.querySelector(`#tabs button[data-view="${v}"], #subtabs button[data-view="${v}"]`);
         return [document.querySelector("#pageTitle").textContent, document.querySelector("#pagePurpose").textContent,
           tab.querySelector("span").textContent, tab.dataset.purpose];
       }, view);

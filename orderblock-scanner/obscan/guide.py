@@ -65,8 +65,14 @@ def with_plain(alert: dict[str, Any]) -> dict[str, Any]:
 
 START = (
     FITNESS_PLAIN,  # the verdict first, as on every first screen
-    "What it does: watches your NSE stocks and the main indices, finds price zones where big buyers or sellers "
-    "acted before, and buzzes when the price comes back to one.",
+    "What it does: runs two paper strategies at the open and two NIFTY options experiments (Signals), records the "
+    "news as it lands (Events), watches your NSE stocks and the main indices (Market), and finds price zones where "
+    "big buyers or sellers acted before, buzzing when the price comes back to one (Zones).",
+    "The four tabs at the bottom of a phone: Signals, the home screen; Events; Market, with Flow beside it; and "
+    "Zones, which holds the zone scanner's Board, Chart, Alerts and Research. Settings, Screens can hide Zones.",
+    "Auto-run (Settings, on a phone) starts the scanner at 08:30 on trading days and keeps it running overnight, "
+    "when the NSE filings the Signals rules check come out. Log in to your broker before 09:00 each trading day: "
+    "no app can do that for you, and a notification reminds you.",
     "When the phone buzzes: the first line says Buy idea or Sell idea, where to get in, where to get out if wrong "
     "and where to take profit. Write it down; don't place it.",
     "Is it working? The Data line under the top bar turns amber or red when prices are late, missing or jump. A "
@@ -93,12 +99,13 @@ TOP_BAR = (
     ("?", "This guide, open at the screen you are on."),
 )
 
-# The one line under each phone tab's name: what the tab is for. index.html carries them on the bottom bar's buttons
-# (data-purpose); test_guide keeps the two the same.
+# The one line under each phone screen's name: what the screen is for. index.html carries them on the buttons that
+# open the screens (data-purpose): Signals and Events in the bottom bar, the rest in the sub-tab strip of Market and
+# Zones (0.22.0). test_guide keeps the two the same, in the bar's order.
 TAB_PURPOSE = {
-    "market": "The market and your watchlist, right now",
-    "news": "News from every source, and what it may move",
     "signals": "Paper strategies at the open, after costs",
+    "news": "News from every source, and what it may move",
+    "market": "The market and your watchlist, right now",
     "flow": "Where today's money is going, not a signal",
     "board": "Setups near a zone, with option and costs",
     "chart": "Price chart with buyer and seller zones",
@@ -107,10 +114,29 @@ TAB_PURPOSE = {
 }
 
 SCREENS = (
-    ("market", "Market", "Your watchlist and the indices at a glance. On a phone it opens with the breadth: how many "
-     "stocks are up today and how many down. Each stock shows its price, today's change and whether it sits in or "
-     "near a zone. Tap one for its card: the plan in plain words, the levels, the option and the reasons. Tap an "
-     "index to see which sectors and stocks are moving it."),
+    ("signals", "Signals", "The home screen. Two strategies from earlier research, run here as paper trades on the "
+     "live feed of F&O stocks. Every gap is measured from the last price at 15:29 the session before, as in the "
+     "research, so the app must run through 15:30 the day before; a gap read from the official close is shown but not "
+     "counted. The results-day short, the main signal (\"works (backtest)\"): a stock filed its results with NSE "
+     "overnight and opens less than 2% away; sell at the open, the 5 most traded only. On a day NIFTY opens more than "
+     "0.09% below its own 15:29 price it sits out (the weak-open filter). The auction gap fade, buy side only "
+     "(\"paper-trade\"): a stock opens 2-8% lower (3-8% for a NIFTY 50 stock) while the market (the median liquid "
+     "stock) opens lower too, with no NSE filing from the company between 15:30 and 09:07 except a fund's NAV; buy at "
+     "the pre-open auction price, betting on part of the gap closing, the day's 5 largest gaps only. Both exit at the "
+     "15:14 close, the last price before 15:15, ahead of a broker's square-off of intraday (MIS) positions, published "
+     "from 15:15 to 15:26 by broker and segment. Ideas come from 09:02, while the pre-open still takes orders, on "
+     "Upstox; Kite states the auction price only after the orders close, so its ideas come too late to enter as "
+     "tested. Costs are the charges plus 3 bps slippage a side, never less than the research's 17 bps a round trip, on "
+     "₹2,00,000 a trade. The registered forward test counts, from 29 Dec 2026, only paper trades made under the "
+     "registered settings (each trade carries a fingerprint of them) on nights whose NSE filings the app read without "
+     "a gap; trades under changed settings are listed apart. The shadow bucket below it holds two NIFTY options paper "
+     "experiments (the expiry-day wing ratio and the expiry-eve iron condor), kept apart and never counted with it: "
+     "each card shows its exact rules, any open paper position and its own result in rupees after costs, first at the "
+     "backtest-equivalent fill (t+60s, a minute after the decision, where the research's backtest fills) and then at a "
+     "faster fill (t+0). Below them, the option-chain recorder saves NIFTY's options (the current and next weekly, the "
+     "13 strikes nearest the money) every 5 seconds from 09:05 to 15:30 into one CSV file a day on the phone, with "
+     "your broker login; Share sends a day's file, and the phone keeps the last 10 days. Paper and market data only: "
+     "the app places no order, and nothing here changes a zone alert, a grade or the zone forward test."),
     ("news", "Events", "Live news from every source, day and night: NSE filings; market, economy and company news "
      "from the business outlets; the RBI; and, from abroad, the US Fed, BBC Business and crude-oil news. Each row "
      "says when it came (before the open, market hours, after the close, overnight) and shows three times to the "
@@ -121,36 +147,16 @@ SCREENS = (
      "app. Beside each stock the app prices you see its move today and since the news came, so you can see whether "
      "the market cares. Tap a sector at the top to see only its news. Public news is usually priced within "
      "minutes: it is context, and nothing on this tab changes an alert, a grade or a plan."),
-    ("signals", "Signals", "Two strategies from earlier research, run here as paper trades on the live feed of "
-     "F&O stocks. Every gap is measured from the last price at 15:29 the session before, as in the research, so the "
-     "app must run through 15:30 the day before; a gap read from the official close is shown but not counted. The "
-     "results-day short, the main signal (\"works (backtest)\"): a stock filed its results with NSE overnight and "
-     "opens less than 2% away; sell at the open, the 5 most traded only. On a day NIFTY opens more than 0.09% below "
-     "its own 15:29 price it sits out (the weak-open filter). The auction gap fade, buy side only "
-     "(\"paper-trade\"): a stock opens 2-8% lower (3-8% for a NIFTY 50 stock) while the market (the median "
-     "liquid stock) opens lower too, with no NSE filing from the company between 15:30 and 09:07 except a fund's "
-     "NAV; buy at the pre-open auction price, betting on part of the gap closing, the day's 5 largest gaps only. "
-     "Both exit at the 15:14 close, the last price before 15:15, ahead of a broker's square-off of intraday "
-     "(MIS) positions, published from 15:15 to 15:26 by broker and segment. Ideas come from 09:02, while the "
-     "pre-open still "
-     "takes orders, on Upstox; Kite states the auction price only after the orders close, so its ideas come too "
-     "late to enter as tested. Costs are the charges plus 3 bps slippage a side, never less than the research's 17 "
-     "bps a round trip, on ₹2,00,000 a trade. The registered forward test counts, from 29 Dec 2026, only paper "
-     "trades made under the registered settings (each trade carries a fingerprint of them) on nights whose NSE "
-     "filings the app read without a gap; trades under changed settings are listed apart. The shadow bucket below "
-     "it holds two NIFTY options paper experiments (the expiry-day wing ratio and the expiry-eve iron condor), "
-     "kept apart and never counted with it: each card shows its exact rules, any open paper position and its own "
-     "result in rupees after costs, first at the backtest-equivalent fill (t+60s, a minute after the decision, where "
-     "the research's backtest fills) and then at a faster fill (t+0). Below them, the option-chain recorder saves "
-     "NIFTY's options (the current and next weekly, the 13 strikes nearest the money) every 5 seconds from 09:05 to "
-     "15:30 into one CSV file a day on "
-     "the phone, with your broker login; Share sends a day's file, and the phone keeps the last 10 days. Paper and "
-     "market data only: the app places no order, and nothing here changes a zone alert, a grade or the zone forward "
-     "test."),
-    ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
-     "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),
-    ("board", "Board", "Every stock setup in or near a zone right now, with its option, an after-costs verdict and "
-     "the time left to enter and exit. Research rows, not trade calls: it shows what the app is watching."),
+    ("market", "Market", "Your watchlist and the indices at a glance, first of the two screens under Market. On a "
+     "phone it opens with the breadth: how many stocks are up today and how many down. Each stock shows its price, "
+     "today's change and whether it sits in or near a zone. Tap one for its card: the plan in plain words, the levels, "
+     "the option and the reasons. Tap an index to see which sectors and stocks are moving it."),
+    ("flow", "Flow", "Beside Market, under the Market tab. Where today's money is going: which sectors and stocks "
+     "trade more than usual, and how the index options are positioned. It describes the day; nothing on it was tested "
+     "as a reason to trade."),
+    ("board", "Board", "First of the zone scanner's four screens under Zones. Every stock setup in or near a zone "
+     "right now, with its option, an after-costs verdict and the time left to enter and exit. Research rows, not trade "
+     "calls: it shows what the app is watching."),
     ("chart", "Chart", "The price chart of the stock you picked, with its zones drawn on it: green boxes are demand "
      "(buyers), red boxes are supply (sellers), faint ones are broken. Pick a stock on Market first."),
     ("side", "Alerts", "Every buzz of the day. Priority shows the critical and high ones; All shows everything. Each "
