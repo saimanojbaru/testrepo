@@ -450,6 +450,107 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Trading ideas: plain names, what to do, and how sure (0.23.0)
+
+The Signals tab is now **Trading ideas**, and it reads as things to do instead of codes. This is display only: no
+rule, number, fingerprint or count changed, and the app still places no order.
+
+**Plain names.** The research's codes now appear only in each idea's evidence panel ("Research code") and in the files.
+
+| Name on screen | Research code | Was called | Bucket |
+|---|---|---|---|
+| Results-day short | S2_G | Results-day short | registered |
+| Gap-down rebound buy | S1b, long only | Auction gap fade | registered |
+| Expiry-day option skew buy | SHADOW_WING_RATIO | Expiry-day wing ratio | shadow |
+| Expiry-eve range trade (condor) | SHADOW_EVE_CONDOR | Expiry-eve iron condor | shadow |
+
+**What to do, on every card.** Each idea says what to buy or sell, when to get in, when to get out, the stop rule and
+the size. For example, for a made-up stock: *Buy EXAMPLE-A in the pre-open: order between 09:00 and 09:07, filled at
+the auction price at about 09:08. Sell it at the 15:14 close (the last price before 15:15). No stop-loss: none was
+tested. Size ₹2,00,000, about 161 shares at ₹1,240.50.* An idea seen after 09:07 says it cannot be entered at the
+price that was tested. Each shadow card names the exact strikes at NIFTY's price now: the skew buy's call or put 100
+points in the money, and the condor's four legs.
+
+**A confidence grade, by a fixed rule shown on the tab** (*How the confidence grade works*):
+
+* **High:** positive after costs in both periods (2022-24, when the rules were picked, and 2025-26, untouched),
+  every check passed, and today's setup inside what was tested.
+* **Medium:** positive in both periods, but a check failed or was not reported, or the sample is thin (under 100
+  trades in 2025-26, or not reported).
+* **Experimental:** a shadow-bucket idea, today's setup outside what was tested, or the two periods not both shown
+  positive. A shadow idea never shows above Medium until it passes its own forward test.
+* "Not reported" never counts as passed. The reasons show as ✓ passed, ✗ failed and – not reported or not known
+  yet, each with its words for a screen reader, never as a percentage.
+
+**The evidence panel** (*Why Medium: the evidence*) on every idea has four parts:
+
+* the backtest by period, with trades and win rate;
+* the six robustness checks: deflated Sharpe, placebo dates, bootstrap, slower fills, another market, and
+  significance (t ≥ 1.96);
+* today's fit (below);
+* the live forward test so far.
+
+**The figures, exactly as the research thread reported them.** The app has not re-measured any of them.
+
+| Idea | 2022-24 | 2025-26 | 2025-26 trades | Checks reported | Also reported |
+|---|---|---|---|---|---|
+| Results-day short | +74 bps | +68 bps | 455 | none | with the weak-open filter; without it +42 and +56 |
+| Gap-down rebound buy | +40 bps | +20 bps | not reported | none | the short side made about 0 in 2025-26; ETFs' stale opening prices had made 36% of the earlier result |
+| Expiry-day option skew buy | +9.2% of premium | +10.4% of premium | not reported | significance failed (t 1.88); slower fills not reported | the research expects +3% to +8% of premium once fills are slower |
+| Expiry-eve range trade (condor) | not split | not split | not reported | significance failed (t 1.94); another market failed (Sensex) | +5.55% of the maximum loss a trade |
+
+No idea has a win rate reported. The skew buy's two figures are read in the order the research thread's note gave
+them (2022-24, then 2025-26).
+
+**Today's fit.** Each registered idea is checked against what was tested:
+
+* inside the rule's numbers (the gap, and NIFTY's or the market's open);
+* turnover the session before, against the research's ₹50 crore floor (the research used a 20-day median);
+* when the results were filed;
+* whether all the night's filings were read;
+* whether the gap was read from the 15:29 price;
+* whether it was seen by 09:07;
+* whether it was made under the registered settings.
+
+Each shadow idea is checked on its expiry. A weekly expiry is what was tested. A monthly one is flagged, because the
+research has not said whether its backtest took monthly expiries. That includes Mon 25 Jan 2027, the January monthly
+expiry moved a day earlier by Republic Day.
+
+**Grades tonight:**
+
+| Idea | Grade |
+|---|---|
+| Results-day short | Medium |
+| Gap-down rebound buy | Medium |
+| Expiry-day option skew buy | Experimental |
+| Expiry-eve range trade (condor) | Experimental |
+
+Both registered rules are Medium because none of their six checks has been reported. **Nothing is High.** An idea
+reaches High only when three things hold:
+
+* the research reports its checks and its 2025-26 trade count;
+* they pass;
+* the day's setup is inside what was tested.
+
+**The forward test** is shown beside the grade as a running estimate. No stopping rule or verdict threshold is
+registered ([`docs/signals-forward-test.md`](docs/signals-forward-test.md)), so it never moves the grade.
+
+**Elsewhere:**
+
+* A new-idea alert now ends with *no stop-loss; ₹2,00,000 a trade* (at the default size) and *Confidence: Medium; the
+  reasons are on the Trading ideas tab*.
+* Telegram has `/ideas`; `/strategies` and `/signals` give the same answer.
+* The guide has two new words: *Confidence* and *Robustness checks*.
+
+**Unchanged, and pinned by the tests:**
+
+* the fingerprints: results short `8531f2d9a3bd`, gap-down rebound buy `8fe07fd89a4a`, skew buy `1aab2422a3c2`,
+  condor `505fdd780f03` (a name, a code or the plain words are not part of any fingerprint);
+* the rules, the shadow rules' text, the counts and the files;
+* the zone side.
+
+Not financial advice.
+
 ## Auto-run and four tabs (0.22.0)
 
 You asked for two things: the app should run by itself while the market is live, and it had too many tabs.

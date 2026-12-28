@@ -153,7 +153,7 @@ COMMON_PARAMS: tuple[tuple[str, Any], ...] = (
     ("option_charges", (OPTION_RATES["options"].stt_sell, OPTION_RATES["options"].exchange,
                         OPTION_RATES["options"].stamp_buy, SEBI_FEE, GST)))
 EXPERIMENTS: dict[str, Experiment] = {e.key: e for e in (
-    Experiment("wing_ratio", "Expiry-day wing ratio", "NIFTY options, the expiring week",
+    Experiment("wing_ratio", "Expiry-day option skew buy", "NIFTY options, the expiring week",
                "On NIFTY's expiry day, every 5 minutes from 12:01 to 14:51, it compares the put 200 points below "
                "the money with the call 200 points above. When the put is unusually dear against the call it buys "
                "the call 100 points in the money; when unusually cheap, the put. Held 45 minutes, to 15:14 at most.",
@@ -162,7 +162,7 @@ EXPERIMENTS: dict[str, Experiment] = {e.key: e for e in (
                COMMON_PARAMS + (("bars", (WING_FIRST_MIN, WING_LAST_MIN, WING_BAR_MIN, WING_DECIDE_MIN)),
                                 ("away", (WING_AWAY, TRADE_AWAY)), ("hours", WING_HOURS), ("z", (Z_CALL, Z_PUT)),
                                 ("hold_min", HOLD_MIN), ("cap_min", CAP_MIN), ("premium", PREMIUM))),
-    Experiment("eve_condor", "Expiry-eve iron condor", "NIFTY options, the next day's expiry",
+    Experiment("eve_condor", "Expiry-eve range trade (condor)", "NIFTY options, the next day's expiry",
                "The session before NIFTY's expiry, at 15:20, it sells the call 100 points above and the put 100 "
                "points below the money and buys the call and the put 500 points out as cover. On the expiry day it "
                "closes them all once NIFTY closes a minute further from the strike than the 15:19 straddle's price, "
@@ -674,7 +674,8 @@ class ShadowRun:
                         "plain": exp.plain, "rules": exp.rules.split("\n") if exp.rules else [],
                         "pending": exp.pending, "fingerprint": exp.fingerprint(),
                         "window": day_hhmm(start) + (f"-{hhmm(end - 60)}" if end - start > 60 else ""),
-                        "starts": start, "expiry": day_hhmm(day_start_utc(expiry))[:6], "live": start <= now < end,
+                        "starts": start, "expiry": day_hhmm(day_start_utc(expiry))[:6], "expiry_day": expiry,
+                        "live": start <= now < end,
                         "open": [position_view(p) for p in self.positions if p["experiment"] == key],
                         "last_check": check_view(checks[-1]) if checks else None,
                         "recent": [trade_view(r) for r in reversed(current[-5:])],
@@ -686,7 +687,7 @@ class ShadowRun:
         return {"experiments": out, "capital": PAPER_CAPITAL,
                 "note": "Shadow bucket: paper experiments kept apart from the registered test and never counted with "
                         "it. Rupees after costs at last prices (and at the bid and ask): the condor on a paper "
-                        "capital of Rs 10 lakh, the wing ratio Rs 25,000 of premium a trade. Each result is given at "
+                        "capital of Rs 10 lakh, the skew buy Rs 25,000 of premium a trade. Each result is given at "
                         "the backtest-equivalent fill (t+60s: the backtest fills at the close of the next 1-minute "
                         "candle) and at the faster fill (t+0, the quote at the decision or exit)."}
 

@@ -1,7 +1,9 @@
-// The Signals tab: two strategies from research (the results-day short, the main signal, and the auction gap fade,
-// buy side only), run here on the live feed as paper trades. Each idea says why it was picked, when it was seen, its
-// entry and planned exit, and its result after costs. The registered tally counts only trades made under the
-// registered settings; the shadow bucket (two NIFTY options experiments) is shown apart and never counted with it.
+// The Trading ideas tab: two strategies from research (the results-day short, the main signal, and the gap-down
+// rebound buy), run here on the live feed as paper trades. Each idea says what to buy or sell, when to get in and out,
+// the stop rule and the size, why it was picked, and its confidence grade by a fixed rule, with the reasons as ticks
+// and crosses and the research's evidence behind them (obscan/confidence.py). The registered tally counts only trades
+// made under the registered settings; the shadow bucket (two NIFTY options experiments) is shown apart and never
+// counted with it.
 // Display and alerts only: no button places anything, and nothing here reaches a zone alert, a grade or the forward
 // test (tests/test_strategydesk.py).
 import { esc, fmtPx } from "./market.js";
@@ -16,6 +18,42 @@ const bps = (v) => (v == null ? "—" : `${sign(v)}${Math.abs(v).toFixed(1)} bps
 const tone = (v) => (v == null || v === 0 ? "" : v > 0 ? "up" : "down");
 const rupee = (v) => (v == null ? "—" : `${sign(v)}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`);
 const px = (v) => (v == null ? "—" : `₹${fmtPx(v)}`);
+
+const MARK = { pass: ["✓", "passed"], fail: ["✗", "failed"], unknown: ["–", "not reported or not known yet"] };
+const GRADE_CLASS = { High: "g-high", Medium: "g-medium", Experimental: "g-exp" };
+const NOT_TRADED = new Set(["dropped", "missed"]);
+
+/** Reasons as ticks, crosses and dashes, each with its word for a screen reader. */
+function marksHtml(marks) {
+  if (!marks?.length) return "";
+  return `<ul class="sg-marks">${marks.map((m) => {
+    const [sym, word] = MARK[m.state] || MARK.unknown;
+    return `<li class="m-${esc(m.state)}"><b aria-hidden="true">${sym}</b><span><span class="sr">${word}: </span>${
+      esc(m.text)}</span></li>`;
+  }).join("")}</ul>`;
+}
+
+function gradeChip(g) {
+  if (!g?.grade) return "";
+  return `<span class="sg-grade ${GRADE_CLASS[g.grade] || "g-exp"}">${esc(g.grade)} confidence</span>`;
+}
+
+/** The research behind an idea: the backtest by period, the robustness checks, and the forward test so far. */
+function evidenceHtml(ev, forward, grade) {
+  if (!ev) return "";
+  const rows = ev.periods.map((p) => `<tr><th scope="row">${esc(p.label)}</th><td class="num">${esc(p.net)}</td>
+    <td class="num">${esc(p.trades)}</td><td class="num">${esc(p.win)}</td></tr>`).join("");
+  return `<details class="sg-plain sg-ev"><summary>Why ${esc(grade?.grade || "this grade")}: the evidence</summary>
+    ${marksHtml(grade?.marks)}
+    <table class="sg-evt"><caption>Backtest, the average trade after costs</caption>
+      <thead><tr><th scope="col">Period</th><th scope="col" class="num">Average</th><th scope="col" class="num">Trades</th>
+      <th scope="col" class="num">Won</th></tr></thead><tbody>${rows}</tbody></table>
+    ${ev.note ? `<p>${esc(ev.note)}</p>` : ""}
+    <h4>Robustness checks</h4>${marksHtml(ev.checks)}
+    <h4>Live forward test so far</h4>${marksHtml(forward ? [forward] : [])}
+    <p><small>${esc(ev.source)} Research code: ${esc(ev.code)}.</small></p>
+  </details>`;
+}
 
 /** The reason line names the filing; this only links to it, so it can be read before acting. */
 function filingsHtml(r) {
@@ -54,8 +92,12 @@ function rowHtml(r) {
   if (!r.checked && r.check_note) notes.push(`${icon("alert")}<span>Not counted: ${esc(r.check_note)}</span>`);
   if (!r.early) notes.push(`${icon("clock")}<span>Seen at ${esc(r.seen)}, too late to enter as tested: counted
     apart from the on-time ones.</span>`);
-  if (r.note) notes.push(`${icon("info")}<span>${esc(r.note)}</span>`);
+  if (r.note && !(r.how || "").includes(r.note)) notes.push(`${icon("info")}<span>${esc(r.note)}</span>`);  // once
   const side = r.side === "Buy" ? "up" : "down";
+  const traded = !NOT_TRADED.has(r.state);
+  const conf = traded && r.grade ? `<div class="sg-conf">${gradeChip(r.grade)}${marksHtml(r.grade.marks)}
+    <details class="sg-plain"><summary>Today's setup against what was tested</summary>${marksHtml(r.fit)}</details>
+    </div>` : "";
   return `<article class="sg-row s-${esc(r.state)}">
     <div class="sg-head">
       <b class="sg-sym">${esc(r.symbol)}</b>
@@ -63,7 +105,9 @@ function rowHtml(r) {
       <span class="sg-state">${esc(r.state_word)}</span>
       <small class="sg-seen">seen ${esc(r.seen)}</small>
     </div>
-    <div class="sg-why">${esc(r.why)}</div>
+    ${r.how ? `<div class="sg-how">${esc(r.how)}</div>` : ""}
+    ${conf}
+    <div class="sg-why"><small>Why:</small> ${esc(r.why)}</div>
     <div class="sg-gap num"><small>${esc(r.base_word || "15:29 price")} the session before</small> ${px(r.prev_close)}
       <small>→ ${esc(r.seen)}</small> ${px(r.ref)}${r.market_pct == null ? ""
         : ` <small>· market ${pct(r.market_pct)}</small>`}</div>
@@ -78,7 +122,9 @@ function ruleHtml(rule, rows) {
   const body = rows.length ? rows.map(rowHtml).join("") : '<div class="empty small">No idea today.</div>';
   return `<section class="sg-rule">
     <div class="sg-rh"><h3>${esc(rule.name)}</h3><span class="sg-label">${esc(rule.label)}</span>
-      <small>enter at ${esc(rule.entry)} · exit ${esc(rule.exit)}</small></div>
+      ${gradeChip(rule.grade)}</div>
+    ${rule.how ? `<div class="sg-how">${esc(rule.how)}</div>` : ""}
+    ${evidenceHtml(rule.evidence, rule.forward, rule.grade)}
     <details class="sg-plain"><summary>The rule, in plain words</summary><p>${esc(rule.plain)}</p>
       <p><small>Research before this app: ${esc(rule.claim)}</small></p>
       <p><small>Registered settings fingerprint: ${esc(rule.fingerprint)}</small></p></details>
@@ -155,9 +201,11 @@ function shadowHtml(s) {
       <ol class="sg-shadow-list">${e.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>
       <small>Rules print ${esc(e.fingerprint)}: a change to any rule or number changes it.</small></details>` : "";
     return `<div class="sg-tally sg-shadow">
-      <div class="sg-th"><b>${esc(e.name)}</b><small>${esc(e.code || "")}</small></div>
+      <div class="sg-th"><b>${esc(e.name)}</b>${gradeChip(e.grade)}</div>
       <small>${esc(e.instrument)} · paper only</small>
-      <small>${esc(e.plain)}</small>
+      ${e.how ? `<div class="sg-how">${esc(e.how)}</div>` : `<small>${esc(e.plain)}</small>`}
+      ${marksHtml(e.fit)}
+      ${evidenceHtml(e.evidence, e.forward, e.grade)}
       <div><small>next window</small> <b>${esc(e.window)}</b> <small>for the ${esc(e.expiry)} expiry${e.live
         ? " · open now" : ""}</small></div>
       ${(e.open || []).map(shadowOpenHtml).join("")}
@@ -252,13 +300,16 @@ export class SignalsView {
     this.data = d;
     if (d.enabled === false) {
       this.set("sub", "Off");
-      this.set("status", '<div class="notice">Signals is off in Settings. Turn it on to see the two paper strategies.</div>');
-      ["rules", "exit", "registered", "tally", "history", "shadow"].forEach((k) => this.set(k, ""));
-      this.set("chain", chainHtml(d.chain));  // the recorder runs with Signals off too
+      this.set("status", '<div class="notice">Trading ideas is off in Settings. Turn it on to see the two paper strategies.</div>');
+      ["graderule", "rules", "exit", "registered", "tally", "history", "shadow"].forEach((k) => this.set(k, ""));
+      this.set("chain", chainHtml(d.chain));  // the recorder runs with the ideas off too
       return;
     }
     this.set("sub", `${esc(d.day)} · ${esc(d.phase)}`);
     this.set("status", this.statusHtml(d));
+    this.set("graderule", d.grade_rule?.length ? `<details class="sg-plain sg-gr"><summary>How the confidence grade
+      works</summary><ul class="sg-marks">${d.grade_rule.map((line) => `<li><span>${esc(line)}</span></li>`).join("")}
+      </ul></details>` : "");
     const rows = d.rows || [];
     this.set("rules", d.rules.map((rule) => ruleHtml(rule, rows.filter((r) => r.rule === rule.key))).join(""));
     this.set("exit", d.exit_note ? `<div class="notice">${icon("clock")}<span>${esc(d.exit_note)}</span></div>` : "");
@@ -279,7 +330,7 @@ export class SignalsView {
     }
     if (d.feed?.name === "kite") out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.feed.note)}</span></div>`);
     if (d.news && d.news.state !== "ok" && !d.sample) out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.news.note)}</span></div>`);
-    if (!d.alerts) out.push(`<div class="notice">${icon("bell")}<span>Alerts for these ideas are off in Settings, Signals:
+    if (!d.alerts) out.push(`<div class="notice">${icon("bell")}<span>Alerts for these ideas are off in Settings, Trading ideas:
       the tab still fills in.</span></div>`);
     if (d.refs && !d.refs.ok && !d.sample) out.push(`<div class="notice warn">${icon("alert")}<span>${esc(d.refs.note)}</span></div>`);
     const gap = (g) => (g?.gap_pct == null ? "not known yet" : pct(g.gap_pct));
@@ -303,11 +354,13 @@ export class SignalsView {
 }
 
 const SHELL = `
-  <div class="flow-head"><h2>Signals</h2><small data-k="sub"></small></div>
+  <div class="flow-head"><h2>Trading ideas</h2><small data-k="sub"></small></div>
   <div class="bd-banner notice info"><svg class="ico"><use href="#i-info"/></svg><span>Paper trades only: the app places
     no order. Two strategies from earlier research, now tested forward here, after costs; the line above judges the
-    zone alerts, and these keep their own tally below. Not financial advice.</span></div>
+    zone alerts, and these keep their own tally below. Each idea says what to buy or sell, when to get in and out, and
+    how confident the evidence lets the app be. Not financial advice.</span></div>
   <div class="sg-status" data-k="status"></div>
+  <div data-k="graderule"></div>
   <div class="sg-rules" data-k="rules"></div>
   <div class="sg-status" data-k="exit"></div>
   <div class="block">

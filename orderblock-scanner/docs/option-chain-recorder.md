@@ -1,7 +1,7 @@
 # NIFTY option-chain recorder (0.21.0)
 
 The app records NIFTY's option chain on the phone, read-only, with the broker login it already has. It saves one CSV
-file a day, and the Signals tab shares it. It is market data for research. It places no order and sends no alert.
+file a day, and the Trading ideas tab shares it. It is market data for research. It places no order and sends no alert.
 Not financial advice.
 
 ## What it records, and when
@@ -27,9 +27,9 @@ Not financial advice.
 * **Asked, not streamed.** The live stream and its watch list are unchanged, so the registered forward test reads
   the same feed as before.
 * **Off on the practice feed**, whose prices are made up. It is also off while the feed is not running: log in to the
-  broker in Settings. It runs whether the Signals switch is on or off.
+  broker in Settings. It runs whether the Trading ideas switch is on or off.
 * **A failed snapshot** is tried again in the next 5 seconds. After 3 failures in a row, it tries every 30 seconds
-  until one works. The Signals tab shows the failure and its reason.
+  until one works. The Trading ideas tab shows the failure and its reason.
 
 ## The file
 
@@ -37,7 +37,7 @@ Not financial advice.
   `settings.json`). The header is the first line, and rows are added as the day goes on.
 * **Size**: about 240,000 rows and 25 MB a day. The phone keeps the newest 10 days and deletes older ones when a new
   day starts, so the files can use up to about 250 MB.
-* **Sharing**: Signals tab, *Option-chain recorder*. Each day is listed with its size and a **Share** button. Share
+* **Sharing**: Trading ideas tab, *Option-chain recorder*. Each day is listed with its size and a **Share** button. Share
   opens the Android share sheet (Drive, Gmail, Files and so on). On the desktop the button is **Download**. Today's
   file can be shared while it is still being written: the copy ends at the last complete row.
 * **Telegram** `/strategies` adds one line: the recorder's state and today's file size.
@@ -65,7 +65,7 @@ If the broker does not price a contract in a snapshot, that contract has no row 
 
 ## The shadow bucket's fills come from the same quotes
 
-The shadow bucket needs quotes at set moments: the condor's 15:20 decision, the wing ratio's decisions on expiry day
+The shadow bucket needs quotes at set moments: the condor's 15:20 decision, the skew buy's (wing ratio's) decisions on expiry day
 (12:01:00, 12:06:00 ... 14:51:00, from 0.21.1), each fill's second look a minute later, and each exit. At each of those moments, its legs are added to that
 moment's snapshot. One request serves both, so the rows written are the exact quotes its paper fills used. Legs
 outside the 13 strikes, such as the condor's wings 500 points away, are recorded only at those moments. Such a

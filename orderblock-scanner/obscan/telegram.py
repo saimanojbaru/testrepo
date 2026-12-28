@@ -161,8 +161,9 @@ HELP = (
     "/review - research: how finished plan trades did, by grade and against random entries, and the latest ones\n"
     "/news [SYMBOL] - the latest events from every source, each with its times and the sectors and stocks it may "
     "move (display only)\n"
-    "/strategies - today's results-day short and auction gap fade ideas, their paper trades after costs, the "
-    "registered forward tally and the shadow bucket (paper only, no orders)\n"
+    "/ideas - the trading ideas: today's results-day short and gap-down rebound buy, each with what to buy or sell, "
+    "when to get in and out, its size and confidence grade, their paper trades after costs, the registered forward "
+    "tally and the shadow bucket (paper only, no orders; /strategies and /signals do the same)\n"
     "/grades - what grade A, B and C mean, in plain words and rupees; /grades why - why A needs 13:00\n"
     "/priority - today's high and critical alerts\n"
     "/digest - alerts held back by the cooldown or the hourly cap\n"
@@ -372,7 +373,7 @@ class TelegramBot:
             "/priority": self._priority, "/digest": self._digest, "/level": self._level, "/record": self._record,
             "/events": self._events, "/flow": self._flow, "/board": self._board, "/profile": self._profile,
             "/factors": self._factors, "/news": self._news_cmd, "/strategies": self._strategies_cmd,
-            "/signals": self._strategies_cmd,
+            "/signals": self._strategies_cmd, "/ideas": self._strategies_cmd,
         }
         handler = handlers.get(command)
         return handler(args) if handler else f"Unknown command {command}.\n\n{HELP}"
@@ -612,7 +613,7 @@ class TelegramBot:
 
     def _strategies_cmd(self, _args: list[str]) -> str:
         if self._strategies is None:
-            return "The Signals tab is not available here."
+            return "The Trading ideas tab is not available here."
         return strategies_text(self._strategies(), MAX_MESSAGE)
 
     def _board(self, _args: list[str]) -> str:

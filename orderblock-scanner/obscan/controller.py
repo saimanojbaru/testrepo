@@ -282,10 +282,11 @@ class Controller:
             return []  # no live prices: the practice feed has no pre-open, and its tab shows made-up rows
         now = rt.exchange_now()
         self.strategies.keep_refs(now, rt.prices)
-        events = self.strategies.step(now, self._strategy_quotes(rt, now), self._night_filings(now))
+        quotes = self._strategy_quotes(rt, now)
+        events = self.strategies.step(now, quotes, self._night_filings(now))
         if not events:
             return []
-        alerts = self.strategies.alerts(events, now, TRADE_VALUE, self._strategy_prefs.alerts)
+        alerts = self.strategies.alerts(events, now, TRADE_VALUE, self._strategy_prefs.alerts, quotes.value_cr)
         for alert in alerts:
             self._deliver_strategy(alert)
         self.hub.broadcast({**self.strategies_message(), "alerts_sent": alerts})

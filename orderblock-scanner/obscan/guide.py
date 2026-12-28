@@ -65,13 +65,15 @@ def with_plain(alert: dict[str, Any]) -> dict[str, Any]:
 
 START = (
     FITNESS_PLAIN,  # the verdict first, as on every first screen
-    "What it does: runs two paper strategies at the open and two NIFTY options experiments (Signals), records the "
+    "What it does: runs two paper strategies at the open and two NIFTY options experiments (Trading ideas), records "
+    "the "
     "news as it lands (Events), watches your NSE stocks and the main indices (Market), and finds price zones where "
     "big buyers or sellers acted before, buzzing when the price comes back to one (Zones).",
-    "The four tabs at the bottom of a phone: Signals, the home screen; Events; Market, with Flow beside it; and "
+    "The four tabs at the bottom of a phone: Trading ideas, the home screen; Events; Market, with Flow beside it; "
+    "and "
     "Zones, which holds the zone scanner's Board, Chart, Alerts and Research. Settings, Screens can hide Zones.",
     "Auto-run (Settings, on a phone) starts the scanner at 08:30 on trading days and keeps it running overnight, "
-    "when the NSE filings the Signals rules check come out. Log in to your broker before 09:00 each trading day: "
+    "when the NSE filings the trading ideas check come out. Log in to your broker before 09:00 each trading day: "
     "no app can do that for you, and a notification reminds you.",
     "When the phone buzzes: the first line says Buy idea or Sell idea, where to get in, where to get out if wrong "
     "and where to take profit. Write it down; don't place it.",
@@ -100,10 +102,10 @@ TOP_BAR = (
 )
 
 # The one line under each phone screen's name: what the screen is for. index.html carries them on the buttons that
-# open the screens (data-purpose): Signals and Events in the bottom bar, the rest in the sub-tab strip of Market and
-# Zones (0.22.0). test_guide keeps the two the same, in the bar's order.
+# open the screens (data-purpose): Trading ideas and Events in the bottom bar, the rest in the sub-tab strip of Market
+# and Zones (0.22.0). test_guide keeps the two the same, in the bar's order.
 TAB_PURPOSE = {
-    "signals": "Paper strategies at the open, after costs",
+    "signals": "Paper ideas: what to trade, when, how sure",
     "news": "News from every source, and what it may move",
     "market": "The market and your watchlist, right now",
     "flow": "Where today's money is going, not a signal",
@@ -114,12 +116,17 @@ TAB_PURPOSE = {
 }
 
 SCREENS = (
-    ("signals", "Signals", "The home screen. Two strategies from earlier research, run here as paper trades on the "
-     "live feed of F&O stocks. Every gap is measured from the last price at 15:29 the session before, as in the "
+    ("signals", "Trading ideas", "The home screen. Two strategies from earlier research, run here as paper trades on "
+     "the live feed of F&O stocks. Each idea says in plain words what to buy or sell, when to get in and when to get "
+     "out, the stop rule (none was tested) and the size, and carries a confidence grade, High, Medium or "
+     "Experimental, by a fixed rule shown on the tab: its reasons as ticks and crosses, and the research's figures "
+     "behind them, by period and check; what the research has not reported shows as not reported and never counts "
+     "as passed. Every gap is measured from the last price at 15:29 the session before, as in the "
      "research, so the app must run through 15:30 the day before; a gap read from the official close is shown but not "
      "counted. The results-day short, the main signal (\"works (backtest)\"): a stock filed its results with NSE "
      "overnight and opens less than 2% away; sell at the open, the 5 most traded only. On a day NIFTY opens more than "
-     "0.09% below its own 15:29 price it sits out (the weak-open filter). The auction gap fade, buy side only "
+     "0.09% below its own 15:29 price it sits out (the weak-open filter). The gap-down rebound buy (the research's "
+     "gap fade, buy side only, "
      "(\"paper-trade\"): a stock opens 2-8% lower (3-8% for a NIFTY 50 stock) while the market (the median liquid "
      "stock) opens lower too, with no NSE filing from the company between 15:30 and 09:07 except a fund's NAV; buy at "
      "the pre-open auction price, betting on part of the gap closing, the day's 5 largest gaps only. Both exit at the "
@@ -130,7 +137,8 @@ SCREENS = (
      "₹2,00,000 a trade. The registered forward test counts, from 29 Dec 2026, only paper trades made under the "
      "registered settings (each trade carries a fingerprint of them) on nights whose NSE filings the app read without "
      "a gap; trades under changed settings are listed apart. The shadow bucket below it holds two NIFTY options paper "
-     "experiments (the expiry-day wing ratio and the expiry-eve iron condor), kept apart and never counted with it: "
+     "experiments (the expiry-day option skew buy and the expiry-eve range trade, a condor), kept apart and never "
+     "counted with it: "
      "each card shows its exact rules, any open paper position and its own result in rupees after costs, first at the "
      "backtest-equivalent fill (t+60s, a minute after the decision, where the research's backtest fills) and then at a "
      "faster fill (t+0). Below them, the option-chain recorder saves NIFTY's options (the current and next weekly, the "
@@ -292,6 +300,15 @@ WORDS = (
      "fitting old data."),
     ("Design year", "The year of data the rules were built on. Results there flatter the rules, so the app also "
      "reports held-out stocks and years."),
+    ("Confidence (High, Medium, Experimental)", "How far the research's evidence backs a trading idea, by a fixed "
+     "rule. High: positive after costs in both test periods (2022-24, when the rules were picked, and 2025-26, "
+     "untouched), every robustness check passed, and today's setup inside what was tested. Medium: positive in both, "
+     "but a check failed or was not reported, or too few trades. Experimental: a shadow-bucket idea, today outside "
+     "what was tested, or not positive in both. Not reported never counts as passed, and no grade is a percentage."),
+    ("Robustness checks", "Tests of whether a backtest's profit is real or luck: the deflated Sharpe (still good "
+     "after allowing for the many versions tried), placebo dates (the same rule on random days makes nothing), the "
+     "bootstrap (resampled trades stay above zero), slower fills, another market, and significance (a t-statistic "
+     "of at least 1.96)."),
     ("Forward test", f"The app's test on live prices from {REGISTERED_TEXT}: every grade-A alert is scored after "
      "costs as if you had traded it, with no money at risk. It is judged after "
      f"{LOOKS[0]} grade-A trades, then at {', '.join(str(n) for n in LOOKS[1:-1])} and {LOOKS[-1]}, and stops "
@@ -302,11 +319,12 @@ WORDS = (
      "registration and starting a new test."),
     ("Practice", "Simulated prices (the Simulator feed) or practice option quotes. The PRACTICE pill shows it; "
      "practice results never count in the forward test."),
-    ("bps (basis points)", "A hundredth of a percent: 100 bps is 1%. The Signals tab gives each paper trade's "
+    ("bps (basis points)", "A hundredth of a percent: 100 bps is 1%. The Trading ideas tab gives each paper trade's "
      "result in bps after costs, so +50 bps on a ₹2,00,000 trade is ₹1,000, and costs of 17 bps are ₹340."),
     ("Pre-open auction", "From 09:00 to 09:07 NSE collects orders without trading, then at about 09:08 matches them "
      "at one price, the official open. Upstox shows the price it would match at while orders come in; Kite shows it "
-     "only after. The Signals tab's gap fade and results short enter at that price, so their ideas have to come "
+     "only after. The Trading ideas tab's results-day short and gap-down rebound buy enter at that price, so their "
+     "ideas have to come "
      "before 09:07."),
     ("Paper trading", "Writing a trade down instead of placing it, then checking how it would have done. The "
      "Practice record does this for every plan alert."),

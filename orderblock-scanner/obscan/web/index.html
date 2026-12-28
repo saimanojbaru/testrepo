@@ -44,7 +44,7 @@
     <h1 id="pageTitle" class="page-title">Market</h1>
     <p id="pagePurpose" class="page-purpose">The market and your watchlist, right now</p>
     <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
-      <button type="button" data-left="signals" class="on" title="two paper strategies from research on the live feed: ideas before the open, their paper trades and results after costs; no order is placed">Signals</button>
+      <button type="button" data-left="signals" class="on" title="two paper strategies from research on the live feed: what to buy or sell before the open, when to get out, how sure the evidence is, and the paper results after costs; no order is placed">Trading ideas</button>
       <button type="button" data-left="news" title="live news from every source, day and night, with the sectors and stocks it may move: context, it changes no alert">Events</button>
       <button type="button" data-left="market">Market</button>
       <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
@@ -138,7 +138,7 @@
     </section>
 
     <section class="panel news" id="news" aria-label="news"></section>
-    <section class="panel signals" id="signals" aria-label="signals"></section>
+    <section class="panel signals" id="signals" aria-label="trading ideas"></section>
     <section class="panel flow" id="flow" aria-label="flow"></section>
     <section class="panel board" id="board" aria-label="board"></section>
     <section class="panel research" id="research" aria-label="research"></section>
@@ -180,7 +180,7 @@
 
   <nav id="tabs" aria-label="tabs">
     <button type="button" data-view="signals" class="on" aria-current="page"
-      data-purpose="Paper strategies at the open, after costs"><svg class="ico"><use href="#i-signal"/></svg><span>Signals</span><i id="signalsDot" hidden aria-label="a new strategy idea"></i></button>
+      data-purpose="Paper ideas: what to trade, when, how sure"><svg class="ico"><use href="#i-signal"/></svg><span>Trading ideas</span><i id="signalsDot" hidden aria-label="a new trading idea"></i></button>
     <button type="button" data-view="news"
       data-purpose="News from every source, and what it may move"><svg class="ico"><use href="#i-news"/></svg><span>Events</span><i id="newsDot" hidden aria-label="new items on your watchlist"></i></button>
     <button type="button" data-group="market" title="Market and Flow: your watchlist, the indices and where the money is going"><svg class="ico"><use href="#i-grid"/></svg><span>Market</span></button>
@@ -224,7 +224,7 @@
         <label class="check"><input id="arOn" type="checkbox"> Start the scanner by itself at 08:30 on trading days,
           and again after the phone restarts or the app updates</label>
         <label class="check"><input id="arStop" type="checkbox"> Stop after 15:45 to save battery. The night's NSE
-          filings are then not read, so the next morning's Signals ideas cannot be checked and that session does not
+          filings are then not read, so the next morning's trading ideas cannot be checked and that session does not
           count</label>
         <p id="arStatus" class="up-status" role="status" aria-live="polite"></p>
         <div class="ar-fix">
@@ -394,9 +394,9 @@
       </fieldset>
 
       <fieldset>
-        <legend>Signals (paper strategies)</legend>
+        <legend>Trading ideas (paper strategies)</legend>
         <p class="hint">Two strategies from earlier research, paper traded on the live feed of F&amp;O stocks: the
-          results-day short (the main signal) and the auction gap fade, buy side only. They need the feed logged in
+          results-day short (the main signal) and the gap-down rebound buy (the research's gap fade, buy side only). They need the feed logged in
           before 09:00, the app running through 15:30 the day before, and the NSE filings source above, read all night
           with the app running: a night with a gap in the filings is shown but not counted. Upstox sends the
           auction's price while orders are taken; Kite only after, too late to enter as tested. No order is ever

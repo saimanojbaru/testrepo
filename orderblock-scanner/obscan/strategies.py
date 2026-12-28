@@ -109,7 +109,7 @@ RULES: dict[str, Rule] = {r.key: r for r in (
          "the pre-open auction price (an order placed 09:00-09:07)", "the 15:14 close", EXIT_MIN,
          "+74 bps a trade after costs in training and +68 in the test period (455 test trades) with the weak-open "
          "filter, against +42 and +56 without it; needs an intraday short or the stock future"),
-    Rule("gap_fade", "Auction gap fade", "paper-trade",
+    Rule("gap_fade", "Gap-down rebound buy", "paper-trade",
          "A liquid F&O stock opens 2-8% below its last price at 15:29 the session before (3-8% for a NIFTY 50 "
          "stock) while the market opens down too (the median stock's gap), with no NSE filing from the company "
          "overnight. Buy it at the open, betting on part of the gap closing, and sell at the 15:14 close. Gap-ups "
@@ -137,7 +137,7 @@ def rule_params(rule: str, min_market: int = MIN_MARKET_STOCKS) -> dict[str, Any
 
 def fingerprint(rule: str, cost_bps: float, fno: bool = True, min_market: int = MIN_MARKET_STOCKS) -> str:
     """The settings a paper trade was made under, as 12 hex digits: the rule's parameters, whether the F&O list was
-    priced (Settings, Signals) and the round trip it paid."""
+    priced (Settings, Trading ideas) and the round trip it paid."""
     spec = {"rule": rule, "params": rule_params(rule, min_market), "fno": fno, "cost_bps": round(cost_bps, 1)}
     return hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
 

@@ -175,6 +175,17 @@ def test_both_experiments_carry_the_research_rules_and_a_print_that_moves_with_a
 
 
 # ----- the quotes --------------------------------------------------------------------------------------------------
+def test_the_shadow_fingerprints_are_pinned_and_the_plain_names_are_not_in_them() -> None:
+    """0.23.0 renamed both experiments for the Trading ideas tab. A name, a code and the plain words are display
+    only: the fingerprint covers the rules, the numbers and the window, so the paper record carries on unchanged."""
+    assert {k: e.fingerprint() for k, e in EXPERIMENTS.items()} == {"wing_ratio": "1aab2422a3c2",
+                                                                    "eve_condor": "505fdd780f03"}
+    assert EXPERIMENTS["wing_ratio"].name == "Expiry-day option skew buy"
+    assert EXPERIMENTS["eve_condor"].name == "Expiry-eve range trade (condor)"
+    for e in EXPERIMENTS.values():
+        assert replace(e, name="x", code="y", plain="z").fingerprint() == e.fingerprint()
+
+
 def test_a_quote_carries_its_last_trade_time_from_either_broker(monkeypatch) -> None:
     kite = int(datetime(2021, 6, 8, 10, 15, 52, tzinfo=UTC).timestamp())  # 15:45:52 in India
     assert trade_time("1757000551130") == 1757000551  # Upstox: epoch milliseconds
@@ -498,9 +509,10 @@ def test_telegram_shows_each_experiments_tally_and_open_position() -> None:
     ctx = Context(feed="sim", news="off", covered=None, trade_value=500_000.0, instrument="cash", universe=0,
                   alerts=False)
     text = strategies_text({**sample_message(now, ctx), "enabled": True, "shadow": run.view(now)})
-    assert "Expiry-eve iron condor (SHADOW_EVE_CONDOR)" in text and "No paper trades yet." in text
+    assert "Expiry-eve range trade (condor) (NIFTY options, the next day's expiry)" in text
+    assert "No paper trades yet." in text
     assert "Open since 04 Jan 15:20: 4 lots: sell 26100 CE at 25.00" in text
-    assert "Expiry-day wing ratio (SHADOW_WING_RATIO): next 05 Jan 12:01-14:51" in text
+    assert "Expiry-day option skew buy (NIFTY options, the expiring week): next 05 Jan 12:01-14:51" in text
     assert "buy 25500 PE at 3.00 (t+0). Credit 42.00" in text  # the fill prices are t+0's
     assert "Rules pending" not in text
 

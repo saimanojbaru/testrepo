@@ -83,7 +83,7 @@ async function checkFlow(page, name) {
   await page.waitForSelector("#flow", { state: "hidden", timeout: 5_000 });
 }
 
-// 0.22.0: a phone's bottom bar has Signals, Events, Market and Zones; Market and Zones open a strip of sub-tabs.
+// 0.22.0: a phone's bottom bar has Trading ideas (Signals until 0.23.0), Events, Market and Zones; Market and Zones open a strip of sub-tabs.
 const GROUP_OF = { market: "market", flow: "market", board: "zones", chart: "zones", side: "zones", research: "zones" };
 
 async function openTab(page, name, tab) {
@@ -110,7 +110,10 @@ async function checkHomeAndZones(page, name) {
     `${name}: the app does not open on Signals (${home})`);
   if (name === "phone") {
     const bar = await page.$$eval("#tabs button", (bs) => bs.map((b) => b.querySelector("span").textContent));
-    check(bar.join(" ") === "Signals Events Market Zones", `phone: the bottom bar reads ${bar.join(", ")}`);
+    check(bar.join(" ") === "Trading ideas Events Market Zones", `phone: the bottom bar reads ${bar.join(", ")}`);
+    const tall = await page.$$eval("#tabs button span", (els) => els.filter((el) => el.getBoundingClientRect().height > 16
+      || el.scrollWidth > el.parentElement.clientWidth).map((el) => el.textContent));
+    check(tall.length === 0, `phone: a bottom-bar label wraps or is cut: ${tall}`);
     check(await page.isHidden("#subtabs"), "phone: Signals shows a sub-tab strip");
   }
   await openTab(page, name, "board");
@@ -295,7 +298,20 @@ async function checkSignals(page, name) {
   check(/Not financial advice/.test(await page.textContent("#signals .bd-banner")),
     `${name}: the Signals banner lost its disclaimer`);
   const rules = await page.$$eval("#signals .sg-rule h3", (els) => els.map((el) => el.textContent));
-  check(rules.join("|") === "Results-day short|Auction gap fade", `${name}: Signals rules ${rules}`);
+  check(rules.join("|") === "Results-day short|Gap-down rebound buy", `${name}: Signals rules ${rules}`);
+  // 0.23.0: each idea says its trade in plain words and its confidence grade, with the evidence behind it
+  const chips = await page.$$eval("#signals .sg-rule .sg-rh .sg-grade", (els) => els.map((el) => el.textContent));
+  check(chips.join("|") === "Medium confidence|Medium confidence", `${name}: the rules' grades ${chips}`);
+  const hows = await page.$$eval("#signals .sg-row .sg-how", (els) => els.map((el) => el.textContent));
+  check(hows.length === 3 && hows.some((t) => t.startsWith("Bought EXAMPLE-A at ₹483.00 at 09:08. Sell it at"))
+    && hows.some((t) => t.startsWith("Not traded: ")), `${name}: the rows do not say their trade in plain words`);
+  check((await page.$$("#signals .sg-row .sg-conf .sg-grade")).length === 2,
+    `${name}: the traded rows do not carry their grade`);
+  check((await page.$$('#signals [data-k="graderule"] details li')).length === 4,
+    `${name}: the tab does not say how the confidence grade works`);
+  check((await page.$$("#signals .sg-rule .sg-evt tbody tr")).length === 4
+    && (await page.textContent("#signals .sg-rule .sg-ev")).includes("not reported"),
+  `${name}: the evidence panel lacks its two periods or its "not reported"`);
   const labels = await page.$$eval("#signals .sg-rule .sg-label", (els) => els.map((el) => el.textContent));
   check(labels.join("|") === "works (backtest)|paper-trade", `${name}: Signals rule labels ${labels}`);
   check((await page.$$('#signals [data-k="tally"] .sg-tally')).length === 2,
@@ -303,10 +319,15 @@ async function checkSignals(page, name) {
   check(/8531f2d9a3bd/.test(await page.textContent('#signals [data-k="registered"]')),
     `${name}: the registered settings fingerprints are not shown`);
   const shadow = await page.textContent('#signals [data-k="shadow"]');
+  const grades = await page.$$eval('#signals [data-k="shadow"] .sg-grade', (els) => els.map((el) => el.textContent));
   check((await page.$$('#signals [data-k="shadow"] .sg-shadow')).length === 2 && !/Rules pending/.test(shadow)
-    && /SHADOW_EVE_CONDOR/.test(shadow) && /SHADOW_WING_RATIO/.test(shadow) && /No paper trades yet/.test(shadow)
-    && (await page.$$('#signals [data-k="shadow"] details')).length === 2,
-    `${name}: the shadow bucket does not show its two experiments with their exact rules`);
+    && shadow.includes("Research code: SHADOW_EVE_CONDOR") && shadow.includes("Research code: SHADOW_WING_RATIO")
+    && shadow.includes("No paper trades yet") && shadow.includes("Expiry-eve range trade (condor)")
+    && shadow.includes("Expiry-day option skew buy")
+    && (await page.$$('#signals [data-k="shadow"] .sg-how')).length === 2
+    && grades.join("|") === "Experimental confidence|Experimental confidence"
+    && (await page.$$('#signals [data-k="shadow"] details')).length === 4,
+    `${name}: the shadow bucket does not show its two experiments with their trade, grade, rules and evidence`);
   check(/15:15 to 15:26/.test(await page.textContent('#signals [data-k="exit"]')),
     `${name}: the Signals tab lost its MIS square-off note`);
   // The option-chain recorder (0.21.0): off on the practice feed, saying why; the recorded day is listed with its
@@ -360,7 +381,8 @@ async function checkFirstRunGuide(page, name) {
   const lead = await page.textContent("#guide .g-start li");
   check(/^Not a tip service/.test(lead), `${name}: the guide does not lead with the verdict ("${lead}")`);
   await page.click('#guideTabs [data-gtab="screens"]');
-  for (const screen of ["Signals", "Events", "Market", "Flow", "Board", "Chart", "Alerts", "Research", "Settings"]) {
+  for (const screen of ["Trading ideas", "Events", "Market", "Flow", "Board", "Chart", "Alerts", "Research",
+    "Settings"]) {
     check(await page.isVisible(`#guideBody dt:text-is("${screen}")`), `${name}: the guide has no "${screen}" screen`);
   }
   await page.click('#guideTabs [data-gtab="grades"]');  // 0.16.0: the grades in plain words and rupees

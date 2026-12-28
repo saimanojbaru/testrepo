@@ -156,13 +156,16 @@ def test_alerts_group_by_strategy_and_kind_and_only_a_new_idea_is_loud() -> None
     (alert,) = d.alerts(events, at(9, 2), 500_000.0, True)
     assert (alert["kind"], alert["event"], alert["rule"], alert["tier"], alert["symbol"]) == (
         "strategy", "new", "gap_fade", "high", "AAA")
-    assert alert["title"] == "Auction gap fade: BUY AAA by 09:07"
+    assert alert["title"] == "Gap-down rebound buy: BUY AAA by 09:07"
     assert alert["route"]["phone"]["send"] and alert["route"]["telegram"]["send"]
     assert "AAA" in alert["text"] and not alert["practice"]
+    # the alert says the stop rule, the size and the idea's confidence grade, whose reasons are on the tab
+    assert "no stop-loss; ₹5,00,000 a trade." in alert["text"]
+    assert alert["text"].endswith("Confidence: Medium; the reasons are on the Trading ideas tab.")
     quiet = d.alerts(events + events, at(9, 2), 500_000.0, False)
     assert len(quiet) == 1 and quiet[0]["symbols"] == ["AAA", "AAA"] and quiet[0]["symbol"] == ""
     assert not quiet[0]["route"]["phone"]["send"] and "off" in quiet[0]["route"]["phone"]["reason"]
-    assert format_alert(alert).startswith("Auction gap fade: BUY AAA by 09:07\n")
+    assert format_alert(alert).startswith("Gap-down rebound buy: BUY AAA by 09:07\n")
 
 
 def test_the_1529_prices_are_kept_after_the_close_and_read_the_next_session(tmp_path) -> None:
@@ -321,20 +324,50 @@ def test_a_folder_that_cannot_be_written_loses_the_record_not_the_day(tmp_path, 
     assert len(d.records) == 1 and "could not save a paper trade" in caplog.text
 
 
+def test_every_idea_carries_its_trade_in_plain_words_its_fit_its_grade_and_the_evidence() -> None:
+    d = desk(None)
+    q, _ = gap_day(d)
+    q.path = {"NIFTY": lambda ts: 20012.4}  # NIFTY's price now, for the shadow ideas' strikes
+    msg = d.message(at(9, 3), q, CTX)
+    (aaa,) = msg["rows"]
+    assert aaa["how"].startswith("Buy AAA in the pre-open: order between 09:00 and 09:07")
+    assert aaa["grade"]["grade"] == "Medium" and [m["state"] for m in aaa["grade"]["marks"]][:2] == ["pass", "unknown"]
+    assert aaa["fit"][0]["text"].startswith("Inside the rule as tested: gap -3.5%, the market -3.5%")
+    rules = {r["key"]: r for r in msg["rules"]}
+    assert rules["gap_fade"]["name"] == "Gap-down rebound buy" and rules["gap_fade"]["grade"]["grade"] == "Medium"
+    assert rules["results_short"]["evidence"]["periods"][1]["net"] == "+68 bps"
+    assert rules["results_short"]["forward"] == {"state": "unknown", "text": "No counted paper trade yet."}
+    assert rules["gap_fade"]["how"].endswith("Size ₹5,00,000 a trade, at most 5 a day.")
+    experiments = {e["key"]: e for e in msg["shadow"]["experiments"]}
+    assert {k: e["grade"]["grade"] for k, e in experiments.items()} == {"eve_condor": "Experimental",
+                                                                        "wing_ratio": "Experimental"}
+    assert experiments["eve_condor"]["name"] == "Expiry-eve range trade (condor)"
+    assert experiments["wing_ratio"]["name"] == "Expiry-day option skew buy"
+    assert experiments["wing_ratio"]["how"].endswith("With NIFTY at 20,012 now: the 19900 call or the 20100 put.")
+    assert experiments["eve_condor"]["fit"][0]["state"] in ("pass", "unknown")
+    assert experiments["eve_condor"]["evidence"]["code"] == "SHADOW_EVE_CONDOR"
+    assert msg["grade_rule"][0].startswith("High: positive after costs in both periods")
+    assert d.message(at(9, 3), None, CTX)["rules"][0]["how"]  # no quotes: the rules still say their trade
+
+
 def test_telegram_gets_the_tab_in_one_message() -> None:
     d = desk(None)
     gap_day(d)
     text = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True})
-    assert "Auction gap fade, paper-trade (exit at the 15:14 close)" in text and "BUY AAA" in text
+    assert "Gap-down rebound buy, paper-trade, Medium confidence (exit at the 15:14 close)" in text
+    assert "BUY AAA: idea, Medium confidence. Buy AAA in the pre-open: order between 09:00 and 09:07" in text
     assert "Results-day short, works (backtest)" in text
     assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text
     assert "nothing today" in text  # the results short
     assert "Registered forward test" in text and "Shadow bucket" in text and "Rules pending" not in text
-    assert "Expiry-eve iron condor (SHADOW_EVE_CONDOR): next 04 Jan 15:20" in text and "No paper trades yet." in text
+    assert "Expiry-eve range trade (condor), Experimental (NIFTY options, the next day's expiry): next 04 Jan 15:20" \
+        in text and "No paper trades yet." in text
+    assert "SHADOW_EVE_CONDOR" not in text  # the research's codes stay in the evidence panel and the exports
+    assert "Confidence (High, Medium or Experimental) follows a fixed rule" in text
     assert "15:15 to 15:26" in text
-    assert strategies_text({"enabled": False}).endswith("Off in Settings, Signals.")
+    assert strategies_text({"enabled": False}).endswith("Off in Settings, Trading ideas.")
     long = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True}, limit=200)
-    assert len(long) <= 200 and long.endswith("(more in the app)")
+    assert len(long) <= 200 and long.endswith("(more in the app)\nNot financial advice.")
 
 
 # ----- settings ----------------------------------------------------------------------------------------------------
@@ -422,8 +455,8 @@ def test_strategy_alerts_reach_the_phone_and_telegram_even_if_one_output_fails()
 
     controller.sinks = [broken, lambda a: got.append(f"phone {a['title']}")]
     controller.bot = type("Bot", (), {"on_alert": staticmethod(lambda a: got.append(f"telegram {a['title']}"))})()
-    controller._deliver_strategy({"title": "Auction gap fade: BUY AAA by 09:07"})
-    assert got == ["phone Auction gap fade: BUY AAA by 09:07", "telegram Auction gap fade: BUY AAA by 09:07"]
+    controller._deliver_strategy({"title": "Gap-down rebound buy: BUY AAA by 09:07"})
+    assert got == ["phone Gap-down rebound buy: BUY AAA by 09:07", "telegram Gap-down rebound buy: BUY AAA by 09:07"]
     assert controller._strategy_cost(100.0) == pytest.approx(controller._strategy_cost(5000.0))  # % of value
 
 
@@ -431,10 +464,13 @@ def test_telegram_answers_strategies() -> None:
     sent: list[str] = []
     bot = TelegramBot(type("C", (), {"send": staticmethod(lambda chat, text: sent.append(text))})(), "1",
                       lambda: None, strategies=lambda: {"enabled": False})
-    assert bot._strategies_cmd([]) == "Signals: two paper strategies (display and alerts, no orders)\n" \
-                                      "Off in Settings, Signals."
+    assert bot._strategies_cmd([]) == "Trading ideas: two paper strategies (display and alerts, no orders)\n" \
+                                      "Off in Settings, Trading ideas."
+    asked = {cmd: bot.handle_update({"message": {"chat": {"id": 1}, "text": cmd}})
+             for cmd in ("/ideas", "/strategies", "/signals")}
+    assert set(asked.values()) == {bot._strategies_cmd([])}  # /ideas, /strategies and /signals: one answer
     plain = TelegramBot(type("C", (), {})(), "1", lambda: None)
-    assert plain._strategies_cmd([]) == "The Signals tab is not available here."
+    assert plain._strategies_cmd([]) == "The Trading ideas tab is not available here."
 
 
 # ----- beside the alerts, never on their path -----------------------------------------------------------------

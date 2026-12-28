@@ -288,7 +288,7 @@ def test_telegram_names_the_recorder_and_todays_file(tmp_path: Path) -> None:
     text = strategies_text({**sample_message(now, ctx), "enabled": True, "chain": rec.view(now, None)})
     kb = round((tmp_path / file_name(TUE)).stat().st_size / 1e3)
     assert ("NIFTY option-chain recorder: Recording every 5 s: last snapshot 10:00:00, 52 rows. "
-            f"Today's file: {kb} KB, shared from the Signals tab.") in text
+            f"Today's file: {kb} KB, shared from the Trading ideas tab.") in text
     big = rec.view(now, None)
     big["today"] = {**big["today"], "size": 24_600_000}
     assert "Today's file: 24.6 MB" in strategies_text({**sample_message(now, ctx), "enabled": True, "chain": big})

@@ -37,6 +37,32 @@
 .sg-plain summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .sg-plain p { margin: 6px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
 
+/* Each idea's trade in plain words, its confidence grade, and the reasons as ticks, crosses and dashes. */
+.sg-how { color: var(--ink); font-size: 13px; line-height: 1.5; }
+.sg-conf { display: flex; flex-direction: column; gap: 6px; }
+.sg-grade { display: inline-flex; align-items: center; width: fit-content; height: 22px; padding: 0 9px; border-radius: 11px;
+  font-size: 11.5px; font-weight: 650; border: 1px solid var(--line-2); color: var(--ink-2); white-space: nowrap;
+  flex: none; }
+.sg-grade.g-high { color: var(--up-ink); border-color: rgba(46, 189, 159, .5); background: rgba(46, 189, 159, .10); }
+.sg-grade.g-medium { color: var(--warn); border-color: rgba(240, 169, 46, .55); background: var(--warn-bg); }
+.sg-grade.g-exp { border-style: dashed; }
+.sg-marks { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.sg-marks li { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); font-size: 12px; line-height: 1.45; }
+.sg-marks li > b { flex: 0 0 12px; text-align: center; font-size: 12.5px; }
+.sg-marks .m-pass > b { color: var(--up-ink); }
+.sg-marks .m-fail > b { color: var(--down-ink); }
+.sg-marks .m-unknown > b { color: var(--ink-3); }
+.sg-ev h4 { margin: 10px 0 0; font-size: 12px; font-weight: 650; color: var(--ink); }
+.sg-evt { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+.sg-evt caption { text-align: left; color: var(--ink-3); font-size: 11.5px; padding-bottom: 4px; }
+.sg-evt th, .sg-evt td { padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+.sg-evt thead th { color: var(--ink-3); font-size: 11px; }
+.sg-evt tbody th { color: var(--ink-2); }
+.sg-evt .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sg-gr { padding: 8px 12px; border-radius: var(--r2); background: var(--s2); }
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0; }
+
 .sg-row { display: flex; flex-direction: column; gap: 7px; padding: 11px 12px; border-radius: var(--r2); background: var(--s2);
   border-left: 3px solid var(--line-2); }
 .sg-row.s-open { border-left-color: var(--accent); }
@@ -68,7 +94,7 @@
 .sg-tally { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--r2); background: var(--s2);
   font-size: 12.5px; }
 .sg-tally small { color: var(--ink-3); }
-.sg-th { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sg-th { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
 .sg-hist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 .sg-hist li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 6px 0;
   border-bottom: 1px solid var(--line); }

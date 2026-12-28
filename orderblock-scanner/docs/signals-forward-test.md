@@ -270,3 +270,20 @@ possible follow-up. Each moment needs one request; Kite allows about one a secon
 They are **never counted with the registered test**. The registered tally reads only rows whose rule is one of its
 two, in `trades.jsonl`, so a shadow row could not enter it even by mistake. Nothing in the shadow bucket changes the
 registered rules, their fingerprints, the 15:29 capture or the live feed's watch list.
+
+## Plain names (28 December 2026, obscan 0.23.0; display only)
+
+The app now shows these ideas under plain names on its **Trading ideas** tab (the Signals tab until 0.23.0). A name
+is not part of any fingerprint, so nothing registered above changes: the rules, the numbers, the fingerprints, the
+counts and the files are as written.
+
+| Name on screen | Name above | Fingerprint |
+|---|---|---|
+| Results-day short | Results-day short (S2_G) | `8531f2d9a3bd` |
+| Gap-down rebound buy | Auction gap fade (S1b), buy side only | `8fe07fd89a4a` |
+| Expiry-day option skew buy | Expiry-day wing ratio (SHADOW_WING_RATIO) | `1aab2422a3c2` |
+| Expiry-eve range trade (condor) | Expiry-eve iron condor (SHADOW_EVE_CONDOR) | `505fdd780f03` |
+
+Each idea on the tab also carries a confidence grade (High, Medium or Experimental) by a fixed rule, from the
+research thread's reported figures and the day's setup. The grade is display only. The tally above stays a running
+estimate until a stopping rule and a verdict threshold are registered here, and the grade does not change that.
