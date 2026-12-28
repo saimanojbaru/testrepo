@@ -39,6 +39,9 @@ object Engine {
     /** The broker the feed needs a fresh login for ("upstox" or "kite"), or "" when none is needed. */
     fun loginNeeded(): String = if (started) module().callAttr("login_needed").toString() else ""
 
+    /** True while Settings, Tools fetches expired option history: Auto-run's night stop waits for it. */
+    fun busy(): Boolean = started && module().callAttr("busy").toBoolean()
+
     fun stop() {
         synchronized(lock) {
             if (!started) return
@@ -77,6 +80,9 @@ class EngineListener(private val context: Context) {
         Log.w("obscan", "keystore unavailable; sealed secret cannot be read", e)
         ""
     }
+
+    /** A finished zip of the expired-history tool, copied to Download/upstox_expired; JSON for the engine. */
+    fun saveDownload(path: String, name: String): String = Downloads.save(context, path, name)
 }
 
 /** Routes live pushes to the visible screen, if any. */

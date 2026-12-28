@@ -473,6 +473,31 @@ async function checkProfileChoice(page, name) {
   await page.waitForSelector("#settings:not([open])", { state: "attached", timeout: 5_000 });
 }
 
+// Settings, Tools (0.25.0): the expired option history tool opens from Settings with Test (1 contract) first, a
+// progress line, Set A always on and two Set B choices; without an Upstox login nothing can start.
+async function checkExpiredTool(page, name) {
+  await page.click("#settingsBtn");
+  await page.waitForSelector("#settings[open] #exOpen", { timeout: 10_000 });
+  await page.click("#exOpen");
+  await page.waitForSelector("#expired[open] #exSets input[data-set]", { timeout: 10_000 });
+  check(!(await page.$("#settings[open]")), `${name}: Settings stays open under the expired-history tool`);
+  check((await page.textContent("#exTest")).trim() === "Test (1 contract)", `${name}: no "Test (1 contract)" button`);
+  const line = await page.$eval("#exLine", (el) => [el.getAttribute("role"), el.textContent]);
+  check(line[0] === "status" && /^Run Test \(1 contract\) first/.test(line[1]),
+    `${name}: the progress line is missing or says "${line[1]}"`);
+  const sets = await page.$$eval("#exSets input[data-set]", (els) => els.map((el) => [el.dataset.set, el.checked,
+    el.disabled]));
+  check(JSON.stringify(sets) === JSON.stringify([["A", true, true], ["futures", false, false],
+    ["bnweekly", false, false]]), `${name}: the sets are ${JSON.stringify(sets)}`);
+  check(/not logged in/.test(await page.textContent("#exLogin")) && await page.isDisabled("#exTest")
+    && await page.isDisabled("#exStart") && await page.isDisabled("#exStop"),
+  `${name}: the tool can start without an Upstox login`);
+  check(/Download\/upstox_expired/.test(await page.textContent("#expired .hint")),
+    `${name}: the tool does not say where the files go`);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#expired:not([open])", { state: "attached", timeout: 5_000 });
+}
+
 // Risk profiles (0.11.0): a grade-A plan alert opens every factor behind it in place, and stays open while new
 // alerts arrive. The practice session reaches 13:00, when grade A becomes possible, about four minutes in.
 const PLAN_TIMEOUT_MS = 7 * 60_000;
@@ -661,6 +686,7 @@ async function run(browser, name, options) {
       "Risk profiles: three ways to trade the same plans", "Every factor tested", "None is told apart"]);
   await openDialog(page, name === "phone" ? "#dataLine" : "#healthBtn", "#health", "dl.hl");  // phone: no pulse button
   await checkProfileChoice(page, name);
+  await checkExpiredTool(page, name);
 
   check(errors.length === 0, `${name}: console errors:\n  ${errors.join("\n  ")}`);
   await context.close();

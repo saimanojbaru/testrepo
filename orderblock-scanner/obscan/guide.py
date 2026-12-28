@@ -180,7 +180,9 @@ SCREENS = (
      "prices, and corporate actions (splits, dividends) that cut a chart."),
     ("settings", "Settings", "Data feed and broker login, watchlist, how you trade the setups, notifications, "
      "calendar, news and Telegram. Fields marked tested rule decide what the forward test measures: the test does not "
-     "separate trades made before and after a change, so changing one means the test has to start again."),
+     "separate trades made before and after a change, so changing one means the test has to start again. Tools, at "
+     "the end, fetches expired NIFTY and Bank Nifty option history from Upstox (read-only, outside market hours) "
+     "into the phone's Download/upstox_expired folder; it changes nothing the scanner does."),
 )
 SCREEN_KEYS = tuple(key for key, _title, _text in SCREENS)
 

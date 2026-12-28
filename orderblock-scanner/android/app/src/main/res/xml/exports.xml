@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The only files the app hands to other apps: research exports and the option-chain recorder's days (CSV),
-     copied to the cache and shared through the share sheet. Nothing else of the app's storage is reachable through
+     copied to the cache and shared through the share sheet; and, on Android 9 and older only, the zips of
+     Settings, Tools (expired option history), kept in the app's own Download/upstox_expired folder (Android 10 and
+     later saves them to the phone's Download folder instead). Nothing else of the app's storage is reachable through
      the provider. -->
 <paths>
     <cache-path name="exports" path="exports/" />
+    <external-files-path name="downloads" path="Download/upstox_expired/" />
 </paths>

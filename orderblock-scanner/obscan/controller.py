@@ -26,6 +26,7 @@ from .config import ORDERS_SHUT_MIN, ScannerConfig
 from .costs import after_costs
 from .drivers import PriceBook
 from .evidence import GRADE_EDGE_R, evidence_payload
+from .expireddesk import ExpiredDesk
 from .factors import inventory_payload
 from .feeds.base import Feed
 from .feeds.optionstream import Link, OptionStream, link_for
@@ -158,6 +159,8 @@ class Controller:
         self._strategy_prefs = StrategySettings()
         # The NIFTY option-chain recorder: one CSV a day beside the settings, shared from the Signals tab.
         self.chain = ChainRecorder(store.path.parent / "chain" if store is not None else None)
+        # Settings, Tools: expired option history from Upstox (read-only, outside market hours); outlives restarts.
+        self.expired = ExpiredDesk(store.path.parent / "expired" if store is not None else None, store)
         # NIFTY option prices on a connection of their own, for the recorder and the shadow bucket: one per login,
         # kept across restarts, so a Settings save neither forgets the day's connections nor a stop for the day.
         self._stream_factory = stream_factory
@@ -502,6 +505,8 @@ class Controller:
                 return await self._chain(urllib.parse.unquote(route[len("/api/flow/chain/"):]))
             if method == "GET" and route in ("/api/review", "/api/review/export"):
                 return await self._review(route, query)
+            if route == "/api/expired" or route.startswith("/api/expired/"):
+                return await self.expired.handle(method, route, body or {})
             if method == "GET":
                 return self._get(route, query)
             if method == "POST":

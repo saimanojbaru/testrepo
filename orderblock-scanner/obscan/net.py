@@ -32,14 +32,17 @@ class Http(Protocol):
 
 class UrllibHttp:
     """GETs are retried twice on a rate limit, a 5xx or a dropped connection (honouring a short
-    ``Retry-After``); POSTs never are, because a login code can only be exchanged once."""
+    ``Retry-After``); POSTs never are, because a login code can only be exchanged once. ``retry_waits=()`` makes
+    one attempt only, for a caller that backs off by itself (the expired-history job)."""
 
-    def __init__(self, timeout: float = TIMEOUT_SEC, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(self, timeout: float = TIMEOUT_SEC, sleep: Callable[[float], None] = time.sleep,
+                 retry_waits: tuple[float, ...] = RETRY_WAITS) -> None:
         self.timeout = timeout
         self.sleep = sleep
+        self.retry_waits = retry_waits
 
     def get(self, url: str, headers: dict[str, str] | None = None) -> bytes:
-        for wait in (*RETRY_WAITS, None):
+        for wait in (*self.retry_waits, None):
             try:
                 return self._send(urllib.request.Request(url, headers=self._headers(headers)))
             except BrokerError as exc:

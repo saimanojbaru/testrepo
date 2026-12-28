@@ -36,14 +36,20 @@ class EngineService : Service() {
     private var wakeLockAt = 0L
     private var loginCheckedAt = 0L
 
+    /** Settings, Tools is fetching expired option history (asked on the worker: Python never runs on main). */
+    @Volatile
+    private var fetching = false
+
     private val refresh = object : Runnable {
         override fun run() {
             worker.execute {
                 val status = runCatching { Engine.statusLine() }.getOrDefault("running")
                 Notifications.updateEngine(this@EngineService, status)
+                fetching = runCatching { Engine.busy() }.getOrDefault(false)
                 checkLogin()
             }
-            if (AutoRun.mayStop(this@EngineService, System.currentTimeMillis())) {
+            // "Stop after 15:45" waits while expired history is being fetched: that runs only outside market hours.
+            if (!fetching && AutoRun.mayStop(this@EngineService, System.currentTimeMillis())) {
                 Log.i(TAG, "auto-run: stopping outside market hours")
                 shutdown()
                 return

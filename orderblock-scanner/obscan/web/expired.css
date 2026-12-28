@@ -1,0 +1,19 @@
+/* Settings, Tools: Fetch expired option history (expired.js). */
+#tools #exOpen { align-self: flex-start; }
+.ex-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ex-actions button { min-height: 40px; }
+.ex-actions button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.ex-actions button:disabled:hover { background: var(--s3); }
+.ex-actions button.primary:disabled:hover { background: var(--accent); }
+.ex-line { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--s2);
+  font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; }
+#expired .up-status:empty, #expired .hint:empty, #exTestResult:empty, #exFiles:empty { display: none; }
+#expired .up-status[data-tone="warn"], .ex-note[data-tone="warn"] { color: var(--warn); }
+.ex-note { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.ex-note[data-tone="ok"] { color: var(--ink); }
+#exFiles h4 { margin: 4px 0; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+#exFiles small { color: var(--ink-3); font-size: 11.5px; }
+.ex-files { list-style: none; margin: 6px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px;
+  max-height: 220px; overflow: auto; font-size: 12.5px; }
+.ex-files li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ex-files .link, .ex-note .link { font-size: 12.5px; min-height: 32px; }

@@ -450,6 +450,66 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Expired option history from Upstox (0.25.0)
+
+*Settings, Tools, Fetch expired option history* downloads the 1-minute prices of expired NIFTY and Bank Nifty
+contracts with this app's own Upstox login (Upstox serves expired contracts on its Plus plan). It is read-only and
+separate from the scanner: it changes no zone, grade, idea, count, fingerprint or stream setting. Install 0.25.0
+after 15:31 IST on a trading day, or before 09:00.
+
+**What it asks Upstox** (`api.upstox.com/v2/expired-instruments`, the token goes nowhere else):
+
+1. `/expiries?instrument_key=NSE_INDEX|Nifty 50` (and `NSE_INDEX|Nifty Bank`): the expired expiry dates.
+2. `/option/contract` or `/future/contract` with `instrument_key` and `expiry_date`: every contract of one expiry,
+   with its lot size.
+3. `/historical-candle/{expired_instrument_key}/1minute/{to}/{from}`: one request per contract per calendar month,
+   over max(1 Jul 2026, expiry minus 3 months) to the expiry for Set A, and expiry minus 3 months to the expiry for
+   Set B.
+
+No order, portfolio, funds or profile call; the live price feed and the option stream are not touched.
+
+**What it fetches**
+
+| Choice | Expiries | Each contract from |
+|---|---|---|
+| Set A (always) | NIFTY and Bank Nifty, 1 Jul to 30 Sep 2026 | 1 Jul 2026, or 3 months before expiry if later |
+| Set B: index futures | NIFTY and Bank Nifty monthly futures that expired before Jun 2026, as far back as Upstox serves | 3 months before expiry |
+| Set B: Bank Nifty weeklies | Bank Nifty weekly options that expired before Mar 2024, as far back as Upstox serves | 3 months before expiry |
+
+Set A runs first, then the futures, then the weeklies.
+
+**What it saves.** One expiry at a time, as zips of at most 24 MB, each holding one CSV, named
+`{UNDERLYING}_{EXPIRY}_pNN.zip` (`NIFTY_2026-08-25_p01.zip`; futures as `NIFTYFUT_...`). The columns are `date,
+timestamp, underlying, expiry, strike, option_type, open, high, low, close, volume, oi, instrument_key, lot_size`:
+the timestamp carries its IST offset (`2026-07-01T09:15:00+05:30`), option_type is CE or PE, lot_size comes from the
+contract list, and futures leave strike and option_type empty. The phone keeps them in *Download/upstox_expired*
+(Android 10 and later; on older phones the app's own *Android/data/com.obscan.app/files/Download/upstox_expired*,
+and the screen shows which). Each file has a Share button, and the button under the list shares up to the last 30 at once.
+
+**How it runs**
+
+* **Test (1 contract) first.** It takes the last Set A NIFTY expiry, its middle-strike call, fetches its whole window
+  and saves `NIFTY_{EXPIRY}_test.zip`. Start stays off until a test passes: the test checks the login, the Plus plan,
+  the dates and the saving in about a minute.
+* **Only outside 09:00-15:31 IST on trading days.** It waits through market hours and carries on at 15:31. A trading
+  day here is a weekday that is not one of NSE's fixed-date holidays; on a lunar-calendar holiday it waits as well,
+  which is slower but safe.
+* **Within Upstox's limits** (50 a second, 500 a minute, 2,000 in 30 minutes per user): at most one request a second
+  and 1,500 in any 30 minutes, remembered across restarts. On 429 or a 5xx answer it waits 30 s, doubling to 10
+  minutes, and pauses after eight tries. Any other refusal skips that month and is listed; 25 in a row pause the job.
+* **The login.** Upstox ends every login at 03:30. A running job then waits, and carries on by itself after the
+  morning login. A 403 (the Plus plan) pauses it.
+* **Resumable.** Every finished contract is kept as it completes. Stop, closing the app or a crash costs at most the
+  contract in progress; Resume starts from there. Clear forgets the job but keeps the saved files and the test.
+* **Progress.** The screen says *Expiry n of N: NIFTY options expiring 25 Aug 2026, contracts done d of c*, the
+  requests and megabytes so far, and the requests left with the time they take at this pace.
+
+**How long, estimated, not measured.** Set A is roughly 10,000 to 15,000 requests: 3 to 5 hours at this pace, plus
+the waits for market hours and the login. Its zips may come to a few hundred megabytes, up to about 1 GB. The Bank
+Nifty weeklies are far larger, likely tens of thousands of requests over several nights, with early months that
+Upstox may not serve. The real count shows on the screen once each expiry's contracts are listed. Use Wi-Fi and
+keep the phone charging; the app stays running while a job is active.
+
 ## Trading ideas: a check that cannot apply, and two failed checks (0.24.2)
 
 The confidence rule changes in two ways, approved on 28 December 2026. Display only: no rule, count, fingerprint or

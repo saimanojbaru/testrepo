@@ -10,6 +10,9 @@ it also has ``seal(str)`` and ``open(str)`` (the app's Keystore vault), secrets 
 
 ``login_needed`` serves the app's Auto-run (0.22.0): from 08:30 to 09:07 on a session day it asks whether the feed's
 broker needs a fresh login, and reminds the user once. It only reads the saved settings.
+
+``listener.saveDownload(path, name)`` (0.25.0), when the app has it, copies a finished zip of the expired-history tool
+to Download/upstox_expired. ``busy`` keeps Auto-run's "Stop after 15:45" from stopping the app while that tool runs.
 """
 
 from __future__ import annotations
@@ -39,6 +42,8 @@ class MobileHost:
         self.controller = Controller(store=SettingsStore(Path(files_dir) / "settings.json", sealer=sealer),
                                      news_mode="settings")
         self.controller.sinks.append(self._on_alert)
+        if hasattr(listener, "saveDownload"):
+            self.controller.expired.saver = listener.saveDownload
         self.loop = asyncio.new_event_loop()
         self._ready = threading.Event()
         self._queue: asyncio.Queue[str] | None = None
@@ -110,7 +115,11 @@ class MobileHost:
         if rt is None:
             return "starting"
         problem = rt.error or rt.feed_error
-        return f"{rt.feed.name}: {rt.status}" + (f" - {problem}" if problem else "")
+        line = f"{rt.feed.name}: {rt.status}" + (f" - {problem}" if problem else "")
+        expired = self.controller.expired
+        if expired.running:
+            line += " · expired history: " + (expired.line() or expired.live["status"] or "starting")
+        return line
 
     def login_needed(self, now: float) -> str:
         """The broker whose token expired overnight, if the feed uses one; read on the engine's loop."""
@@ -185,6 +194,11 @@ def set_foreground(visible: bool) -> None:
 
 def status_line() -> str:
     return _host.status_line() if _host is not None else "stopped"
+
+
+def busy() -> bool:
+    """True while the expired-history tool runs (or waits to carry on): the app must not stop for the night."""
+    return _host is not None and _host.controller.expired.running
 
 
 def login_needed() -> str:

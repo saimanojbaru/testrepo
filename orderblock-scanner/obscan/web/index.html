@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/news.css">
   <link rel="stylesheet" href="/static/signals.css">
   <link rel="stylesheet" href="/static/updates.css">
+  <link rel="stylesheet" href="/static/expired.css">
 </head>
 <body data-view="signals" data-left="signals" data-group="signals">
   <svg class="sprite" aria-hidden="true" focusable="false">
@@ -422,10 +423,48 @@
           <button id="tgTest" type="button">Send test</button></div>
         <span id="tgMsg" class="msg"></span>
       </fieldset>
+
+      <fieldset id="tools">
+        <legend>Tools</legend>
+        <button id="exOpen" type="button">Fetch expired option history</button>
+        <p class="hint">Downloads the 1-minute prices of expired NIFTY and Bank Nifty contracts from Upstox with this
+          app's login (Upstox Plus), read-only and only outside market hours, as zips in Download/upstox_expired. It
+          changes nothing the scanner does.</p>
+      </fieldset>
     </div>
     <div class="dlg-foot">
       <p id="ruleWarn" class="rule-warn" role="alert" hidden></p>
       <span id="setMsg" class="msg"></span><button id="setSave" type="button" class="primary">Save</button></div>
+  </dialog>
+
+  <dialog id="expired" class="dlg" aria-label="fetch expired option history">
+    <div class="dlg-head"><b>Fetch expired option history</b><button id="exClose" class="icon-btn" type="button" aria-label="close"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-body">
+      <fieldset>
+        <p class="hint">Read-only: with this app's own Upstox login (Upstox serves this on its Plus plan) it asks
+          Upstox's expired-instruments service for each contract's 1-minute prices, from three months before its
+          expiry, one request a month per contract, and saves each expiry as zips of one CSV (24 MB at most) in the
+          phone's Download/upstox_expired. It places no order, reads no holdings or funds and never touches the live
+          price feed. It runs only outside 09:00-15:31 on trading days, at most one request a second within Upstox's
+          limits, and carries on by itself after market hours, a stop of the app or the 03:30 login reset once you
+          log in again. Use Wi-Fi and keep the phone charging: the full run takes hours.</p>
+        <p id="exLogin" class="up-status"></p>
+        <div id="exSets"></div>
+        <div class="ex-actions">
+          <button id="exTest" type="button">Test (1 contract)</button>
+          <button id="exStart" type="button" class="primary">Start</button>
+          <button id="exStop" type="button">Stop</button>
+          <button id="exClear" type="button">Clear</button>
+        </div>
+        <p id="exLine" class="ex-line" role="status" aria-live="polite"></p>
+        <p id="exReason" class="up-status"></p>
+        <p id="exLeft" class="hint"></p>
+        <p id="exSkips" class="hint"></p>
+        <span id="exMsg" class="msg"></span>
+        <div id="exTestResult"></div>
+        <div id="exFiles"></div>
+      </fieldset>
+    </div>
   </dialog>
 
   <footer>

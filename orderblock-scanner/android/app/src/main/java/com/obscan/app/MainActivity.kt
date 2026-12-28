@@ -3,6 +3,7 @@ package com.obscan.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -28,6 +29,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
@@ -216,6 +218,36 @@ class MainActivity : ComponentActivity() {
                 main.post { sendCsv(uri, name) }
             }
         }
+
+        /**
+         * Settings, Tools: zips of expired option history, already saved to Download/upstox_expired, to the share
+         * sheet. Only the content links the save handed back are accepted (a JSON list, at most 50).
+         */
+        @JavascriptInterface
+        fun shareFiles(urisJson: String) {
+            val list = runCatching { JSONArray(urisJson) }.getOrNull() ?: return
+            val uris = (0 until list.length()).map { list.optString(it) }
+                .filter { Downloads.shareable(it, packageName) }.take(Downloads.MAX_SHARE).map { it.toUri() }
+            if (uris.isEmpty()) {
+                Log.w(TAG, "zip share refused: no saved zip among the links")
+                return
+            }
+            main.post { sendZips(uris) }
+        }
+    }
+
+    private fun sendZips(uris: List<Uri>) {
+        val send = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+        send.type = "application/zip"
+        // The read grant reaches the chosen app through the clip, for one file or many.
+        send.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val title = if (uris.size == 1) "Share expired option history" else "Share ${uris.size} zips"
+        runCatching { startActivity(Intent.createChooser(send, title)) }
     }
 
     /** The cache's exports folder, emptied of every other file first: nothing piles up. */

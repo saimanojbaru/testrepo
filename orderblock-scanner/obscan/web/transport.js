@@ -78,6 +78,18 @@ export function shareChainFile(name) {
 }
 
 /**
+ * Settings, Tools: zips of expired option history the app saved to Download/upstox_expired, to the Android share
+ * sheet (the app accepts only the links its save handed back). On a computer the files are in a folder instead.
+ * @param {string[]} uris  content:// links from /api/expired's files
+ * @returns {boolean} whether the share sheet was asked
+ */
+export function shareSaved(uris) {
+  if (!bridge?.shareFiles || !uris.length) return false;
+  bridge.shareFiles(JSON.stringify(uris));
+  return true;
+}
+
+/**
  * Hand a text file to the user: the Android share sheet in the app, a download on the desktop.
  * @param {string} name  e.g. "obscan-research-trades-2026-12-14.csv"
  * @param {string} text

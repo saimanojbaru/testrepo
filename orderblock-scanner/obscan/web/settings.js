@@ -1,7 +1,8 @@
 // Settings dialog: app updates (Android app), data feed, watchlist, broker logins, how you trade, notification priority,
-// calendar and Telegram.
+// calendar, Telegram and Tools (expired option history, expired.js).
 import { api, errorText, isNative, onLoginRedirect, startLogin } from "./transport.js";
 import { wireAutoRun } from "./autorun.js";
+import { wireExpired } from "./expired.js";
 import { wireUpdates } from "./updates.js";
 
 const $ = (id) => document.getElementById(id);
@@ -245,6 +246,7 @@ export function wireSettings() {
   wireDesktopNotify();
   wireUpdates();
   wireAutoRun();
+  wireExpired();
   $("settingsBtn").addEventListener("click", openSettings);
   // A notification from the Android app opens Settings at one section: the broker login (feedSet) or Auto-run.
   window.__obscanOpenSettings = async (section) => {
