@@ -1,10 +1,11 @@
-"""The evidence behind each trading idea and its confidence grade (0.23.0; the research's full figures in 0.24.1), for
-the Trading ideas tab and Telegram.
+"""The evidence behind each trading idea and its confidence grade (0.23.0; the research's full figures in 0.24.1;
+the rule's n/a checks and two failed checks in 0.24.2), for the Trading ideas tab and Telegram.
 
 Display only: nothing here changes a rule, a fingerprint, a count or a paper trade. Every research figure is copied
 as the research thread reported it (the rules' own claims, and the figures it read from its research files on 28 Dec
 2026); the app has not re-measured any of them. A check without a result is None: it shows as not reported, or as
-what the research said instead (not computed, not tested), and never counts as passed. ``grade`` turns the figures,
+what the research said instead (not computed), and never counts as passed. A check that cannot apply is NA (the
+research's n/a): it is left out, so it neither passes nor blocks High. ``grade`` turns the figures,
 the checks and today's setup into High, Medium or Experimental by the fixed rule in ``GRADE_RULE``, which the tab
 shows, with each reason as a tick, a cross or a dash: never a percentage. The live forward test is shown beside it as
 a running estimate only: no verdict rule is registered for it (docs/signals-forward-test.md), so it does not move the
@@ -21,28 +22,32 @@ from .options import monthly_expiry_today
 from .shadow import PREMIUM
 from .timeutil import day_start_utc
 
-PASS, FAIL, UNKNOWN = "pass", "fail", "unknown"
+PASS, FAIL, UNKNOWN, NA = "pass", "fail", "unknown", "na"  # NA: a check that cannot apply, left out
 HIGH, MEDIUM, EXPERIMENTAL = "High", "Medium", "Experimental"
 THIN_TRADES = 100          # fewer trades than this in the untouched period is a thin sample
+FAILED_EXPERIMENTAL = 2    # this many failed checks or more make an idea Experimental
 TUESDAY = 1                # NIFTY's options expire on Tuesdays (Monday 0)
 NOON = 12 * 3600           # a time inside the day, whatever the time zone
 T_5PCT = 1.96              # a t-statistic at least this is significant at the usual 5% level
 NOT_REPORTED = "not reported"
-NOT_TESTED = "not tested (n/a)"
+MARKED_NA = "the research marked it n/a"
 PICK, UNTOUCHED = "Rules picked", "Untouched"
 CAPTION = "Backtest, the average trade after costs"
 SOURCE = ("Figures as the research thread read them from its research files on 28 Dec 2026; the app has not "
           "re-measured them. A figure it has not given shows as not reported.")
 GRADE_RULE = (
     "High: positive after costs in both periods (the one the rules were picked on, and a later one kept untouched), "
-    "every check passed, and today's setup inside what was tested.",
-    f"Medium: positive in both periods, but a check failed or has no result, or the sample is thin (under "
-    f"{THIN_TRADES} trades in the untouched period, or not reported).",
-    "Experimental: a shadow-bucket idea, today's setup outside what was tested, or the two periods not both shown "
-    "positive. A shadow idea never shows above Medium until it passes its own forward test.",
-    "A check with no result (not reported, not computed or not tested) never counts as passed. ✓ passed · ✗ failed "
-    "· – no result or not known yet. The live forward test is shown as a running estimate: no verdict rule is "
-    "registered for it, so it does not change the grade.",
+    f"every check that applies passed, at least {THIN_TRADES} trades in the untouched period, and today's setup inside "
+    "what was tested.",
+    f"Medium: positive in both periods, but one check failed or has no result, the sample is thin (under "
+    f"{THIN_TRADES} trades in the untouched period, or not reported), or today's setup is not yet known to match "
+    "what was tested.",
+    "Experimental: two or more checks failed, the two periods not both shown positive, today's setup outside what "
+    "was tested, or a shadow-bucket idea, which stays Experimental until it passes its own forward test.",
+    "A check that cannot apply (n/a in the research), such as another market for a rule on single stocks, is left "
+    "out. A check with no result (not reported or not computed) never counts as passed. ✓ passed · ✗ failed · – no "
+    "result or not known yet · ○ does not apply. The live forward test is shown as a running estimate: no verdict "
+    "rule is registered for it, so it does not change the grade.",
 )
 CHECKS = (  # (key, short name, what passing means)
     ("deflated", "deflated Sharpe", "still good after allowing for the many versions tried"),
@@ -68,7 +73,8 @@ class Research:
     code: str                       # the research thread's own name for the idea: exports and the source line only
     unit: str                       # what ``net`` is in: "bps" of the trade value, or "% of ..."
     periods: tuple[Period, Period]  # when the rules were picked, then a later period kept untouched
-    checks: Mapping[str, tuple[bool | None, str]] = field(default_factory=dict)  # key: (passed, what was said)
+    checks: Mapping[str, tuple[bool | str | None, str]] = field(default_factory=dict)  # key: (result, what was said):
+    # True passed, False failed, NA cannot apply (left out), None no result
     shadow: bool = False
     notes: tuple[str, ...] = ()     # what else the research said: its version, stability and caveats
     tested: str = ""                # the setups the backtest covered, to set today's against
@@ -85,7 +91,7 @@ RESEARCH: dict[str, Research] = {
                            "against the rule's 61 and 72; p 0.000"),
          "bootstrap": (True, "block bootstrap: the chance of a mean of zero or less, 0"),
          "slow_fill": (True, "+48 bps with 10 bps a side more slippage"),
-         "other_market": (None, NOT_TESTED),
+         "other_market": (NA, MARKED_NA),
          "t_stat": (True, "t 3.83 by day")},
         notes=("With the weak-open filter, as traded here; without it +42 bps and +56 (the rule's own claim).",
                "On cleaned data +74 bps and +68 bps, the figures in the rule's own claim.",
@@ -103,7 +109,7 @@ RESEARCH: dict[str, Research] = {
          "bootstrap": (False, "about a 10% chance of a loss, in the two-sided version"),
          "slow_fill": (False, "10 bps a side more slippage leaves about +7 bps two-sided, and half the edge is gone by "
                               "09:16: 34 against 17 bps before costs"),
-         "other_market": (None, NOT_TESTED),
+         "other_market": (NA, MARKED_NA),
          "t_stat": (True, "t 2.1 by day")},
         notes=("A realistic version, wider than the rule traded here: EQ-series stocks from a broad liquid set, not "
                "only F&O stocks, leaving out days a stock opened at its price band or was locked.",
@@ -179,21 +185,33 @@ def periods_mark(r: Research) -> dict[str, str]:
     return mark(FAIL, f"Not positive in both periods: {said}")
 
 
+def check_states(r: Research) -> list[tuple[str, str]]:
+    """Each check's short name and state: PASS, FAIL, NA (cannot apply, left out) or UNKNOWN (no result)."""
+    def state(ok: bool | str | None) -> str:
+        if ok is True or ok is False:
+            return PASS if ok else FAIL
+        return NA if ok == NA else UNKNOWN
+    return [(short, state(r.checks.get(key, (None, ""))[0])) for key, short, _ in CHECKS]
+
+
 def checks_mark(r: Research) -> dict[str, str]:
-    got = [(short, r.checks.get(key, (None, ""))[0]) for key, short, _ in CHECKS]
-    failed = [short for short, ok in got if ok is False]
-    open_ = [short for short, ok in got if ok is None]
-    count = f"{len(got) - len(failed) - len(open_)} of {len(got)} passed"
-    rest = f"; no result for {', '.join(open_)}" if open_ else ""
+    got = check_states(r)
+    applies = [(short, s) for short, s in got if s != NA]
+    failed = [short for short, s in applies if s == FAIL]
+    open_ = [short for short, s in applies if s == UNKNOWN]
+    left_out = [short for short, s in got if s == NA]
+    count = f"{len(applies) - len(failed) - len(open_)} of {len(applies)} passed"
+    rest = (f"; no result for {', '.join(open_)}" if open_ else "") + (
+        f"; {', '.join(left_out)} does not apply" if left_out else "")
+    if len(failed) >= FAILED_EXPERIMENTAL:
+        return mark(FAIL, f"Checks: {count}; {len(failed)} failed ({', '.join(failed)}), which makes it "
+                          f"Experimental{rest}")
     if failed:
-        return mark(FAIL, f"Checks: {count}; {', '.join(failed)} failed{rest}")
+        return mark(FAIL, f"Checks: {count}; {failed[0]} failed{rest}")
     if open_:
         return mark(UNKNOWN, f"Checks: {count}{rest}")
-    return mark(PASS, f"All {len(got)} checks passed")
-
-
-def passed_checks(r: Research) -> int:
-    return sum(1 for key, _, _ in CHECKS if r.checks.get(key, (None, ""))[0] is True)
+    return mark(PASS, f"All {len(applies)} checks that apply passed{rest}" if left_out else
+                f"All {len(applies)} checks passed")
 
 
 def sample_mark(r: Research) -> dict[str, str]:
@@ -218,18 +236,20 @@ def today_mark(fit: Sequence[Mapping[str, str]]) -> dict[str, str]:
 
 def grade(r: Research, fit: Sequence[Mapping[str, str]]) -> dict[str, Any]:
     """The grade by ``GRADE_RULE``, with its reasons in order: the periods, the checks, the sample and today; and how
-    many of the checks passed, for the card."""
+    many of the checks that apply passed, and how many cannot apply, for the card."""
     marks = [periods_mark(r), checks_mark(r), sample_mark(r), today_mark(fit)]
     positive, checks, sample, today = (m["state"] for m in marks)
+    states = [s for _, s in check_states(r)]
     if r.shadow:
         marks.insert(0, mark(FAIL, "In the shadow bucket: Experimental until it passes its own forward test"))
-    if r.shadow or positive != PASS or today == FAIL:
+    if r.shadow or positive != PASS or today == FAIL or states.count(FAIL) >= FAILED_EXPERIMENTAL:
         level = EXPERIMENTAL
     elif checks == PASS and sample == PASS and today == PASS:
         level = HIGH
     else:
         level = MEDIUM
-    return {"grade": level, "marks": marks, "passed": passed_checks(r), "checks": len(CHECKS)}
+    return {"grade": level, "marks": marks, "passed": states.count(PASS), "checks": len(states) - states.count(NA),
+            "na": states.count(NA)}
 
 
 def evidence(key: str) -> dict[str, Any]:
@@ -247,7 +267,9 @@ def evidence(key: str) -> dict[str, Any]:
 def _check(r: Research, key: str, short: str, means: str) -> dict[str, str]:
     ok, said = r.checks.get(key, (None, ""))
     name = f"{short[0].upper()}{short[1:]}, {means}"
-    if ok is None:  # no result: what the research said instead (not computed, not tested), else not reported
+    if ok == NA:  # cannot apply: left out of the grade, neither a pass nor a block
+        return mark(NA, f"{name}: does not apply" + (f" ({said})" if said else "") + "; left out of the grade")
+    if ok is None:  # no result: what the research said instead (not computed), else not reported
         return mark(UNKNOWN, f"{name}: {said or NOT_REPORTED}")
     return mark(PASS if ok else FAIL, f"{name}: {'passed' if ok else 'failed'}" + (f" ({said})" if said else ""))
 

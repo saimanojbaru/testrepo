@@ -301,7 +301,9 @@ async function checkSignals(page, name) {
   check(rules.join("|") === "Results-day short|Gap-down rebound buy", `${name}: Signals rules ${rules}`);
   // 0.23.0: each idea says its trade in plain words and its confidence grade, with the evidence behind it
   const chips = await page.$$eval("#signals .sg-rule .sg-rh .sg-grade", (els) => els.map((el) => el.textContent));
-  check(chips.join("|") === "Medium confidence|Medium confidence", `${name}: the rules' grades ${chips}`);
+  // 0.24.2: the approved rule; the results short is Medium until today's setup is known, the gap-down buy
+  // Experimental with four failed checks
+  check(chips.join("|") === "Medium confidence|Experimental confidence", `${name}: the rules' grades ${chips}`);
   const hows = await page.$$eval("#signals .sg-row .sg-how", (els) => els.map((el) => el.textContent));
   check(hows.length === 3 && hows.some((t) => t.startsWith("Bought EXAMPLE-A at ₹483.00 at 09:08. Sell it at"))
     && hows.some((t) => t.startsWith("Not traded: ")), `${name}: the rows do not say their trade in plain words`);
@@ -313,9 +315,11 @@ async function checkSignals(page, name) {
   const evs = await page.$$eval("#signals .sg-rule .sg-ev", (els) => els.map((el) => el.textContent));
   const spans = await page.$$eval("#signals .sg-rule .sg-evt tbody th small", (els) => els.map((el) => el.textContent));
   check((await page.$$("#signals .sg-rule .sg-evt tbody tr")).length === 4 && evs.length === 2
-    && evs[0].includes("5 of 6 checks passed") && evs[1].includes("1 of 6 checks passed")
+    && evs[0].includes("5 of 5 checks passed, 1 does not apply")
+    && evs[1].includes("1 of 5 checks passed, 1 does not apply")
     && evs.every((t) => t.includes("What was tested") && t.includes("Rules picked") && t.includes("Untouched"))
-    && evs[0].includes("not tested (n/a)") && spans.join("|").startsWith("Feb–Dec 2024|9 Jan 2025 – 16 Nov 2026")
+    && evs[0].includes("does not apply (the research marked it n/a)") && evs[0].includes("○")
+    && spans.join("|").startsWith("Feb–Dec 2024|9 Jan 2025 – 16 Nov 2026")
     && (await page.$$("#signals .sg-rule .sg-ev .sg-notes li")).length >= 10,
   `${name}: the evidence panel lacks its periods and dates, its checks passed, its notes or what was tested`);
   const labels = await page.$$eval("#signals .sg-rule .sg-label", (els) => els.map((el) => el.textContent));

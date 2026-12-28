@@ -121,7 +121,8 @@ SCREENS = (
      "out, the stop rule (none was tested) and the size, and carries a confidence grade, High, Medium or "
      "Experimental, by a fixed rule shown on the tab: its reasons as ticks and crosses, and the research's figures "
      "behind them, by period and check; what the research has not reported shows as not reported and never counts "
-     "as passed. Every gap is measured from the last price at 15:29 the session before, as in the "
+     "as passed, a check that cannot apply is left out, and two or more failed checks make an idea Experimental. "
+     "Every gap is measured from the last price at 15:29 the session before, as in the "
      "research, so the app must run through 15:30 the day before; a gap read from the official close is shown but not "
      "counted. The results-day short, the main signal (\"works (backtest)\"): a stock filed its results with NSE "
      "overnight and opens less than 2% away; sell at the open, the 5 most traded only. On a day NIFTY opens more than "
@@ -301,10 +302,12 @@ WORDS = (
     ("Design year", "The year of data the rules were built on. Results there flatter the rules, so the app also "
      "reports held-out stocks and years."),
     ("Confidence (High, Medium, Experimental)", "How far the research's evidence backs a trading idea, by a fixed "
-     "rule. High: positive after costs in both test periods (2022-24, when the rules were picked, and 2025-26, "
-     "untouched), every robustness check passed, and today's setup inside what was tested. Medium: positive in both, "
-     "but a check failed or was not reported, or too few trades. Experimental: a shadow-bucket idea, today outside "
-     "what was tested, or not positive in both. Not reported never counts as passed, and no grade is a percentage."),
+     "rule. High: positive after costs in both test periods (the one the rules were picked on, and a later one kept "
+     "untouched), every robustness check that applies passed, at least 100 trades in the untouched period, and "
+     "today's setup inside what was tested. Medium: positive in both, but one check failed or was not reported, too "
+     "few trades, or today not yet known to match. Experimental: two or more checks failed, a shadow-bucket idea, "
+     "today outside what was tested, or not positive in both. A check that cannot apply (n/a, such as another market "
+     "for a rule on single stocks) is left out; not reported never counts as passed; no grade is a percentage."),
     ("Robustness checks", "Tests of whether a backtest's profit is real or luck: the deflated Sharpe (still good "
      "after allowing for the many versions tried), placebo dates (the same rule on random days makes nothing), the "
      "bootstrap (resampled trades stay above zero), slower fills, another market, and significance (a t-statistic "

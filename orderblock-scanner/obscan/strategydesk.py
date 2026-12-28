@@ -556,12 +556,14 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
         lines.append(msg["refs"]["note"])
     if msg.get("grade_rule"):
         lines.append("Confidence (High, Medium or Experimental) follows a fixed rule shown on the Trading ideas tab: "
-                     "High needs both test periods positive after costs, every robustness check passed and today "
-                     "inside what was tested. A check with no result never counts as passed.")
+                     "High needs both periods positive after costs, every check that applies passed (no result is "
+                     "not a pass) and today inside what was tested; two or more failed checks make it Experimental.")
     for rule in msg["rules"]:
         rows = [r for r in msg["rows"] if r["rule"] == rule["key"]]
         g = rule.get("grade") or {}
-        level = (f", {g['grade']} confidence, {g['passed']} of {g['checks']} checks passed" if g.get("grade") else "")
+        left_out = f", {g['na']} does not apply" if g.get("na") else ""
+        level = (f", {g['grade']} confidence, {g['passed']} of {g['checks']} checks passed{left_out}"
+                 if g.get("grade") else "")
         lines.append(f"\n{rule['name']}, {rule['label']}{level} (exit at {rule['exit']})")
         if not rows:
             lines.append(f"  nothing today. {rule.get('how', '')}".rstrip())

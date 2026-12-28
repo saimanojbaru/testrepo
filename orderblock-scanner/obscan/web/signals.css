@@ -52,6 +52,7 @@
 .sg-marks .m-pass > b { color: var(--up-ink); }
 .sg-marks .m-fail > b { color: var(--down-ink); }
 .sg-marks .m-unknown > b { color: var(--ink-3); }
+.sg-marks .m-na > b { color: var(--ink-3); }
 .sg-ev h4 { margin: 10px 0 0; font-size: 12px; font-weight: 650; color: var(--ink); }
 .sg-evt { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
 .sg-evt caption { text-align: left; color: var(--ink-3); font-size: 11.5px; padding-bottom: 4px; }

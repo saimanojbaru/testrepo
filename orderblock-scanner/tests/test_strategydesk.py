@@ -161,7 +161,7 @@ def test_alerts_group_by_strategy_and_kind_and_only_a_new_idea_is_loud() -> None
     assert "AAA" in alert["text"] and not alert["practice"]
     # the alert says the stop rule, the size and the idea's confidence grade, whose reasons are on the tab
     assert "no stop-loss; ₹5,00,000 a trade." in alert["text"]
-    assert alert["text"].endswith("Confidence: Medium; the reasons are on the Trading ideas tab.")
+    assert alert["text"].endswith("Confidence: Experimental; the reasons are on the Trading ideas tab.")
     quiet = d.alerts(events + events, at(9, 2), 500_000.0, False)
     assert len(quiet) == 1 and quiet[0]["symbols"] == ["AAA", "AAA"] and quiet[0]["symbol"] == ""
     assert not quiet[0]["route"]["phone"]["send"] and "off" in quiet[0]["route"]["phone"]["reason"]
@@ -331,11 +331,14 @@ def test_every_idea_carries_its_trade_in_plain_words_its_fit_its_grade_and_the_e
     msg = d.message(at(9, 3), q, CTX)
     (aaa,) = msg["rows"]
     assert aaa["how"].startswith("Buy AAA in the pre-open: order between 09:00 and 09:07")
-    assert aaa["grade"]["grade"] == "Medium" and [m["state"] for m in aaa["grade"]["marks"]][:2] == ["pass", "fail"]
-    assert (aaa["grade"]["passed"], aaa["grade"]["checks"]) == (1, 6)  # Medium by the rule, with 4 checks failed
+    assert aaa["grade"]["grade"] == "Experimental" and [m["state"] for m in aaa["grade"]["marks"]][:2] == [
+        "pass", "fail"]
+    assert (aaa["grade"]["passed"], aaa["grade"]["checks"], aaa["grade"]["na"]) == (1, 5, 1)  # 4 failed checks
     assert aaa["fit"][0]["text"].startswith("Inside the rule as tested: gap -3.5%, the market -3.5%")
     rules = {r["key"]: r for r in msg["rules"]}
-    assert rules["gap_fade"]["name"] == "Gap-down rebound buy" and rules["gap_fade"]["grade"]["grade"] == "Medium"
+    assert rules["gap_fade"]["name"] == "Gap-down rebound buy" and rules["gap_fade"]["grade"]["grade"] == \
+        "Experimental"
+    assert rules["results_short"]["grade"]["grade"] == "Medium"  # nothing today, so today is not known to match
     assert rules["results_short"]["evidence"]["periods"][1]["net"] == "+69 bps"
     assert rules["results_short"]["forward"] == {"state": "unknown", "text": "No counted paper trade yet."}
     assert rules["gap_fade"]["how"].endswith("Size ₹5,00,000 a trade, at most 5 a day.")
@@ -355,12 +358,13 @@ def test_telegram_gets_the_tab_in_one_message() -> None:
     d = desk(None)
     gap_day(d)
     text = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True})
-    assert "Gap-down rebound buy, paper-trade, Medium confidence, 1 of 6 checks passed (exit at the 15:14 close)" \
-        in text
-    assert "Results-day short, works (backtest), Medium confidence, 5 of 6 checks passed" in text
+    assert ("Gap-down rebound buy, paper-trade, Experimental confidence, 1 of 5 checks passed, 1 does not apply "
+            "(exit at the 15:14 close)") in text
+    assert "Results-day short, works (backtest), Medium confidence, 5 of 5 checks passed, 1 does not apply" in text
     assert "backtest +78 bps in Feb–Dec 2024 (rules picked), +69 bps in 9 Jan 2025 – 16 Nov 2026 (untouched)" in text
-    assert "A check with no result never counts as passed." in text
-    assert "BUY AAA: idea, Medium confidence. Buy AAA in the pre-open: order between 09:00 and 09:07" in text
+    assert "every check that applies passed (no result is not a pass)" in text
+    assert "two or more failed checks make it Experimental." in text
+    assert "BUY AAA: idea, Experimental confidence. Buy AAA in the pre-open: order between 09:00 and 09:07" in text
     assert "Results-day short, works (backtest)" in text
     assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text
     assert "nothing today" in text  # the results short

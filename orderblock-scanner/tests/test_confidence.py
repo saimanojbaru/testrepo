@@ -1,6 +1,7 @@
-"""The trading ideas' evidence and confidence grade (0.23.0; the research's full figures 0.24.1): the figures
-exactly as the research thread reported them, a check without a result never counted as passed, the grade by its
-fixed rule, today's fit, and the forward test shown as a running estimate that never moves the grade."""
+"""The trading ideas' evidence and confidence grade (0.23.0; the research's full figures 0.24.1; the approved rule
+0.24.2): the figures exactly as the research thread reported them, a check without a result never counted as passed,
+a check that cannot apply left out, two or more failed checks Experimental, the grade by its fixed rule, today's fit,
+and the forward test shown as a running estimate that never moves the grade."""
 
 from __future__ import annotations
 
@@ -16,9 +17,12 @@ from obscan.confidence import (
     CHECKS,
     EXPERIMENTAL,
     FAIL,
+    FAILED_EXPERIMENTAL,
     GRADE_RULE,
     HIGH,
+    MARKED_NA,
     MEDIUM,
+    NA,
     NOT_REPORTED,
     PASS,
     PICK,
@@ -78,9 +82,9 @@ def test_the_research_figures_are_the_ones_the_thread_reported_and_nothing_more(
                                    (UNTOUCHED, "1 Jan 2025 – 18 May 2026", 5.55, 66, 54.5)]
     assert {k: {c: v[0] for c, v in r.checks.items()} for k, r in RESEARCH.items()} == {
         "results_short": {"deflated": True, "placebo": True, "bootstrap": True, "slow_fill": True,
-                          "other_market": None, "t_stat": True},
+                          "other_market": NA, "t_stat": True},
         "gap_fade": {"deflated": False, "placebo": False, "bootstrap": False, "slow_fill": False,
-                     "other_market": None, "t_stat": True},
+                     "other_market": NA, "t_stat": True},
         "wing_ratio": {"deflated": None, "placebo": True, "slow_fill": False, "other_market": False, "t_stat": False},
         "eve_condor": {"deflated": False, "placebo": True, "bootstrap": True, "slow_fill": None, "other_market": False,
                        "t_stat": False}}
@@ -102,6 +106,13 @@ def test_high_needs_both_periods_every_check_the_sample_and_today_and_anything_l
     assert grade(one_unreported, INSIDE)["grade"] == MEDIUM  # not reported never counts as passed
     one_failed = proven(checks={**proven().checks, "bootstrap": (False, "")})
     assert grade(one_failed, INSIDE)["grade"] == MEDIUM
+    assert FAILED_EXPERIMENTAL == 2
+    two_failed = proven(checks={**one_failed.checks, "placebo": (False, "")})
+    assert grade(two_failed, INSIDE)["grade"] == EXPERIMENTAL  # two or more failed checks
+    cannot_apply = proven(checks={**proven().checks, "other_market": (NA, MARKED_NA)})
+    got = grade(cannot_apply, INSIDE)
+    assert got["grade"] == HIGH and (got["passed"], got["checks"], got["na"]) == (5, 5, 1)  # left out, not a block
+    assert got["marks"][1] == mark(PASS, "All 5 checks that apply passed; another market does not apply")
     thin = proven(periods=(Period("a", 74.0), Period("b", 68.0, THIN_TRADES - 1)))
     assert grade(thin, INSIDE)["grade"] == MEDIUM
     assert grade(proven(), [])["grade"] == MEDIUM  # today not known yet: the rule's card before any idea
@@ -117,20 +128,23 @@ def test_high_needs_both_periods_every_check_the_sample_and_today_and_anything_l
 def test_the_grade_is_the_written_rule_for_every_combination(shadow: bool) -> None:
     nets = {"positive": (74.0, 68.0), "one not positive": (74.0, -1.0), "not split": (None, None)}
     for (pnet, checks, trades, today) in itertools.product(
-            nets, itertools.product((True, False, None), repeat=len(CHECK_KEYS)), (455, 20, None),
+            nets, itertools.product((True, False, None, NA), repeat=len(CHECK_KEYS)), (455, 20, None),
             (PASS, FAIL, UNKNOWN)):
         r = Research("T", "bps", (Period("a", nets[pnet][0]), Period("b", nets[pnet][1], trades)),
                      dict(zip(CHECK_KEYS, ((c, "") for c in checks), strict=True)), shadow=shadow)
         got = grade(r, [mark(today, "today")])
         both = pnet == "positive"
-        if shadow or not both or today == FAIL:
+        if shadow or not both or today == FAIL or sum(c is False for c in checks) >= 2:
             want = EXPERIMENTAL
-        elif all(c is True for c in checks) and trades is not None and trades >= THIN_TRADES and today == PASS:
+        elif all(c is True or c == NA for c in checks) and trades is not None and trades >= THIN_TRADES \
+                and today == PASS:
             want = HIGH
         else:
             want = MEDIUM
         assert got["grade"] == want, (pnet, checks, trades, today, shadow)
         assert [m["state"] for m in got["marks"]].count(FAIL) >= (1 if shadow else 0)
+        assert (got["passed"], got["checks"], got["na"]) == (checks.count(True), len(checks) - checks.count(NA),
+                                                             checks.count(NA))
 
 
 def test_a_shadow_idea_never_shows_above_experimental_even_with_perfect_figures() -> None:
@@ -139,35 +153,45 @@ def test_a_shadow_idea_never_shows_above_experimental_even_with_perfect_figures(
     assert got["marks"][0] == mark(FAIL, "In the shadow bucket: Experimental until it passes its own forward test")
 
 
-def test_nothing_grades_high_tonight_the_registered_rules_are_medium_and_the_shadow_ones_experimental() -> None:
+def test_by_the_approved_rule_the_results_short_is_high_on_a_clean_day_and_every_other_idea_experimental() -> None:
     perfect_day = [mark(PASS, "inside")]
     assert {k: grade(r, perfect_day)["grade"] for k, r in RESEARCH.items()} == {
-        "results_short": MEDIUM, "gap_fade": MEDIUM, "wing_ratio": EXPERIMENTAL, "eve_condor": EXPERIMENTAL}
-    marks = grade(RESEARCH["results_short"], perfect_day)["marks"]
-    assert [m["state"] for m in marks] == [PASS, UNKNOWN, PASS, PASS]
-    assert marks[0]["text"] == ("Positive in both periods: +78 bps when the rules were picked, +69 bps in the "
-                                "untouched period, after costs")
-    assert marks[1]["text"] == "Checks: 5 of 6 passed; no result for another market"  # so not High
-    assert marks[2]["text"] == "Sample: 460 trades in the untouched period"
+        "results_short": HIGH, "gap_fade": EXPERIMENTAL, "wing_ratio": EXPERIMENTAL, "eve_condor": EXPERIMENTAL}
+    assert grade(RESEARCH["results_short"], [])["grade"] == MEDIUM  # no idea yet: today is not known to match
+    assert grade(RESEARCH["results_short"], [mark(FAIL, "gap too big")])["grade"] == EXPERIMENTAL
+    short = grade(RESEARCH["results_short"], perfect_day)
+    assert [m["state"] for m in short["marks"]] == [PASS, PASS, PASS, PASS]
+    assert short["marks"][0]["text"] == ("Positive in both periods: +78 bps when the rules were picked, +69 bps in "
+                                         "the untouched period, after costs")
+    assert short["marks"][1]["text"] == "All 5 checks that apply passed; another market does not apply"
+    assert short["marks"][2]["text"] == "Sample: 460 trades in the untouched period"
+    assert (short["passed"], short["checks"], short["na"]) == (5, 5, 1)
     gap = grade(RESEARCH["gap_fade"], perfect_day)
-    assert gap["grade"] == MEDIUM and (gap["passed"], gap["checks"]) == (1, 6)  # Medium all the same, by the rule
-    assert gap["marks"][1] == mark(FAIL, "Checks: 1 of 6 passed; deflated Sharpe, placebo dates, bootstrap, slower "
-                                         "fills failed; no result for another market")
-    assert grade(RESEARCH["results_short"], perfect_day)["passed"] == 5
+    assert (gap["passed"], gap["checks"], gap["na"]) == (1, 5, 1)
+    assert gap["marks"][1] == mark(FAIL, "Checks: 1 of 5 passed; 4 failed (deflated Sharpe, placebo dates, bootstrap, "
+                                         "slower fills), which makes it Experimental; another market does not apply")
     condor = grade(RESEARCH["eve_condor"], perfect_day)["marks"]
     assert condor[1]["text"].startswith("Positive in both periods: +3.37% of max loss when the rules were picked")
-    assert condor[2] == mark(FAIL, "Checks: 2 of 6 passed; deflated Sharpe, another market, significance failed; "
-                                   "no result for slower fills")
+    assert condor[2] == mark(FAIL, "Checks: 2 of 6 passed; 3 failed (deflated Sharpe, another market, significance), "
+                                   "which makes it Experimental; no result for slower fills")
     assert condor[3] == mark(FAIL, f"Thin sample: 66 trades in the untouched period, under {THIN_TRADES}")
+    wing = grade(RESEARCH["wing_ratio"], perfect_day)
+    assert (wing["passed"], wing["checks"], wing["na"]) == (1, 6, 0)
     assert grade(proven(), INSIDE)["marks"][1] == mark(PASS, "All 6 checks passed")
+    one = proven(checks={**proven().checks, "slow_fill": (False, "")})
+    assert grade(one, INSIDE)["marks"][1] == mark(FAIL, "Checks: 5 of 6 passed; slower fills failed")
 
 
 def test_the_grade_rule_shown_in_the_app_says_how_each_grade_is_reached() -> None:
     text = " ".join(GRADE_RULE)
-    for words in ("High: positive after costs in both periods", "every check passed", "Medium:", "Experimental:",
-                  "A shadow idea never shows above Medium",
-                  "A check with no result (not reported, not computed or not tested) never counts as passed",
-                  f"under {THIN_TRADES} trades in the untouched period", "does not change the grade"):
+    for words in ("High: positive after costs in both periods", "every check that applies passed",
+                  f"at least {THIN_TRADES} trades in the untouched period", "Medium:", "one check failed",
+                  "today's setup is not yet known to match", "Experimental: two or more checks failed",
+                  "a shadow-bucket idea, which stays Experimental until it passes its own forward test",
+                  "A check that cannot apply (n/a in the research), such as another market for a rule on single "
+                  "stocks, is left out", "A check with no result (not reported or not computed) never counts as passed",
+                  "○ does not apply", f"under {THIN_TRADES} trades in the untouched period",
+                  "does not change the grade"):
         assert words in text
     assert "%" not in text.replace("5% level", "")  # reasons as ticks and crosses, never a made-up percentage
 
@@ -181,10 +205,11 @@ def test_the_evidence_lists_both_periods_with_dates_all_six_checks_the_notes_and
         {"label": "Rules picked", "span": "Feb–Dec 2024", "net": "+78 bps", "trades": "211", "win": "63%"},
         {"label": "Untouched", "span": "9 Jan 2025 – 16 Nov 2026", "net": "+69 bps", "trades": "460",
          "win": "61.5%"}]
-    assert [c["state"] for c in ev["checks"]] == [PASS, PASS, PASS, PASS, UNKNOWN, PASS]
+    assert [c["state"] for c in ev["checks"]] == [PASS, PASS, PASS, PASS, NA, PASS]
     assert ev["checks"][0]["text"] == ("Deflated Sharpe, still good after allowing for the many versions tried: "
                                        "passed (0.94, over 164 versions tried)")
-    assert ev["checks"][4]["text"].endswith(": not tested (n/a)")  # no result, so never a pass
+    assert ev["checks"][4]["text"] == ("Another market, works on an index or set of stocks it was not found on: "
+                                       "does not apply (the research marked it n/a); left out of the grade")
     assert ev["notes"][0].startswith("With the weak-open filter") and ev["tested"].startswith("A gap under 2%")
     wing = evidence("wing_ratio")
     assert [c["state"] for c in wing["checks"]] == [UNKNOWN, PASS, UNKNOWN, FAIL, FAIL, FAIL]

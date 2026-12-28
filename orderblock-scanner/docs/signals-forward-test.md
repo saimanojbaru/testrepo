@@ -325,3 +325,21 @@ It is display only, and nothing registered changes:
 
 The gap-down rebound buy's new figures are for a wider, realistic version: EQ-series stocks from a broad liquid set,
 not only F&O stocks. The rule's own claim above (+40 and +20 bps on stocks) stays as registered.
+
+## The confidence rule: checks that cannot apply, and two failed checks (approved 28 December 2026, obscan 0.24.2)
+
+The confidence grade's rule changes in two ways:
+
+* a check that cannot apply (the research's n/a, as *another market* for the two ideas on single stocks) is left
+  out;
+* two or more failed checks make an idea Experimental.
+
+The grade is display only, and nothing registered changes:
+
+* the four fingerprints;
+* the rules;
+* what counts;
+* the start of counting (29 December 2026).
+
+The Gap-down rebound buy now shows Experimental, and the registered forward test still counts it exactly as
+registered.

@@ -450,6 +450,40 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Trading ideas: a check that cannot apply, and two failed checks (0.24.2)
+
+The confidence rule changes in two ways, approved on 28 December 2026. Display only: no rule, count, fingerprint or
+stream setting changes.
+
+* **A check that cannot apply is left out.** The research marked *another market* n/a for both ideas on single
+  stocks. It now shows as ○ *does not apply* and neither passes nor blocks High. A check with no result (not
+  reported or not computed) still never counts as passed.
+* **Two or more failed checks make an idea Experimental.**
+
+The rule on the tab now reads:
+
+* **High:** positive after costs in both periods, every check that applies passed, at least 100 trades in the
+  untouched period, and today's setup inside what was tested.
+* **Medium:** positive in both periods, but one check failed or has no result, the sample is thin, or today's setup
+  is not yet known to match.
+* **Experimental:** two or more checks failed, the two periods not both positive, today's setup outside what was
+  tested, or a shadow-bucket idea, which stays Experimental until it passes its own forward test.
+
+| Idea | Checks passed | Grade |
+|---|---|---|
+| Results-day short | 5 of 5 (another market does not apply) | High on a day its setup is inside what was tested; Medium before that day's idea |
+| Gap-down rebound buy | 1 of 5 (4 failed; another market does not apply) | Experimental |
+| Expiry-day option skew buy | 1 of 6 (3 failed, 2 with no result) | Experimental |
+| Expiry-eve range trade (condor) | 2 of 6 (3 failed, 1 with no result) | Experimental |
+
+* **Where it shows**: the evidence panel's heading (for example *Why Experimental: the evidence · 1 of 5 checks
+  passed, 1 does not apply*), Telegram's `/ideas` and each new-idea alert.
+* **What it does not change**: the registered forward test still counts both registered ideas' paper trades from
+  29 December 2026 exactly as registered, whatever their grade. The fingerprints are unchanged: `8531f2d9a3bd`,
+  `8fe07fd89a4a`, `1aab2422a3c2` and `505fdd780f03`.
+
+Not financial advice.
+
 ## Trading ideas: the research's full figures (0.24.1)
 
 The evidence panel on every trading idea now shows the figures the research thread read from its research files on
