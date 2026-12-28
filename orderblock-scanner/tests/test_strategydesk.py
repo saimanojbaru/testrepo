@@ -18,10 +18,9 @@ from obscan.costs import charges
 from obscan.drivers import PriceBook
 from obscan.feeds.base import Tick
 from obscan.news import FILING, HEADLINE, NewsItem
-from obscan.newsimpact import order_winners
-from obscan.settings import MAX_STRATEGY_EXTRA, Settings, StrategySettings, apply_update, from_dict, public_view
+from obscan.settings import Settings, StrategySettings, apply_update, from_dict, public_view
 from obscan.stocknames import FNO_NAMES
-from obscan.strategies import CLOSED, DROPPED, MISSED, OPEN, CloseRefs
+from obscan.strategies import CLOSED, DROPPED, MISSED, OPEN, REGISTERED, REGISTERED_FROM, CloseRefs
 from obscan.strategydesk import Context, StrategyDesk, news_view, paper_cost_bps, strategies_text
 from obscan.telegram import TelegramBot, format_alert
 from tests.test_controller import sim_factory
@@ -86,6 +85,60 @@ def test_a_missed_exit_is_saved_and_damaged_lines_are_skipped(tmp_path) -> None:
     again = desk(tmp_path)
     again.load(at(9, 0, day=DAY + 1))
     assert [r["state"] for r in again.records] == [MISSED]
+
+
+def test_a_day_saved_by_0_18_restores_without_its_order_fade_and_old_trades_count_as_before(tmp_path) -> None:
+    """0.18 saved "orders_done" and order-fade rows, and its trades carry no settings fingerprint."""
+    d = desk(tmp_path)
+    q, _ = gap_day(d)
+    saved = json.loads((tmp_path / "today.json").read_text())
+    (row,) = saved["signals"]
+    old_row = {k: v for k, v in row.items() if k != "fingerprint"}
+    order = {**old_row, "rule": "order_fade", "symbol": "GRSE", "side": -1}
+    (tmp_path / "today.json").write_text(json.dumps({**saved, "orders_done": True, "signals": [old_row, order]}))
+    old_trades = [{"rule": "gap_fade", "symbol": "OLD", "day": DAY - 1, "side": -1, "net_bps": 25.0, "checked": True,
+                   "early": True, "state": "closed"},
+                  {"rule": "order_fade", "symbol": "GRSE", "day": DAY - 1, "side": -1, "net_bps": 60.0,
+                   "checked": True, "early": True, "state": "closed"}]
+    (tmp_path / "trades.jsonl").write_text("".join(json.dumps(r) + "\n" for r in old_trades))
+    again = desk(tmp_path)
+    again.load(at(9, 3))
+    assert list(again.book.signals) == [("gap_fade", "AAA")]
+    assert again.book.signals[("gap_fade", "AAA")].fingerprint == ""  # 0.18 kept none
+    assert [r["symbol"] for r in again.records] == ["OLD"]  # the order fade's trade is no longer read
+    (tally,) = [t for t in again.message(at(9, 3), q, CTX)["tally"] if t["rule"] == "gap_fade"]
+    assert (tally["n"], tally["before"]["n"]) == (0, 1)
+    (hist,) = again.message(at(9, 3), q, CTX)["history"]
+    assert hist["standing"] == "before" and "before the registered test" in hist["standing_word"]
+
+
+def test_a_trade_under_the_registered_settings_is_counted_and_others_are_listed_apart(tmp_path) -> None:
+    registered = StrategyDesk(tmp_path, lambda price: 17.0, weights={"ZZZ": 1.0})  # 20 stocks for a market
+    prev = {f"S{n}": 100.0 for n in range(20)} | {"NIFTY": 20000.0}
+    opening = {s: 99.0 for s in prev if s != "NIFTY"} | {"S0": 96.0, "NIFTY": 19800.0}  # the market -1%
+    q = FakeQuotes(prev, opening=opening, vwaps={"S0": 97.0})
+    day = REGISTERED_FROM
+    (kind, sig), = registered.step(at(9, 9, day=day), q, full_record_on(day))
+    assert (kind, sig.symbol, sig.fingerprint) == ("late", "S0", REGISTERED["gap_fade"])
+    registered.step(at(15, 30, day=day), q, full_record_on(day))
+    msg = registered.message(at(15, 31, day=day), q, CTX)
+    (gap,) = [t for t in msg["tally"] if t["rule"] == "gap_fade"]
+    assert (gap["n"], gap["changed"]["n"], gap["before"]["n"]) == (1, 0, 0)
+    assert msg["history"][0]["standing"] == "counted"
+    changed = StrategyDesk(None, lambda price: 17.0, weights={"ZZZ": 1.0}, min_market=1)
+    (_, other), = changed.step(at(9, 9, day=day), q, full_record_on(day))
+    assert other.fingerprint != REGISTERED["gap_fade"]
+    row = changed.message(at(11, 0, day=day), q, CTX)["rows"][0]
+    assert row["fingerprint"] == other.fingerprint and not row["registered"]
+    changed.step(at(15, 30, day=day), q, full_record_on(day))
+    (gap,) = [t for t in changed.message(at(15, 31, day=day), q, CTX)["tally"] if t["rule"] == "gap_fade"]
+    assert (gap["n"], gap["changed"]["n"]) == (0, 1)
+
+
+def full_record_on(day: int):
+    from obscan.strategies import Filings, prev_session_close
+
+    return Filings([], covered=(prev_session_close(day) - 60, at(9, 15, day=day)))
 
 
 def test_no_folder_keeps_nothing_and_says_so_through_its_state() -> None:
@@ -170,7 +223,17 @@ def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() ->
     assert row["planned_exit"] == "the 15:00-15:30 VWAP" and row["price"] == 98.0 and row["market_pct"] == -4.0
     assert row["result"]["live"] and row["result"]["net_bps"] == pytest.approx(198.3, abs=0.1)
     assert row["result"]["rupees"] == round(row["result"]["net_bps"] / 1e4 * 500_000)
-    assert [r["exit"] for r in msg["rules"]] == ["the 15:00-15:30 VWAP"] * 2 + ["the 09:46 close"]
+    assert [(r["key"], r["label"], r["exit"]) for r in msg["rules"]] == [
+        ("results_short", "works (backtest)", "the 15:00-15:30 VWAP"),
+        ("gap_fade", "paper-trade", "the 15:00-15:30 VWAP")]
+    assert [r["fingerprint"] for r in msg["rules"]] == [REGISTERED["results_short"], REGISTERED["gap_fade"]]
+    assert row["fingerprint"] == d.book.fingerprint("gap_fade", 10.0) and not row["registered"]
+    assert msg["registered"]["fingerprints"] == REGISTERED and "29 Dec 2026" in msg["registered"]["note"]
+    assert "15:15-15:20" in msg["exit_note"] and "MIS" in msg["exit_note"]
+    shadow = {e["key"]: e for e in msg["shadow"]["experiments"]}
+    assert set(shadow) == {"wing_ratio", "iron_fly"} and all(e["pending"] for e in shadow.values())
+    assert shadow["iron_fly"]["window"] == "04 Jan 15:20"  # 28 Dec's has passed
+    assert shadow["wing_ratio"]["window"] == "29 Dec 13:00-14:50"
     assert msg["news"]["state"] == "ok" and msg["nifty"]["source"] == "index"
     assert msg["market"] == {"gap_pct": -4.0, "stocks": 1, "note": "the median of 1 liquid stocks"}
     assert not msg["refs"]["ok"] and "official close" in msg["refs"]["note"]
@@ -200,6 +263,10 @@ def test_practice_shows_made_up_rows_and_keeps_nothing() -> None:
     assert msg["sample"] and msg["practice"]
     assert {r["symbol"] for r in msg["rows"]} == {"EXAMPLE-A", "EXAMPLE-B", "EXAMPLE-C"}
     assert all(r["made_up"] for r in msg["rows"])
+    by = {r["symbol"]: r for r in msg["rows"]}
+    assert by["EXAMPLE-B"]["registered"] and by["EXAMPLE-A"]["registered"]
+    assert by["EXAMPLE-C"]["state"] == "dropped" and "below -0.09%" in by["EXAMPLE-C"]["note"]
+    assert msg["shadow"]["experiments"] and msg["registered"]["fingerprints"] == REGISTERED
     for row in msg["rows"]:  # their filings fall in the night before, as real ones would
         for f in row["filings"]:
             assert "Dec" in f["time"]
@@ -216,7 +283,7 @@ def test_each_moment_of_the_day_and_each_event_has_its_own_words() -> None:
     assert [line.split(" ")[0] for line in said] == ["Waiting", "Pre-open:", "Pre-open:", "The", "Waiting"]
     assert "09:07" in said[2] and "about 09:08" in said[3]
     d.book.locked = True
-    assert phase_text(at(9, 12), d.book).startswith("Auction done")
+    assert phase_text(at(9, 12), d.book).startswith("Auction done") and "09:15" in phase_text(at(9, 12), d.book)
     assert phase_text(at(11, 0), d.book).startswith("Session open")
     assert phase_text(at(15, 40), d.book).startswith("Session closed")
     assert phase_text(at(11, 0, day=DAY - 3), d.book).startswith("No session today")  # a Saturday
@@ -255,40 +322,38 @@ def test_telegram_gets_the_tab_in_one_message() -> None:
     d = desk(None)
     gap_day(d)
     text = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True})
-    assert "Auction gap fade (exit at the 15:00-15:30 VWAP)" in text and "BUY AAA" in text
+    assert "Auction gap fade, paper-trade (exit at the 15:00-15:30 VWAP)" in text and "BUY AAA" in text
+    assert "Results-day short, works (backtest)" in text
     assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text
-    assert "nothing today" in text  # the other two strategies
+    assert "nothing today" in text  # the results short
+    assert "Registered forward test" in text and "Shadow bucket" in text and "Rules pending" in text
+    assert "15:15-15:20" in text
     assert strategies_text({"enabled": False}).endswith("Off in Settings, Signals.")
     long = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True}, limit=200)
     assert len(long) <= 200 and long.endswith("(more in the app)")
 
 
 # ----- settings ----------------------------------------------------------------------------------------------------
-def test_settings_read_clean_and_bound_the_extra_stocks() -> None:
-    raw = {"enabled": "false", "alerts": "yes", "fno": 0, "extra": "grse, GRSE,NSE_EQ|X, nifty"}
+def test_settings_read_clean_and_drop_the_old_extra_stocks() -> None:
+    raw = {"enabled": "false", "alerts": "yes", "fno": 0, "extra": "grse, GRSE"}  # 0.18 kept extra stocks
     s = from_dict({"strategies": raw})
-    assert (s.strategies.enabled, s.strategies.alerts, s.strategies.fno) == (False, True, False)
-    assert s.strategies.extra == ("GRSE",)  # cleaned, one each; a raw key or an index is not a stock to add
+    assert s.strategies == StrategySettings(enabled=False, alerts=True, fno=False)
     assert from_dict({}).strategies == StrategySettings()
-    with pytest.raises(ValueError, match="at most"):
-        StrategySettings(extra=tuple(f"S{i}" for i in range(MAX_STRATEGY_EXTRA + 1)))
     updated = apply_update(Settings(), {"strategies": {"alerts": False, "extra": "GRSE"}})
-    assert updated.strategies == StrategySettings(alerts=False, extra=("GRSE",))
-    assert public_view(updated, 0)["strategies"] == {"enabled": True, "alerts": False, "fno": True,
-                                                       "extra": ["GRSE"]}
+    assert updated.strategies == StrategySettings(alerts=False)
+    assert public_view(updated, 0)["strategies"] == {"enabled": True, "alerts": False, "fno": True}
 
 
-def test_the_feed_also_prices_the_fno_list_and_the_extra_stocks_when_on() -> None:
+def test_the_feed_also_prices_the_fno_list_when_on_and_the_rules_read_only_it() -> None:
     from obscan.live import make_feed
     from tests.fakes import FakeHttp
     from tests.helpers import ts
 
-    on = Settings(strategies=StrategySettings(extra=("GRSE", "RELIANCE")))
-    universe = strategy_universe(on)
-    assert universe[:len(FNO_NAMES)] == tuple(FNO_NAMES) and universe[-1] == "GRSE"
-    assert len(set(universe)) == len(universe)
+    assert strategy_universe(Settings()) == tuple(FNO_NAMES)
     assert strategy_universe(Settings(strategies=StrategySettings(enabled=False))) == ()
-    assert strategy_universe(Settings(strategies=StrategySettings(fno=False, extra=("GRSE",)))) == ("GRSE",)
+    assert strategy_universe(Settings(strategies=StrategySettings(fno=False))) == ()
+    controller = Controller()
+    assert controller.strategies.book.universe == frozenset(FNO_NAMES) and controller.strategies.book.fno
     now = ts(4, 10, 0)
     live = Settings(feed="upstox", symbols=("RELIANCE",), index_members=False).with_auth(
         "upstox", api_key="k", access_token="t", token_time=now - 60)
@@ -297,15 +362,6 @@ def test_the_feed_also_prices_the_fno_list_and_the_extra_stocks_when_on() -> Non
 
 
 # ----- news into filings ----------------------------------------------------------------------------------------
-def test_an_order_win_names_the_winner_not_the_customer() -> None:
-    filed = NewsItem("k1", "nse", FILING, "Garden Reach", "Bagging/Receiving of orders", "", NIGHT + 60,
-                     symbols=("GRSE",))
-    head = NewsItem("k2", "et", HEADLINE, "Ion Exchange bags order from Adani Power worth Rs 200 crore", "", "",
-                    NIGHT + 60, symbols=("IONEXCHANG", "ADANIPOWER", "NIFTY"))
-    assert order_winners(filed) == ("GRSE",)
-    assert order_winners(head) == ("IONEXCHANG",)
-
-
 def test_the_controller_builds_the_nights_filings_from_the_news_record(tmp_path) -> None:
     from obscan.settings import SettingsStore
 
@@ -333,7 +389,7 @@ def test_the_controller_builds_the_nights_filings_from_the_news_record(tmp_path)
     filings = controller._night_filings(at(9, 1))
     assert filings is not None and filings.covered == (NIGHT - 60, at(9, 0, 30))
     got = {(f.symbol, f.kind, f.filing) for f in filings.items}
-    assert got == {("AAA", "results", True), ("BEL", "order", False)}  # an ordinary headline is not a filing
+    assert got == {("AAA", "results", True)}  # news reports are left out: neither rule reads them
     assert controller._night_filings(at(9, 1, 5)) is filings  # read again only every few seconds
 
 
@@ -371,7 +427,7 @@ def test_telegram_answers_strategies() -> None:
     sent: list[str] = []
     bot = TelegramBot(type("C", (), {"send": staticmethod(lambda chat, text: sent.append(text))})(), "1",
                       lambda: None, strategies=lambda: {"enabled": False})
-    assert bot._strategies_cmd([]) == "Signals: three paper strategies (display and alerts, no orders)\n" \
+    assert bot._strategies_cmd([]) == "Signals: two paper strategies (display and alerts, no orders)\n" \
                                       "Off in Settings, Signals."
     plain = TelegramBot(type("C", (), {})(), "1", lambda: None)
     assert plain._strategies_cmd([]) == "The Signals tab is not available here."
@@ -389,9 +445,11 @@ def test_nothing_on_the_alert_path_imports_the_strategies_and_they_import_no_new
         reached.add(name)
         todo.extend(_imports(path))
     assert not reached & {"strategies", "strategydesk"}, sorted(reached & {"strategies", "strategydesk"})
+    assert not reached & {"shadow"}  # nor the shadow bucket
     news = {"news", "newsdesk", "newsprice", "newsimpact", "newstrack", "newsthemes", "stocknames"}
-    for name in ("strategies", "strategydesk"):
+    for name in ("strategies", "strategydesk", "shadow"):
         assert not _imports(pkg / f"{name}.py") & news, name
+    assert not _imports(pkg / "shadow.py") & {"strategies", "strategydesk"}  # it neither reads nor writes their record
     importers = {p.stem for p in pkg.glob("*.py") if _imports(p) & {"strategies", "strategydesk"}}
     assert importers == {"strategydesk", "controller", "telegram"}, importers
     assert strategydesk.SCHEMA == 1

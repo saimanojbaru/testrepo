@@ -1,6 +1,7 @@
-// The Signals tab: three strategies from research (auction gap fade, results-day short, order-win fade), run here
-// on the live feed as paper trades. Each idea says why it was picked, when it was seen, its entry and planned exit,
-// and its result after costs; the tally counts how each strategy has done so far in this app.
+// The Signals tab: two strategies from research (the results-day short, the main signal, and the auction gap fade,
+// buy side only), run here on the live feed as paper trades. Each idea says why it was picked, when it was seen, its
+// entry and planned exit, and its result after costs. The registered tally counts only trades made under the
+// registered settings; the shadow bucket (two NIFTY options experiments) is shown apart and never counted with it.
 // Display and alerts only: no button places anything, and nothing here reaches a zone alert, a grade or the forward
 // test (tests/test_strategydesk.py).
 import { esc, fmtPx } from "./market.js";
@@ -46,6 +47,10 @@ function resultHtml(r) {
 
 function rowHtml(r) {
   const notes = [];
+  if (r.fingerprint && !r.registered) {
+    notes.push(`${icon("alert")}<span>Made under changed settings (${esc(r.fingerprint)}): listed apart, never
+      counted in the registered test.</span>`);
+  }
   if (!r.checked && r.check_note) notes.push(`${icon("alert")}<span>Not counted: ${esc(r.check_note)}</span>`);
   if (!r.early) notes.push(`${icon("clock")}<span>Seen at ${esc(r.seen)}, too late to enter as tested: counted
     apart from the on-time ones.</span>`);
@@ -72,17 +77,26 @@ function rowHtml(r) {
 function ruleHtml(rule, rows) {
   const body = rows.length ? rows.map(rowHtml).join("") : '<div class="empty small">No idea today.</div>';
   return `<section class="sg-rule">
-    <div class="sg-rh"><h3>${esc(rule.name)}</h3><small>enter at ${esc(rule.entry)} · exit ${esc(rule.exit)}</small></div>
+    <div class="sg-rh"><h3>${esc(rule.name)}</h3><span class="sg-label">${esc(rule.label)}</span>
+      <small>enter at ${esc(rule.entry)} · exit ${esc(rule.exit)}</small></div>
     <details class="sg-plain"><summary>The rule, in plain words</summary><p>${esc(rule.plain)}</p>
-      <p><small>Research before this app: ${esc(rule.claim)}</small></p></details>
+      <p><small>Research before this app: ${esc(rule.claim)}</small></p>
+      <p><small>Registered settings fingerprint: ${esc(rule.fingerprint)}</small></p></details>
     ${body}
   </section>`;
 }
 
+function apartHtml(t) {
+  const parts = [];
+  if (t.changed?.n) parts.push(`${t.changed.n} under changed settings (${bps(t.changed.mean_bps)})`);
+  if (t.before?.n) parts.push(`${t.before.n} from before the test (${bps(t.before.mean_bps)})`);
+  return parts.length ? `<small>Apart, never counted: ${parts.join(" · ")}</small>` : "";
+}
+
 function tallyHtml(t) {
   if (!t.n && !t.uncounted && !t.missed) {
-    return `<div class="sg-tally"><div class="sg-th"><b>${esc(t.name)}</b><small>no paper trade yet</small></div>
-      <small>Research before this app: ${esc(t.claim)}</small></div>`;
+    return `<div class="sg-tally"><div class="sg-th"><b>${esc(t.name)}</b><small>no counted paper trade yet</small></div>
+      <small>Research before this app: ${esc(t.claim)}</small>${apartHtml(t)}</div>`;
   }
   const mean = t.mean_bps == null ? "no result yet" : `${bps(t.mean_bps)}${t.se_bps == null ? "" : ` ± ${t.se_bps.toFixed(1)}`}`;
   const early = t.early.n ? `${t.early.n} entered in time: ${bps(t.early.mean_bps)}` : "none entered in time yet";
@@ -92,13 +106,30 @@ function tallyHtml(t) {
     <div class="sg-th"><b>${esc(t.name)}</b><small>${t.n} counted · ${t.wins} won</small></div>
     <div class="num"><small>mean a trade, after costs</small> <b class="${tone(t.mean_bps)}">${mean}</b></div>
     <small>${early}${apart ? ` · ${apart}` : ""} · total ${bps(t.total_bps)}</small>
+    ${apartHtml(t)}
   </div>`;
+}
+
+function shadowHtml(s) {
+  if (!s?.experiments?.length) return "";
+  const cards = s.experiments.map((e) => {
+    const result = e.pending ? esc(e.note)
+      : `${e.n} paper trades · mean ${bps(e.mean_bps)}${e.se_bps == null ? "" : ` ± ${e.se_bps.toFixed(1)}`}`;
+    return `<div class="sg-tally sg-shadow">
+      <div class="sg-th"><b>${esc(e.name)}</b><small>${esc(e.instrument)}</small></div>
+      <small>${esc(e.plain)}</small>
+      <div><small>next window</small> <b>${esc(e.window)}</b> <small>for the ${esc(e.expiry)} expiry${e.live
+        ? " · open now" : ""}</small></div>
+      <small>${result}</small>
+    </div>`;
+  }).join("");
+  return `<div class="sg-tallies">${cards}</div><small class="note">${esc(s.note)}</small>`;
 }
 
 function historyHtml(h) {
   const net = h.net_bps == null ? `<span class="muted">${esc(h.state)}</span>`
     : `<b class="num ${tone(h.net_bps)}">${bps(h.net_bps)}</b>`;
-  const counted = h.checked ? "" : ' <small class="muted">not counted</small>';
+  const counted = h.standing === "counted" ? "" : ` <small class="muted">${esc(h.standing_word)}</small>`;
   return `<li><small>${esc(h.day)}</small> <span>${esc(h.name)}</span> <b>${esc(h.side)} ${esc(h.symbol)}</b>
     ${net}${counted}</li>`;
 }
@@ -151,15 +182,19 @@ export class SignalsView {
     this.data = d;
     if (d.enabled === false) {
       this.set("sub", "Off");
-      this.set("status", '<div class="notice">Signals is off in Settings. Turn it on to see the three paper strategies.</div>');
-      ["rules", "tally", "history"].forEach((k) => this.set(k, ""));
+      this.set("status", '<div class="notice">Signals is off in Settings. Turn it on to see the two paper strategies.</div>');
+      ["rules", "exit", "registered", "tally", "history", "shadow"].forEach((k) => this.set(k, ""));
       return;
     }
     this.set("sub", `${esc(d.day)} · ${esc(d.phase)}`);
     this.set("status", this.statusHtml(d));
     const rows = d.rows || [];
     this.set("rules", d.rules.map((rule) => ruleHtml(rule, rows.filter((r) => r.rule === rule.key))).join(""));
+    this.set("exit", d.exit_note ? `<div class="notice">${icon("clock")}<span>${esc(d.exit_note)}</span></div>` : "");
+    const prints = d.rules.map((rule) => `${rule.name} ${rule.fingerprint}`).join(", ");
+    this.set("registered", esc(`${d.registered?.note || ""} Registered settings fingerprints: ${prints}.`));
     this.set("tally", d.tally.map(tallyHtml).join(""));
+    this.set("shadow", shadowHtml(d.shadow));
     this.set("history", d.history?.length ? `<ul class="sg-hist">${d.history.map(historyHtml).join("")}</ul>`
       : '<div class="empty small">No finished paper trade yet.</div>');
   }
@@ -198,18 +233,24 @@ export class SignalsView {
 const SHELL = `
   <div class="flow-head"><h2>Signals</h2><small data-k="sub"></small></div>
   <div class="bd-banner notice info"><svg class="ico"><use href="#i-info"/></svg><span>Paper trades only: the app places
-    no order. Three strategies from earlier research, now tested forward here, after costs; the line above judges the
+    no order. Two strategies from earlier research, now tested forward here, after costs; the line above judges the
     zone alerts, and these keep their own tally below. Not financial advice.</span></div>
   <div class="sg-status" data-k="status"></div>
   <div class="sg-rules" data-k="rules"></div>
+  <div class="sg-status" data-k="exit"></div>
   <div class="block">
-    <div class="block-head"><h2>Forward tally</h2><small>paper trades in this app, after costs</small></div>
+    <div class="block-head"><h2>Registered forward test</h2><small>paper trades in this app, after costs</small></div>
+    <small class="note" data-k="registered"></small>
     <div class="sg-tallies" data-k="tally"></div>
-    <small class="note">Counted: the night's NSE filings were read without a gap and the gap was read from the 15:29
-      price the session before, as in the research. Entered in time: the idea came while its entry was still open
-      (by 09:07 for the auction; at 09:17 for the order fade, read on the 09:16 close). 1 bps is 0.01% of the trade
-      value: +50 bps on ₹2,00,000 is ₹1,000. A few trades say little: one trade can swing by more than the whole edge,
-      so judge each strategy only once it has dozens.</small>
+    <small class="note">Counted: made under the registered settings, the night's NSE filings were read without a gap,
+      and the gap was read from the 15:29 price the session before, as in the research. Entered in time: the idea came
+      by 09:07, while the auction still took orders. 1 bps is 0.01% of the trade value: +50 bps on ₹2,00,000 is
+      ₹1,000. A few trades say little: one trade can swing by more than the whole edge, so judge each strategy only
+      once it has dozens.</small>
+  </div>
+  <div class="block">
+    <div class="block-head"><h2>Shadow bucket</h2><small>NIFTY options experiments, never counted above</small></div>
+    <div data-k="shadow"></div>
   </div>
   <div class="block">
     <div class="block-head"><h2>Finished paper trades</h2><small>latest first</small></div>

@@ -236,8 +236,8 @@ async function checkResearch(page, name) {
   await page.waitForSelector("#research", { state: "hidden", timeout: 5_000 });
 }
 
-// Signals (0.18.0): the practice feed shows made-up rows, labelled as such, for each of the three strategies, and
-// the tally; no button on it can place anything.
+// Signals (0.19.0): the practice feed shows made-up rows, labelled as such, for the two strategies, the registered
+// forward test's tally, and the shadow bucket apart from it; no button on it can place anything.
 async function checkSignals(page, name) {
   await openTab(page, name, "signals");
   await page.waitForSelector("#signals .sg-row", { timeout: 20_000 });
@@ -248,8 +248,18 @@ async function checkSignals(page, name) {
   check(/Not financial advice/.test(await page.textContent("#signals .bd-banner")),
     `${name}: the Signals banner lost its disclaimer`);
   const rules = await page.$$eval("#signals .sg-rule h3", (els) => els.map((el) => el.textContent));
-  check(rules.join("|") === "Auction gap fade|Results-day short|Order-win fade", `${name}: Signals rules ${rules}`);
-  check((await page.$$("#signals .sg-tally")).length === 3, `${name}: the Signals tally is not one per strategy`);
+  check(rules.join("|") === "Results-day short|Auction gap fade", `${name}: Signals rules ${rules}`);
+  const labels = await page.$$eval("#signals .sg-rule .sg-label", (els) => els.map((el) => el.textContent));
+  check(labels.join("|") === "works (backtest)|paper-trade", `${name}: Signals rule labels ${labels}`);
+  check((await page.$$('#signals [data-k="tally"] .sg-tally')).length === 2,
+    `${name}: the registered tally is not one per strategy`);
+  check(/6e757d8e6fe7/.test(await page.textContent('#signals [data-k="registered"]')),
+    `${name}: the registered settings fingerprints are not shown`);
+  const shadow = await page.textContent('#signals [data-k="shadow"]');
+  check((await page.$$('#signals [data-k="shadow"] .sg-shadow')).length === 2 && /Rules pending/.test(shadow),
+    `${name}: the shadow bucket does not show its two pending experiments`);
+  check(/15:15-15:20/.test(await page.textContent('#signals [data-k="exit"]')),
+    `${name}: the Signals tab lost its MIS square-off note`);
   check((await page.$$("#signals button")).length === 0, `${name}: the Signals tab has a button`);
   const overflow = await page.evaluate(() => document.querySelector("#signals").scrollWidth
     - document.querySelector("#signals").clientWidth);

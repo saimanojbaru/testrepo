@@ -75,7 +75,8 @@ const board = new BoardView($("board"), {
 });
 // News reads only: filings and headlines with their times; nothing on it reaches an alert.
 const news = new NewsView($("news"), $("newsDot"));
-// Signals reads only: three paper strategies; its alerts reach the phone and Telegram from the engine.
+// Signals reads only: two paper strategies and the shadow bucket; its alerts reach the phone and Telegram from the
+// engine.
 const signals = new SignalsView($("signals"), $("signalsDot"));
 let lastRecord = null;   // /api/record: the Alerts screen's record and the Research tab's gate
 const research = new ReviewView($("research"), { record: () => lastRecord });

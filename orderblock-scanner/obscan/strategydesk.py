@@ -1,11 +1,12 @@
-"""The Signals tab: runs the three paper strategies of ``obscan.strategies`` on the feed's prices about once a second,
+"""The Signals tab: runs the two paper strategies of ``obscan.strategies`` on the feed's prices about once a second,
 turns what happened into alerts, keeps every finished paper trade, and builds the tab's message: the day's rows with
-their running result after costs, and the forward tally per strategy.
+their running result after costs, the registered forward tally per strategy, and the shadow bucket (``obscan.shadow``),
+which is shown beside the tally and never counted in it.
 
 Display and alerts only. Nothing here places an order, and nothing here reaches an order-block alert, tier, grade,
 plan, cost estimate or their forward test (``tests/test_strategydesk.py`` checks the imports). The strategies' alerts
 go straight to the phone and Telegram, beside the zone alerts' router, so they neither use its hourly caps nor wait for
-its time windows: the gap fade's idea is only worth having before 09:07."""
+its time windows: an idea is only worth having before 09:07."""
 
 from __future__ import annotations
 
@@ -13,13 +14,14 @@ import json
 import logging
 import os
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from .config import AUCTION_MIN, NSE_CLOSE_MIN, NSE_OPEN_MIN, ORDERS_SHUT_MIN, PRE_OPEN_MIN
 from .costs import charges
 from .drivers import PriceBook
+from .shadow import EXPERIMENTS, ShadowBook, next_window
 from .strategies import (
     ALERT_FROM_MIN,
     CLOSED,
@@ -27,10 +29,13 @@ from .strategies import (
     MIN_MARKET_STOCKS,
     MISSED,
     OPEN,
-    ORDER_ENTRY_MIN,
+    REGISTERED,
+    REGISTERED_FROM,
+    RESEARCH_COST_BPS,
     RULES,
     TOP_N,
     WATCH,
+    WEAK_OPEN_PCT,
     CloseRefs,
     Filing,
     Filings,
@@ -40,9 +45,11 @@ from .strategies import (
     day_hhmm,
     hhmm,
     is_session,
+    mean_se,
     prev_session_close,
     record,
     result_bps,
+    standing,
     tally,
 )
 from .timeutil import day_start_utc, fmt_ist, ist_day, ist_seconds_of_day
@@ -54,11 +61,18 @@ TODAY_FILE = "today.json"      # the day's rows, so a restart mid-session keeps 
 REFS_FILE = "close1529.json"   # the last session's 15:29 prices: the next session's gaps are read from them
 TRADE_VALUE = 200_000.0        # rupees a paper trade, as the research sized them
 SLIPPAGE_BPS = 3.0             # a side, on top of the broker's charges, as the research took
-RESEARCH_COST_BPS = 17.0       # the research's round trip: the app never takes less
 SCHEMA = 1
+PROTOCOL_DOC = "docs/signals-forward-test.md"
 HISTORY_SHOWN = 40
 SIDE_WORD = {1: "Buy", -1: "Sell"}
 STATE_WORD = {WATCH: "Idea", OPEN: "Paper trade open", CLOSED: "Closed", DROPPED: "Dropped", MISSED: "Missed"}
+STANDING_WORD = {"counted": "counted", "unchecked": "registered settings, not counted (a check could not be made)",
+                 "changed": "changed settings: listed apart, never counted",
+                 "before": "before the registered test began: not counted"}
+EXIT_NOTE = ("Both rules exit at the 15:00-15:30 VWAP, but brokers square off intraday (MIS) positions at about "
+             "15:15-15:20, before most of that window. The stock future (NRML) can be held to 15:30, and so can a "
+             "cash buy taken as delivery (CNC), at delivery's higher charges. The research is rerunning exits that "
+             "end before 15:15; the paper trades keep the tested exit until a rule change is registered.")
 TITLE = {
     "new": "{name}: {what} {when}",
     "late": "{name}: {what} seen late",
@@ -99,9 +113,11 @@ def paper_cost_bps(instrument: str, value: float = TRADE_VALUE) -> float:
 
 class StrategyDesk:
     def __init__(self, folder: Path | None, cost_bps: Callable[[float], float],
-                 weights: dict[str, float] | None = None, min_market: int = MIN_MARKET_STOCKS) -> None:
+                 weights: dict[str, float] | None = None, min_market: int = MIN_MARKET_STOCKS,
+                 universe: Iterable[str] | None = None) -> None:
         self.folder = folder  # strategies/ beside the settings; None keeps nothing (tests)
-        self.book = StrategyBook(cost_bps, weights, min_market)
+        self.book = StrategyBook(cost_bps, weights, min_market, universe)
+        self.shadow = ShadowBook(folder)
         self.records: list[dict[str, Any]] = []
         self.refs: CloseRefs | None = None  # the latest session's 15:29 prices the app recorded
         self.loaded = False
@@ -114,6 +130,7 @@ class StrategyDesk:
         if self.folder is None:
             return
         self.records = list(_read_lines(self.folder / TRADES_FILE))
+        self.shadow.load()
         self.refs = _read_refs(self.folder / REFS_FILE)
         try:
             saved = json.loads((self.folder / TODAY_FILE).read_text(encoding="utf-8"))
@@ -123,13 +140,16 @@ class StrategyDesk:
             pass  # no day saved, or a damaged one: start the day fresh
 
     def _restore(self, saved: dict[str, Any]) -> None:
+        """Today's rows as saved. A row of a rule the app no longer runs (the order-win fade, dropped on 28 Dec 2026)
+        is left out: it was never part of the registered test."""
         signals = {}
         for row in saved["signals"]:
+            if row.get("rule") not in RULES:
+                continue
             sig = Signal(**{**row, "filings": tuple(Filing(**f) for f in row["filings"])})
             signals[sig.key] = sig
         b = self.book
-        b.day, b.signals, b.locked, b.orders_done = int(saved["day"]), signals, bool(saved["locked"]), \
-            bool(saved["orders_done"])
+        b.day, b.signals, b.locked = int(saved["day"]), signals, bool(saved["locked"])
         b.preopen_seen, b.nifty = bool(saved["preopen_seen"]), (saved["nifty"][0], saved["nifty"][1])
         market = saved.get("market") or [None, 0]
         b.market = (market[0], int(market[1]))
@@ -138,9 +158,8 @@ class StrategyDesk:
         if self.folder is None or self.book.day is None:
             return
         b = self.book
-        data = {"v": SCHEMA, "day": b.day, "locked": b.locked, "orders_done": b.orders_done,
-                "preopen_seen": b.preopen_seen, "nifty": list(b.nifty), "market": list(b.market),
-                "signals": [asdict(s) for s in b.signals.values()]}
+        data = {"v": SCHEMA, "day": b.day, "locked": b.locked, "preopen_seen": b.preopen_seen,
+                "nifty": list(b.nifty), "market": list(b.market), "signals": [asdict(s) for s in b.signals.values()]}
         _write_atomic(self.folder / TODAY_FILE, json.dumps(data, separators=(",", ":")))
 
     def _finish(self, sig: Signal) -> None:
@@ -190,7 +209,7 @@ class StrategyDesk:
             if kind in ("closed", "missed"):
                 self._finish(sig)
         b = self.book
-        state = (b.day, b.locked, b.orders_done, b.preopen_seen,
+        state = (b.day, b.locked, b.preopen_seen,
                  tuple((s.key, s.state, s.entry, s.exit, s.alerted, s.checked) for s in b.signals.values()))
         if state != self._saved:
             try:
@@ -233,9 +252,10 @@ class StrategyDesk:
                          "preopen_seen": self.book.preopen_seen},
                 "news": news_view(ctx, now), "nifty": nifty_view(self.book.nifty),
                 "market": market_view(self.book.market), "refs": refs_view(self.refs_for(ist_day(now)), ist_day(now)),
-                "universe": ctx.universe, "costs": costs_view(ctx),
-                "rules": [rule_view(r) for r in RULES.values()], "rows": rows,
-                "tally": tally_view(self.records), "history": history_view(self.records)}
+                "universe": ctx.universe, "costs": costs_view(ctx), "exit_note": EXIT_NOTE,
+                "rules": [rule_view(r) for r in RULES.values()], "rows": rows, "registered": registered_view(),
+                "tally": tally_view(self.records), "history": history_view(self.records),
+                "shadow": shadow_view(self.shadow, now)}
 
 
 # ----- words ----------------------------------------------------------------------------------------------------
@@ -247,39 +267,37 @@ def alert_title(kind: str, rule: str, sigs: Sequence[Signal]) -> str:
     n, name = len(sigs), RULES[rule].name
     single = sigs[0]
     what = f"{SIDE_WORD[single.side].upper()} {single.symbol}" if n == 1 else f"{n} ideas"
-    when = "by 09:07" if rule != "order_fade" else "at the 09:16 close"
-    return TITLE[kind].format(name=name, what=what, when=when, trades=_plural(n, "trade", "trades"),
+    return TITLE[kind].format(name=name, what=what, when="by 09:07", trades=_plural(n, "trade", "trades"),
                               ideas=_plural(n, "idea", "ideas"))
 
 
 def why_text(sig: Signal) -> str:
     """Why the rule holds, in a line."""
-    nifty = f"NIFTY {sig.nifty_pct:+.1f}%" if sig.nifty_pct is not None else "NIFTY not known"
     if sig.rule == "gap_fade":
         market = f"the market {sig.market_pct:+.1f}%" if sig.market_pct is not None else "the market not known"
         news = "no NSE filing overnight" if sig.checked else "filings not checked"
         return f"Gap {sig.gap_pct:+.1f}% with {market}, {news}"
     first = sig.filings[0] if sig.filings else None
     said = f"{first.subject[:70]} ({first.source}, {day_hhmm(first.at)})" if first else "a filing"
-    if sig.rule == "results_short":
-        return f"Results filed overnight: {said}; gap {sig.gap_pct:+.1f}%"
-    return f"Moved {sig.gap_pct:+.1f}% by the 09:16 close vs {nifty}, after {said}"
+    nifty = (f"NIFTY {sig.nifty_pct:+.2f}% (sits out below {WEAK_OPEN_PCT:+.2f}%)" if sig.nifty_pct is not None
+             else "NIFTY not known")
+    return f"Results filed overnight: {said}; gap {sig.gap_pct:+.1f}%; {nifty}"
 
 
 def event_line(kind: str, sig: Signal, trade_value: float) -> str:
     side, rule = SIDE_WORD[sig.side].upper(), RULES[sig.rule]
     exit_at = rule.exit
     if kind == "new":
-        at = "at the auction price" if sig.rule != "order_fade" else "at the 09:16 close"
-        price = "indicative" if sig.rule != "order_fade" else "price"
         caveat = "" if sig.checked else f" Not counted: {sig.check_note}."
-        return (f"{side} {sig.symbol} {at} ({price} {sig.ref:,.2f}). {why_text(sig)}. Paper exit at {exit_at}."
-                f"{caveat}")
+        return (f"{side} {sig.symbol} at the auction price (indicative {sig.ref:,.2f}). {why_text(sig)}. Paper exit "
+                f"at {exit_at}.{caveat}")
     if kind == "late":
         return (f"{side} {sig.symbol}: {why_text(sig)}. First seen {hhmm(sig.seen)}, after its tested entry could "
                 f"be had: paper traded as tested, shown apart from the reachable ones.")
     if kind == "entered":
-        return f"{sig.symbol}: {side.lower()} at {sig.entry:,.2f} (gap {sig.gap_pct:+.1f}%). Paper exit at {exit_at}."
+        note = f" {sig.note}." if sig.note else ""
+        return (f"{sig.symbol}: {side.lower()} at {sig.entry:,.2f} (gap {sig.gap_pct:+.1f}%). Paper exit at "
+                f"{exit_at}.{note}")
     if kind in ("dropped", "missed"):
         return f"{sig.symbol}: {sig.note}."
     res = result_bps(sig, sig.exit)
@@ -325,12 +343,10 @@ def phase_text(now: int, book: StrategyBook) -> str:
     if not book.locked and minute < NSE_CLOSE_MIN:
         return ("The pre-open stopped taking orders at 09:07; the auction's price comes out at about 09:08."
                 if minute < AUCTION_MIN + 1 else "Waiting for the auction's prices.")
-    if minute < ORDER_ENTRY_MIN:
-        return (f"Auction done: the day's {TOP_N} best of each rule opened at its price. Order-win fades are read "
-                "and entered at the 09:16 close.")
+    if minute < NSE_OPEN_MIN:
+        return f"Auction done: the day's {TOP_N} best of each rule opened at its price. Trading starts at 09:15."
     if minute < NSE_CLOSE_MIN:
-        return ("Session open: each paper trade runs to its exit (order fade at the 09:46 close; gap fade and "
-                "results short at the 15:00-15:30 VWAP).")
+        return "Session open: each paper trade runs to its exit at the 15:00-15:30 VWAP."
     return "Session closed. Today's paper trades are in the tally below."
 
 
@@ -339,8 +355,8 @@ def news_view(ctx: Context, now: int) -> dict[str, Any]:
     end = day_start_utc(ist_day(now)) + ORDERS_SHUT_MIN * 60
     if ctx.news == "off":
         return {"state": "off", "note": "News is off: overnight filings cannot be checked. Gap fades are shown but "
-                                        "not counted, and the results short and order fade cannot run. Turn it on in "
-                                        "Settings, Events (news)."}
+                                        "not counted, and the results short cannot run. Turn it on in Settings, "
+                                        "Events (news)."}
     if ctx.news == "no_nse":
         return {"state": "no_nse", "note": "The NSE filings source is off in Settings, Events (news): gap fades are "
                                            "not counted and the results short cannot run."}
@@ -392,8 +408,17 @@ def refs_view(refs: CloseRefs | None, day: int) -> dict[str, Any]:
 
 
 def rule_view(rule: Any) -> dict[str, Any]:
-    return {"key": rule.key, "name": rule.name, "plain": rule.plain, "entry": rule.entry, "exit": rule.exit,
-            "claim": rule.claim}
+    return {"key": rule.key, "name": rule.name, "label": rule.label, "plain": rule.plain, "entry": rule.entry,
+            "exit": rule.exit, "claim": rule.claim, "fingerprint": REGISTERED[rule.key]}
+
+
+def registered_view() -> dict[str, Any]:
+    """What the registered forward test counts, in a line, with the fingerprints it counts under."""
+    first = day_hhmm(day_start_utc(REGISTERED_FROM) + NSE_OPEN_MIN * 60)[:6]
+    return {"from_day": REGISTERED_FROM, "from": first, "doc": PROTOCOL_DOC, "fingerprints": dict(REGISTERED),
+            "note": f"Counted from {first} 2026: only paper trades made under the registered settings (the F&O "
+                    f"list priced, {RESEARCH_COST_BPS:.0f} bps a round trip) with every check made. A trade made "
+                    "under other settings is listed apart and never counted."}
 
 
 def row_view(sig: Signal, live: float | None, now: int, trade_value: float) -> dict[str, Any]:
@@ -409,7 +434,8 @@ def row_view(sig: Signal, live: float | None, now: int, trade_value: float) -> d
         "check_note": sig.check_note, "note": sig.note, "seen": hhmm(sig.seen), "why": why_text(sig),
         "entry": sig.entry, "entry_time": hhmm(sig.entry_ts) if sig.entry_ts else None,
         "exit": sig.exit, "exit_time": hhmm(sig.exit_ts) if sig.exit_ts else None,
-        "planned_exit": rule.exit, "price": live, "cost_bps": sig.cost_bps,
+        "planned_exit": rule.exit, "price": live, "cost_bps": sig.cost_bps, "fingerprint": sig.fingerprint,
+        "registered": bool(sig.fingerprint) and sig.fingerprint == REGISTERED[sig.rule],
         "result": None if res is None else {"gross_bps": res[0], "net_bps": res[1],
                                             "rupees": round(res[1] / 1e4 * trade_value), "live": sig.state == OPEN},
         "filings": [{"subject": f.subject, "time": day_hhmm(f.at), "source": f.source, "filing": f.filing,
@@ -422,8 +448,10 @@ def tally_view(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for key, rule in RULES.items():
         t = counts[key]
-        missed = sum(1 for r in records if r.get("rule") == key and r.get("state") == MISSED)
-        out.append({"rule": key, "name": rule.name, "claim": rule.claim, **t, "missed": missed})
+        missed = sum(1 for r in records if r.get("rule") == key and r.get("state") == MISSED
+                     and standing(r) in ("counted", "unchecked"))
+        out.append({"rule": key, "name": rule.name, "label": rule.label, "claim": rule.claim, **t,
+                    "missed": missed})
     return out
 
 
@@ -433,13 +461,34 @@ def history_view(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
              "day": day_hhmm(day_start_utc(int(r["day"])) + NSE_OPEN_MIN * 60)[:6],
              "side": SIDE_WORD.get(r["side"], ""),
              "entry": r.get("entry"), "exit": r.get("exit"), "net_bps": r.get("net_bps"), "state": r.get("state"),
-             "checked": r.get("checked"), "early": r.get("early"), "note": r.get("note", "")}
+             "checked": r.get("checked"), "early": r.get("early"), "note": r.get("note", ""),
+             "standing": standing(r), "standing_word": STANDING_WORD[standing(r)],
+             "fingerprint": r.get("settings_fingerprint") or ""}
             for r in rows if r.get("rule") in RULES]
+
+
+def shadow_view(book: ShadowBook, now: int) -> dict[str, Any]:
+    """The shadow bucket, apart from the registered test: each experiment's next window, whether its rules are in,
+    and its own paper tally (under its current rules only)."""
+    out = []
+    for key, exp in EXPERIMENTS.items():
+        start, end, expiry = next_window(exp, now)
+        mine = [r for r in book.records if r.get("experiment") == key and r.get("net_bps") is not None]
+        current = [float(r["net_bps"]) for r in mine if r.get("rules_fingerprint") == exp.fingerprint()]
+        out.append({"key": key, "name": exp.name, "instrument": exp.instrument, "plain": exp.plain,
+                    "pending": exp.pending, "fingerprint": exp.fingerprint(),
+                    "window": f"{day_hhmm(start)}" + (f"-{hhmm(end - 60)}" if end - start > 60 else ""),
+                    "starts": start, "expiry": day_hhmm(day_start_utc(expiry) + NSE_OPEN_MIN * 60)[:6],
+                    "live": start <= now < end, "n": len(current), **mean_se(current),
+                    "older_rules": len(mine) - len(current),
+                    "note": "Rules pending from the research thread: nothing is traded." if exp.pending else ""})
+    return {"experiments": out,
+            "note": "Shadow bucket: paper experiments kept apart from the registered test and never counted with it."}
 
 
 def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
     """The Signals tab as one Telegram message."""
-    head = "Signals: three paper strategies (display and alerts, no orders)"
+    head = "Signals: two paper strategies (display and alerts, no orders)"
     if not msg.get("enabled", True):
         return f"{head}\nOff in Settings, Signals."
     nifty, market = msg["nifty"], msg.get("market") or {}
@@ -453,7 +502,7 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
         lines.append(msg["refs"]["note"])
     for rule in msg["rules"]:
         rows = [r for r in msg["rows"] if r["rule"] == rule["key"]]
-        lines.append(f"\n{rule['name']} (exit at {rule['exit']})")
+        lines.append(f"\n{rule['name']}, {rule['label']} (exit at {rule['exit']})")
         if not rows:
             lines.append("  nothing today")
         for r in rows:
@@ -463,11 +512,20 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
             counted = "" if r["checked"] else ", not counted"
             lines.append(f"  {r['side'].upper()} {r['symbol']}: {r['state_word'].lower()}{money}{late}{counted}. "
                          f"{r['why']}" + (f". {r['note']}" if r["note"] else ""))
-    lines.append("\nForward tally (paper, after costs):")
+    lines.append(f"\nRegistered forward test (paper, after costs). {msg['registered']['note']}")
     for t in msg["tally"]:
         mean = f"mean {t['mean_bps']:+.0f} bps" if t["mean_bps"] is not None else "no mean yet"
         se = f" (± {t['se_bps']:.0f})" if t["se_bps"] is not None else ""
-        lines.append(f"  {t['name']}: {t['n']} counted, {t['wins']} won, {mean}{se}; research: {t['claim']}")
+        apart = "".join(f"; {t[k]['n']} {word}" for k, word in (("changed", "under changed settings, apart"),
+                                                                 ("before", "from before the test")) if t[k]["n"])
+        lines.append(f"  {t['name']}: {t['n']} counted, {t['wins']} won, {mean}{se}{apart}; research: {t['claim']}")
+    shadow = msg.get("shadow") or {"experiments": []}
+    if shadow["experiments"]:
+        lines.append(f"\n{shadow['note']}")
+    for e in shadow["experiments"]:
+        lines.append(f"  {e['name']} ({e['instrument']}): next {e['window']}, for the {e['expiry']} expiry. "
+                     + (e["note"] or f"{e['n']} paper trades."))
+    lines.append(msg.get("exit_note", ""))
     lines.append("Not financial advice.")
     text = "\n".join(lines)
     return text if len(text) <= limit else text[:limit - 20].rsplit("\n", 1)[0] + "\n... (more in the app)"
@@ -482,17 +540,17 @@ def sample_message(now: int, ctx: Context) -> dict[str, Any]:
     """The practice feed has no pre-open, so the tab shows made-up rows to explain itself. Nothing is saved."""
     day = ist_day(now)
     at = day_start_utc(day)
+    results = Filing("EXAMPLE-B", at - 5 * 3600, "Financial Result Updates", "results", "NSE filings", True)
     made_up = (
-        Signal("gap_fade", "EXAMPLE-A", day, 1, -3.4, -0.7, 500.0, 483.0, (), True, "", at + 9 * 3600 + 120, True,
-               state=OPEN, entry=483.0, entry_ts=at + AUCTION_MIN * 60, cost_bps=17.0, market_pct=-0.6),
-        Signal("results_short", "EXAMPLE-B", day, -1, 0.6, -0.7, 1200.0, 1207.2,
-               (Filing("EXAMPLE-B", at - 5 * 3600, "Financial Result Updates", "results", "NSE filings", True),),
-               True, "", at + 9 * 3600 + 120, True, state=CLOSED, entry=1207.2, entry_ts=at + AUCTION_MIN * 60,
-               exit=1199.0, exit_ts=at + NSE_CLOSE_MIN * 60, cost_bps=17.0),
-        Signal("order_fade", "EXAMPLE-C", day, -1, 4.1, 0.4, 300.0, 312.3,
-               (Filing("EXAMPLE-C", at - 2 * 3600, "Bagging/Receiving of orders/contracts", "order", "NSE filings",
-                       True),), True, "", at + ORDER_ENTRY_MIN * 60, True, state=DROPPED,
-               note="made-up example of a dropped idea"),
+        Signal("results_short", "EXAMPLE-B", day, -1, 0.6, 0.1, 1200.0, 1207.2, (results,), True, "",
+               at + 9 * 3600 + 120, True, state=CLOSED, entry=1207.2, entry_ts=at + AUCTION_MIN * 60, exit=1199.0,
+               exit_ts=at + NSE_CLOSE_MIN * 60, cost_bps=17.0, fingerprint=REGISTERED["results_short"]),
+        Signal("results_short", "EXAMPLE-C", day, -1, -0.8, -0.3, 300.0, 297.6,
+               (replace(results, symbol="EXAMPLE-C"),), True, "", at + 9 * 3600 + 180, True, state=DROPPED,
+               note="made-up example: NIFTY opened -0.30% from its 15:29 price, below -0.09%, so the rule sat out"),
+        Signal("gap_fade", "EXAMPLE-A", day, 1, -3.4, 0.1, 500.0, 483.0, (), True, "", at + 9 * 3600 + 120, True,
+               state=OPEN, entry=483.0, entry_ts=at + AUCTION_MIN * 60, cost_bps=17.0, market_pct=-0.6,
+               fingerprint=REGISTERED["gap_fade"]),
     )
     rows = [{**row_view(s, 486.5 if s.state == OPEN else None, now, ctx.trade_value), "made_up": True}
             for s in made_up]
@@ -501,11 +559,12 @@ def sample_message(now: int, ctx: Context) -> dict[str, Any]:
             "phase": "Practice feed: it has no pre-open auction, so the rules do not run on it.",
             "feed": {"name": "sim", "note": "The practice feed has no pre-open auction.", "preopen_seen": False},
             "news": {"state": "sample", "note": "Practice: no filings are checked."},
-            "nifty": {"gap_pct": -0.7, "source": None, "note": "made up"},
+            "nifty": {"gap_pct": 0.1, "source": None, "note": "made up"},
             "market": {"gap_pct": -0.6, "stocks": 0, "note": "made up"},
             "refs": {"ok": True, "day": None, "stocks": 0, "note": "Practice: made up."}, "universe": ctx.universe,
-            "costs": costs_view(ctx),
-            "rules": [rule_view(r) for r in RULES.values()], "rows": rows, "tally": tally_view([]), "history": []}
+            "costs": costs_view(ctx), "exit_note": EXIT_NOTE,
+            "rules": [rule_view(r) for r in RULES.values()], "rows": rows, "registered": registered_view(),
+            "tally": tally_view([]), "history": [], "shadow": shadow_view(ShadowBook(None), now)}
 
 
 # ----- files -----------------------------------------------------------------------------------------------------

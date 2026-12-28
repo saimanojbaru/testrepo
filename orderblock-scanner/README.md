@@ -450,7 +450,65 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Signals: the chosen rules, a registered forward test and a shadow bucket (0.19.0)
+
+On 28 Dec 2026 the Signals rules were settled from the research's proposal of 24 Dec.
+* The results-day short (the research's S2_G, with a weak-open filter) is the main signal.
+* The gap fade buys only, and on stocks only (its S1b).
+* The order-win fade is removed.
+
+The paper trades now count in a **registered forward test** from **Tuesday 29 December 2026**. Two NIFTY options
+experiments sit apart from it in a **shadow bucket**. The registration, with every number, is
+[`docs/signals-forward-test.md`](docs/signals-forward-test.md).
+
+| Strategy | Label on the tab | What changed | Research before this app |
+|---|---|---|---|
+| Results-day short | works (backtest) | sits the day out when NIFTY opens below −0.09% from its 15:29 price | +74 bps a trade after costs in training and +68 in the test period (455 test trades) with the filter; +42 and +56 without it |
+| Auction gap fade | paper-trade | buys gap-downs only, F&O stocks only (no ETF, no BE series) | on stocks: +40 bps in training, +20 in the test period; the short side made about 0 in the test, and ETFs' stale opening prices had made 36% of the earlier result |
+| Order-win fade | removed | | it lost money in 2026 |
+
+- **The weak-open filter.** The research offered "halve the size or skip". The app registers the skip, so every
+  counted trade weighs the same.
+  - NIFTY's open is known only at about 09:08, after orders close at 09:07.
+  - While NIFTY's indicative gap is below −0.09%, results-short ideas are shown but not alerted.
+  - The rule is decided on the actual open. When the 09:06 reading and the open disagree, the trade or the skipped
+    idea says so.
+- **F&O stocks only.** Both rules read the app's F&O list. That leaves out ETFs and BE-series stocks, and lets the
+  short go through the stock future. The up to 100 extra stocks of 0.18.0 are gone, and a list saved by 0.18.0 is
+  ignored.
+- **The registered forward test.** Each paper trade carries a *settings fingerprint*: 12 hex digits of a SHA-256 over
+  its rule's numbers, whether the F&O list is priced, and its round-trip cost.
+  - The registered prints are `6e757d8e6fe7` (results short) and `1929c2496acb` (gap fade), and the tests pin them.
+  - A trade counts only when it has its rule's registered print, is from 29 Dec 2026 on, and every check could be
+    made.
+  - Trades under changed settings, and trades from before the test (0.18.0's included), are listed apart and never
+    counted.
+  - No stopping rule or verdict threshold is registered yet, so the tally is a running estimate only.
+- **The shadow bucket** holds two NIFTY options paper experiments:
+  - the expiry-day wing ratio, 13:00-14:50 on expiry day;
+  - the expiry-eve iron fly, at 15:20 the session before expiry.
+
+  NIFTY expires on Tuesday. When that Tuesday is a fixed-date holiday, expiry moves to the session before: Republic
+  Day 2027 is one. Their exact rules are still to come from the research. Until then the tab shows each experiment's
+  next window and *rules pending*, and they trade nothing. With rules, their trades go to their own file and tally,
+  never into the registered test.
+- **The exit and MIS.** Brokers square off intraday (MIS) positions at about 15:15-15:20, before most of the
+  15:00-15:30 VWAP window.
+  - The short can run to 15:30 in the stock future (NRML), a cash buy as delivery (CNC).
+  - Exits that end before 15:15 are being rerun in the research. Until a changed exit is registered, the paper
+    trades keep the tested one.
+- **Unchanged**: entry at the pre-open auction, the 15:29 base, the liquid filter, the day's top 5, costs (17 bps at
+  ₹2,00,000), alerts and Telegram. Nothing here changes a zone alert, a grade, a plan or the zone forward test.
+  Paper only: no order is placed. Not financial advice.
+- **Tested**: `tests/test_strategies.py`, `tests/test_strategydesk.py` and `tests/test_shadow.py`, plus the tab in a
+  browser (`tests/ui/smoke.cjs`).
+
+**Install 0.19.0 after 15:31**, not from 15:25 to 15:31, so the app keeps the session's 15:29 prices.
+
 ## Signals: three paper strategies at the open, and updates inside the app (0.18.0)
+
+*Partly replaced by 0.19.0 above: the order-win fade is removed, the gap fade buys only, and the extra stocks are
+gone.*
 
 Two things were asked: put three intraday strategies from earlier research into the app, each day's candidates with
 the reason, the entry, the planned exit and a running paper result after costs, plus a forward tally for each, as

@@ -206,15 +206,6 @@ def company_move(text: str) -> int:
     return 0 if good == bad else (1 if good else -1)
 
 
-def order_winners(item: NewsItem) -> tuple[str, ...]:
-    """The stocks an order or contract win is for: a filing's company, or the stocks a headline names that it does not
-    name as the customer ("Ion Exchange bags order from Adani Power": Ion Exchange)."""
-    if item.kind == FILING:
-        return tuple(item.symbols)
-    customers = buyers(item.title)
-    return tuple(s for s in item.symbols if s not in customers and not is_index(s))
-
-
 def buyers(text: str) -> frozenset[str]:
     """Stocks named after "from" in an order headline ("Ion Exchange bags order from Adani Power"): the customer,
     not the winner."""

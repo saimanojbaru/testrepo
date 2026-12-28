@@ -77,11 +77,10 @@ function fill(view) {
   const news = view.news || { enabled: false, sources: [] };
   $("newsEnabled").checked = news.enabled;
   $("newsSources").querySelectorAll("input").forEach((box) => { box.checked = news.sources.includes(box.value); });
-  const sg = view.strategies || { enabled: true, alerts: true, fno: true, extra: [] };
+  const sg = view.strategies || { enabled: true, alerts: true, fno: true };
   $("sgEnabled").checked = sg.enabled;
   $("sgAlerts").checked = sg.alerts;
   $("sgFno").checked = sg.fno;
-  $("sgExtra").value = sg.extra.join(", ");
   savedRules = RULE_FIELDS.map(ruleValue);
   showRuleWarning();
 }
@@ -146,8 +145,7 @@ function collect() {
     events: $("setEvents").value,
     news: { enabled: $("newsEnabled").checked,
       sources: [...$("newsSources").querySelectorAll("input:checked")].map((box) => box.value) },
-    strategies: { enabled: $("sgEnabled").checked, alerts: $("sgAlerts").checked, fno: $("sgFno").checked,
-      extra: $("sgExtra").value },
+    strategies: { enabled: $("sgEnabled").checked, alerts: $("sgAlerts").checked, fno: $("sgFno").checked },
   };
   return update;
 }

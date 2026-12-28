@@ -1,4 +1,5 @@
-"""The three paper strategies: the rules, the day's timeline from the pre-open to the exits, and the tally."""
+"""The two paper strategies: the rules, the day's timeline from the pre-open to the exits, the settings fingerprint
+and the registered tally."""
 
 from __future__ import annotations
 
@@ -17,11 +18,16 @@ from obscan.strategies import (
     DROPPED,
     MISSED,
     OPEN,
+    REGISTERED,
+    REGISTERED_FROM,
+    RESEARCH_COST_BPS,
+    WATCH,
     BookQuotes,
     CloseRefs,
     Filing,
     Filings,
     StrategyBook,
+    fingerprint,
     gap_side,
     hhmm,
     index_gap,
@@ -30,7 +36,9 @@ from obscan.strategies import (
     prev_session_close,
     record,
     result_bps,
+    standing,
     tally,
+    weak_open,
 )
 from obscan.timeutil import day_start_utc
 
@@ -88,9 +96,10 @@ def full_record(start: int = NIGHT - 60, end: int | None = None, items: list[Fil
     return Filings(items or [], covered=(start, at(9, 15) if end is None else end))
 
 
-def book(weights: dict[str, float] | None = None, min_market: int = 1) -> StrategyBook:
+def book(weights: dict[str, float] | None = None, min_market: int = 1,
+         universe: set[str] | None = None) -> StrategyBook:
     return StrategyBook(lambda price: 10.0, weights={"ZZZ": 1.0} if weights is None else weights,
-                        min_market=min_market)
+                        min_market=min_market, universe=universe)
 
 
 def kinds(events) -> list[tuple[str, str, str]]:
@@ -108,14 +117,20 @@ def test_sessions_skip_weekends_and_fixed_date_holidays() -> None:
     assert hhmm(at(9, 7)) == "09:07" and hhmm(None) == "--:--"
 
 
-def test_gap_side_needs_the_band_and_nifty_the_same_way() -> None:
-    assert gap_side(-3.5, -0.8, False) == 1        # a gap down with NIFTY down: buy it
-    assert gap_side(2.4, 0.6, False) == -1          # a gap up with NIFTY up: sell it
-    assert gap_side(-3.5, 0.4, False) is None       # against NIFTY
-    assert gap_side(-3.5, 0.0, False) is None       # NIFTY flat
-    assert gap_side(-3.5, None, False) is None      # NIFTY not known
+def test_gap_side_buys_a_gap_down_in_the_band_with_the_market_down_and_never_sells() -> None:
+    assert gap_side(-3.5, -0.8, False) == 1        # a gap down with the market down: buy it
+    assert gap_side(2.4, 0.6, False) is None        # a gap up with the market up: no longer sold (28 Dec 2026)
+    assert gap_side(-3.5, 0.4, False) is None       # against the market
+    assert gap_side(-3.5, 0.0, False) is None       # the market flat
+    assert gap_side(-3.5, None, False) is None      # the market not known
     assert gap_side(-1.9, -0.8, False) is None and gap_side(-8.5, -0.8, False) is None
+    assert gap_side(-2.0, -0.8, False) == 1 and gap_side(-8.0, -0.8, False) == 1  # both ends of the band count
     assert gap_side(-2.5, -0.8, True) is None and gap_side(-3.0, -0.8, True) == 1  # NIFTY 50 stocks: 3-8%
+
+
+def test_the_weak_open_line_is_strictly_below_minus_0_09() -> None:
+    assert weak_open(-0.1) and weak_open(-2.0)
+    assert not weak_open(-0.09) and not weak_open(0.0) and not weak_open(None)
 
 
 def test_index_gap_uses_the_index_else_enough_of_its_members() -> None:
@@ -250,6 +265,7 @@ def test_without_the_markets_or_niftys_open_the_auction_rules_wait_until_0920() 
     assert b.step(at(9, 9), q, full_record(items=[results])) == [] and not b.locked
     (kind, sig), = b.step(at(9, 20), q, full_record(items=[results]))
     assert b.locked and b.nifty == (None, None) and (kind, sig.rule) == ("late", "results_short")
+    assert not sig.checked and "the weak-open filter could not be checked" in sig.check_note  # entered, not counted
 
 
 def test_nifty_from_its_members_unlocks_the_auction_rules_and_the_market_gap_decides_the_side() -> None:
@@ -262,15 +278,26 @@ def test_nifty_from_its_members_unlocks_the_auction_rules_and_the_market_gap_dec
     assert liquid.market == (-4.0, 1) and (kind, sig.rule, sig.side, sig.nifty_pct) == ("late", "gap_fade", 1, 1.0)
 
 
-def test_the_market_gap_is_the_median_liquid_stock_and_sets_the_fade() -> None:
-    prev = {"UP1": 100.0, "UP2": 100.0, "DN1": 100.0, "CHEAP": 40.0, "THIN": 100.0, "NIFTY": 20000.0}
-    ind = {"UP1": 103.0, "UP2": 101.0, "DN1": 96.0, "CHEAP": 30.0, "THIN": 90.0, "NIFTY": 19900.0}
+def test_the_market_gap_is_the_median_liquid_stock_and_a_gap_up_is_not_sold() -> None:
+    prev = {"UP1": 100.0, "DN1": 100.0, "DN2": 100.0, "CHEAP": 40.0, "THIN": 100.0, "NIFTY": 20000.0}
+    ind = {"UP1": 103.0, "DN1": 97.0, "DN2": 99.0, "CHEAP": 36.0, "THIN": 90.0, "NIFTY": 20100.0}
     q = FakeQuotes(prev, indicative=ind, values={"UP1": 900.0, "THIN": 12.0})
     b = book()
     events = b.step(at(9, 2), q, full_record())
-    # CHEAP (under Rs 50) and THIN (Rs 12 cr traded) are not liquid: the market is +1% (UP1, UP2, DN1), against NIFTY
-    assert b.market == (1.0, 3) and b.nifty == (-0.5, "index")
-    assert kinds(events) == [("new", "gap_fade", "UP1")] and events[0][1].side == -1
+    # CHEAP (under Rs 50) and THIN (Rs 12 cr traded) are not liquid: the market is -1% (UP1, DN1, DN2), against NIFTY
+    assert b.market == (-1.0, 3) and b.nifty == (0.5, "index")
+    assert kinds(events) == [("new", "gap_fade", "DN1")] and events[0][1].side == 1  # UP1's +3% is not sold
+    q.ind = {s: 2 * prev[s] - v for s, v in ind.items()}  # the mirror day: the market +1%, UP1 -3%, DN1 +3%
+    mirror = book()
+    assert mirror.step(at(9, 2), q, full_record()) == [] and mirror.market == (1.0, 3)
+
+
+def test_the_rules_read_only_the_stocks_of_their_universe() -> None:
+    q = FakeQuotes({"FNO": 100.0, "SME": 100.0, "NIFTY": 20000.0},
+                   indicative={"FNO": 96.5, "SME": 95.0, "NIFTY": 19840.0})
+    b = book(universe={"FNO"})
+    assert kinds(b.step(at(9, 2), q, full_record())) == [("new", "gap_fade", "FNO")]
+    assert b.liquid(q) == ["FNO"] and b.market == (-3.5, 1)  # nor does SME's gap count in the market's
 
 
 # ----- results short ----------------------------------------------------------------------------------------------
@@ -292,68 +319,64 @@ def test_results_short_sells_a_quiet_open_after_overnight_results() -> None:
     assert "average of the minutes' prices" in sig.note
 
 
+RESULTS = [Filing("RES", NIGHT + 3600, "Financial Result Updates", "results", "NSE filings", True)]
+
+
+def test_a_weak_nifty_in_the_pre_open_holds_the_results_short_alert_until_it_recovers() -> None:
+    q = FakeQuotes({"RES": 200.0, "NIFTY": 20000.0}, indicative={"RES": 201.0, "NIFTY": 19960.0})  # NIFTY -0.20%
+    b, record_ = book(), full_record(items=RESULTS)
+    assert b.step(at(9, 2), q, record_) == []  # if NIFTY opens like this, the rule sits the day out: no buzz
+    sig = b.signals[("results_short", "RES")]
+    assert sig.state == WATCH and not sig.alerted and sig.checked and "sits today out" in sig.note
+    q.ind["NIFTY"] = 19982.0  # -0.09% is not below the line
+    (kind, sig), = b.step(at(9, 4), q, record_)
+    assert (kind, sig.symbol, sig.note, sig.nifty_pct) == ("new", "RES", "", -0.09)
+
+
+def test_a_weak_open_drops_the_results_short_and_leaves_the_gap_fade() -> None:
+    q = FakeQuotes({"RES": 200.0, "AAA": 100.0, "NIFTY": 20000.0},
+                   indicative={"RES": 201.0, "AAA": 96.5, "NIFTY": 19990.0})
+    b, record_ = book(), full_record(items=RESULTS)
+    assert kinds(b.step(at(9, 2), q, record_)) == [("new", "results_short", "RES"), ("new", "gap_fade", "AAA")]
+    q.ind, q.open = {}, {"RES": 201.0, "AAA": 96.5, "NIFTY": 19970.0}  # NIFTY opens -0.15%
+    events = b.step(at(9, 9), q, record_)
+    assert kinds(events) == [("dropped", "results_short", "RES"), ("entered", "gap_fade", "AAA")]
+    dropped = events[0][1]
+    assert dropped.state == DROPPED and dropped.note == (
+        "NIFTY -0.15% from its 15:29 price, below -0.09% at the open: a weak open, so the rule sits today out; "
+        "NIFTY stood at -0.05% before 09:07, so the idea was alerted")
+    assert record(dropped)["net_bps"] is None  # a skipped day is no trade: nothing enters the tally
+
+
+def test_a_nifty_that_recovers_by_the_open_enters_the_held_back_short_with_a_note() -> None:
+    q = FakeQuotes({"RES": 200.0, "NIFTY": 20000.0}, indicative={"RES": 201.0, "NIFTY": 19960.0})
+    b, record_ = book(), full_record(items=RESULTS)
+    assert b.step(at(9, 6), q, record_) == []
+    q.ind, q.open = {}, {"RES": 201.0, "NIFTY": 20004.0}  # NIFTY opens +0.02%
+    (kind, sig), = b.step(at(9, 9), q, record_)
+    assert (kind, sig.state, sig.checked, sig.early) == ("entered", OPEN, True, True)
+    assert sig.note == "NIFTY stood at -0.20% before 09:07, a weak open, so no alert was sent; it opened +0.02%"
+
+
 def test_results_short_needs_news_on() -> None:
     q = FakeQuotes({"RES": 200.0, "NIFTY": 20000.0}, indicative={"RES": 201.0, "NIFTY": 20010.0})
     b = book()
     assert b.step(at(9, 2), q, None) == [] and not b.signals
 
 
-# ----- order-win fade -----------------------------------------------------------------------------------------------
-def test_order_fade_fades_either_way_at_the_0916_close_and_exits_at_the_0946_close() -> None:
-    close_0916 = {"GRSE": 104.0, "LAGG": 98.0, "FLAT": 101.5, "HEAD": 103.0, "NOWIN": 106.0, "NIFTY": 20100.0}
-    close_0946 = {"GRSE": 102.5, "LAGG": 98.5, "HEAD": 103.0}
-
-    def price(symbol: str) -> Callable[[int], float | None]:
-        return lambda ts: close_0916[symbol] if ts < at(9, 17) else close_0946.get(symbol)
-
-    q = FakeQuotes({s: 20000.0 if s == "NIFTY" else 100.0 for s in close_0916},
-                   path={s: price(s) for s in close_0916})
-    order = "Bagging/Receiving of orders/contracts"
-    items = [Filing("GRSE", NIGHT + 6 * 3600, order, "order", "NSE filings", True),
-             Filing("LAGG", NIGHT + 3600, order, "order", "NSE filings", True),
-             Filing("FLAT", NIGHT + 3600, "FLAT wins a Rs 500 crore order", "order", "ET Markets", False),
-             Filing("HEAD", NIGHT + 3600, "HEAD bags a Rs 900 crore order", "order", "ET Markets", False),
-             Filing("NOWIN", NIGHT + 3600, "Outcome of Board Meeting", "other", "NSE filings", True)]
-    b, record_ = book(), full_record(items=items)
-    assert b.step(at(9, 16, 30), q, record_) == [] and not b.orders_done
-    events = b.step(at(9, 17), q, record_)
-    # FLAT is only 1.0 point ahead of NIFTY's +0.5%; NOWIN filed no order win; HEAD's win is only in a headline
-    assert kinds(events) == [("new", "order_fade", s) for s in ("GRSE", "LAGG", "HEAD")] and b.orders_done
-    by = {sig.symbol: sig for _, sig in events}
-    grse = by["GRSE"]
-    assert (grse.side, grse.gap_pct, grse.nifty_pct, grse.state, grse.entry, grse.entry_ts, grse.early,
-            grse.checked) == (-1, 4.0, 0.5, OPEN, 104.0, at(9, 17), True, True)
-    assert by["LAGG"].side == 1 and by["LAGG"].checked  # 2.5 points behind NIFTY: bought
-    assert not by["HEAD"].checked and "only reported in headlines" in by["HEAD"].check_note
-    assert b.step(at(9, 18), q, record_) == [] and b.step(at(9, 46, 59), q, record_) == []
-    closed = {sig.symbol: sig for kind, sig in b.step(at(9, 47), q, record_) if kind == "closed"}
-    assert (closed["GRSE"].exit, closed["GRSE"].exit_ts) == (102.5, at(9, 47))
-    assert result_bps(closed["GRSE"], 102.5)[0] == pytest.approx(144.2, abs=0.1)
-    assert result_bps(closed["LAGG"], 98.5)[0] == pytest.approx(51.0, abs=0.1)
-
-
-def test_order_fade_read_after_0917_is_late_and_nothing_without_a_0916_close() -> None:
-    items = [Filing("GRSE", NIGHT + 3600, "Bagging/Receiving of orders/contracts", "order", "NSE filings", True)]
-    q = FakeQuotes({"GRSE": 100.0, "NIFTY": 20000.0}, path={"GRSE": lambda ts: 104.0, "NIFTY": lambda ts: 20100.0})
-    b = book()
-    (kind, sig), = b.step(at(9, 20), q, full_record(items=items))
-    assert kind == "late" and not sig.early and sig.entry == 104.0
-    blind = book()  # started at 10:30: no price at the 09:16 close, so no idea is made up afterwards
-    assert blind.step(at(10, 30), FakeQuotes({"GRSE": 100.0, "NIFTY": 20000.0}), full_record(items=items)) == []
-    assert blind.orders_done and not blind.signals
-
-
 def test_a_gap_from_the_official_close_is_shown_but_not_counted() -> None:
-    q = FakeQuotes({"AAA": 100.0, "GRSE": 100.0, "NIFTY": 20000.0}, indicative={"AAA": 96.5, "NIFTY": 19840.0},
-                   path={"GRSE": lambda ts: 104.0, "NIFTY": lambda ts: 20100.0}, official={"AAA", "NIFTY"})
-    items = [Filing("GRSE", NIGHT + 3600, "Bagging/Receiving of orders/contracts", "order", "NSE filings", True)]
+    q = FakeQuotes({"AAA": 100.0, "RES": 200.0, "NIFTY": 20000.0},
+                   indicative={"AAA": 96.5, "RES": 201.0, "NIFTY": 19990.0}, official={"AAA", "NIFTY"})
+    items = [Filing("RES", NIGHT + 3600, "Financial Result Updates", "results", "NSE filings", True)]
     b = book()
-    (_, sig), = b.step(at(9, 2), q, full_record(items=items))
-    assert not sig.checked and "no 15:29 price recorded the session before for AAA" in sig.check_note
-    assert not sig.base_1529 and record(sig)["base_1529"] is False
-    (_, order), = b.step(at(9, 17), q, full_record(items=items))
-    assert not order.checked and "for NIFTY" in order.check_note and "official close" in order.check_note
-    assert order.base_1529  # GRSE's own base is its 15:29 price: only NIFTY's is missing
+    events = b.step(at(9, 2), q, full_record(items=items))
+    by = {sig.rule: sig for _, sig in events}
+    gap = by["gap_fade"]
+    assert not gap.checked and "no 15:29 price recorded the session before for AAA" in gap.check_note
+    assert not gap.base_1529 and record(gap)["base_1529"] is False
+    res = by["results_short"]  # its weak-open filter reads NIFTY's gap, whose base is the official close here
+    assert not res.checked and "for NIFTY" in res.check_note and "official close" in res.check_note
+    assert res.base_1529  # RES's own base is its 15:29 price: only NIFTY's is missing
 
 
 def test_only_the_days_five_largest_gaps_are_traded() -> None:
@@ -426,20 +449,65 @@ def test_rows_list_each_rule_in_order_with_dropped_last() -> None:
     assert [(s.symbol, s.state) for s in b.rows()] == [("AAA", "watch"), ("BBB", "dropped")]
 
 
-# ----- tally ---------------------------------------------------------------------------------------------------------
-def test_tally_counts_checked_trades_and_the_early_ones_apart() -> None:
-    rows = [{"rule": "gap_fade", "net_bps": 40.0, "checked": True, "early": True},
-            {"rule": "gap_fade", "net_bps": -20.0, "checked": True, "early": False},
-            {"rule": "gap_fade", "net_bps": 90.0, "checked": False, "early": True},
-            {"rule": "gap_fade", "net_bps": None, "checked": True, "early": True},
-            {"rule": "order_fade", "net_bps": 31.0, "checked": True, "early": True}]
+# ----- the registered forward test ---------------------------------------------------------------------------------
+def test_the_registered_fingerprints_are_pinned() -> None:
+    """The fingerprints the registered forward test counts under (docs/signals-forward-test.md). A change to any rule
+    parameter, the universe, the market minimum or the costs changes them: that is a new registration, not an edit."""
+    assert RESEARCH_COST_BPS == 17.0 and REGISTERED_FROM == (date(2026, 12, 29) - date(1970, 1, 1)).days
+    assert REGISTERED == {"results_short": "6e757d8e6fe7", "gap_fade": "1929c2496acb"}
+    assert fingerprint("gap_fade", 17.0) == REGISTERED["gap_fade"]
+    assert fingerprint("gap_fade", 17.04) == REGISTERED["gap_fade"]  # rounded to 0.1 bps, as the trades store it
+    changed = {fingerprint("gap_fade", 17.3), fingerprint("gap_fade", 17.0, fno=False),
+               fingerprint("gap_fade", 17.0, min_market=1), fingerprint("results_short", 17.0, fno=False)}
+    assert len(changed) == 4 and not changed & set(REGISTERED.values())
+    assert fingerprint("results_short", 17.0, min_market=1) == REGISTERED["results_short"]  # it reads no market gap
+
+
+def test_an_entered_trade_carries_the_fingerprint_of_its_settings() -> None:
+    q = FakeQuotes({"AAA": 100.0, "NIFTY": 20000.0}, opening={"AAA": 96.0, "NIFTY": 19800.0})
+    registered = StrategyBook(lambda price: 17.0, weights={"ZZZ": 1.0})  # min_market as registered (20)
+    registered.min_market = 1  # one stock makes this test's market: a changed setting, so not the registered print
+    (_, sig), = registered.step(at(9, 9), q, full_record())
+    assert sig.fingerprint == fingerprint("gap_fade", 17.0, min_market=1) != REGISTERED["gap_fade"]
+    stored = record(sig)
+    assert stored["bucket"] == "registered" and stored["settings_fingerprint"] == sig.fingerprint
+    off = book()
+    off.fno = False
+    (_, sig), = off.step(at(9, 9), q, full_record())
+    assert sig.fingerprint == fingerprint("gap_fade", 10.0, fno=False, min_market=1)
+
+
+def test_tally_counts_only_registered_checked_trades_from_the_first_session() -> None:
+    gap, res = REGISTERED["gap_fade"], REGISTERED["results_short"]
+    day = REGISTERED_FROM
+    rows = [{"rule": "gap_fade", "day": day, "settings_fingerprint": gap, "net_bps": 40.0, "checked": True,
+             "early": True},
+            {"rule": "gap_fade", "day": day + 1, "settings_fingerprint": gap, "net_bps": -20.0, "checked": True,
+             "early": False},
+            {"rule": "gap_fade", "day": day, "settings_fingerprint": gap, "net_bps": 90.0, "checked": False,
+             "early": True},
+            {"rule": "gap_fade", "day": day, "settings_fingerprint": gap, "net_bps": None, "checked": True,
+             "early": True},
+            {"rule": "gap_fade", "day": day, "settings_fingerprint": "0123456789ab", "net_bps": 300.0,
+             "checked": True, "early": True},  # changed settings
+            {"rule": "gap_fade", "day": day - 1, "settings_fingerprint": gap, "net_bps": -80.0, "checked": True,
+             "early": True},  # before the first registered session
+            {"rule": "gap_fade", "day": day - 5, "net_bps": 55.0, "checked": True, "early": True},  # the 0.18 app
+            {"rule": "results_short", "day": day, "settings_fingerprint": gap, "net_bps": 31.0, "checked": True,
+             "early": True},  # another rule's fingerprint is not this rule's
+            {"rule": "order_fade", "day": day, "net_bps": 31.0, "checked": True, "early": True}]
+    assert [standing(r) for r in rows[:8]] == ["counted", "counted", "unchecked", "counted", "changed", "before",
+                                               "before", "changed"]
     out = tally(rows)
-    gap = out["gap_fade"]
-    assert (gap["n"], gap["wins"], gap["mean_bps"], gap["se_bps"], gap["uncounted"], gap["total_bps"]) == (
-        2, 1, 10.0, 30.0, 1, 20.0)
-    assert gap["early"] == {"n": 1, "mean_bps": 40.0, "se_bps": None}
-    assert out["results_short"]["n"] == 0 and out["results_short"]["mean_bps"] is None
-    assert out["order_fade"]["mean_bps"] == 31.0
+    g = out["gap_fade"]
+    assert (g["n"], g["wins"], g["mean_bps"], g["se_bps"], g["uncounted"], g["total_bps"]) == (2, 1, 10.0, 30.0, 1,
+                                                                                               20.0)
+    assert g["early"] == {"n": 1, "mean_bps": 40.0, "se_bps": None} and g["fingerprint"] == gap
+    assert g["changed"] == {"n": 1, "mean_bps": 300.0, "se_bps": None}
+    assert g["before"] == {"n": 2, "mean_bps": -12.5, "se_bps": 67.5}
+    r = out["results_short"]
+    assert r["n"] == 0 and r["mean_bps"] is None and r["changed"]["n"] == 1 and r["fingerprint"] == res
+    assert set(out) == {"results_short", "gap_fade"}  # the order-win fade is gone, and so are its rows
     assert mean_se([]) == {"mean_bps": None, "se_bps": None}
     unpriced = record(book().signals.get(("x", "y")) or _open_signal())
     assert unpriced["net_bps"] is None and unpriced["gross_bps"] is None

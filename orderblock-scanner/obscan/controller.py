@@ -20,7 +20,7 @@ from typing import Any
 
 from .calendar import corporate_actions, parse_events
 from .chain import chain_view
-from .config import NSE_OPEN_MIN, ScannerConfig
+from .config import ORDERS_SHUT_MIN, ScannerConfig
 from .costs import after_costs
 from .drivers import PriceBook
 from .evidence import GRADE_EDGE_R, evidence_payload
@@ -35,7 +35,7 @@ from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
 from .news import ALL_SOURCES, FILING, LIVE_SOURCES, SAMPLE
 from .newsdesk import NewsBook, NewsDesk, SourceState, off_message
-from .newsimpact import event_kind, order_winners
+from .newsimpact import event_kind
 from .newsprice import NewsPrices
 from .newstrack import NewsTracker
 from .options import NoPlan, OptionDesk, option_inputs, price_inputs, summary
@@ -145,7 +145,7 @@ class Controller:
         self.news: NewsDesk | None = None
         # The Signals tab's paper strategies: kept across restarts, so a Settings save cannot drop an open paper trade.
         self.strategies = StrategyDesk(store.path.parent / "strategies" if store is not None else None,
-                                       self._strategy_cost)
+                                       self._strategy_cost, universe=FNO_NAMES)
         self._strategy_prefs = StrategySettings()
         self._nse_ticked = False
         self._filings_cache: tuple[int, int, Filings] | None = None
@@ -216,6 +216,7 @@ class Controller:
         if self.news is not None:  # needs no broker: news runs even while the feed waits for a login
             self._tasks.append(asyncio.create_task(self.news.run(self.hub.broadcast)))
         self._strategy_prefs, self._nse_ticked = settings.strategies, "nse" in settings.news.sources
+        self.strategies.book.fno = settings.strategies.fno  # recorded in each paper trade's settings fingerprint
         self._filings_cache = None
         if settings.strategies.enabled:
             if not self.strategies.loaded:
@@ -256,7 +257,7 @@ class Controller:
         return off_message(int(time.time()), "No source is ticked in Settings, Events (news)." if none_ticked
                            else "News is off. Turn it on in Settings, Events (news).")
 
-    # ----- the Signals tab: three paper strategies on the live feed ---------------------------------------
+    # ----- the Signals tab: two paper strategies on the live feed -----------------------------------------
     async def _strategy_loop(self) -> None:
         while True:
             await asyncio.sleep(STRATEGY_STEP_SEC)
@@ -305,7 +306,8 @@ class Controller:
         return BookQuotes(rt.prices, self.strategies.refs_for(day), split)
 
     def _night_filings(self, now: int) -> Filings | None:
-        """The night's exchange filings and order-win reports, from the live news record. None: news is off."""
+        """The night's exchange filings (15:30 the session before to 09:07), from the live news record. None: news is
+        off. News reports are left out: neither rule reads them."""
         desk = self.news
         if desk is None or desk.mode != "live":
             return None
@@ -313,17 +315,16 @@ class Controller:
         cached = self._filings_cache
         if cached is not None and cached[0] == day and 0 <= now - cached[1] < FILINGS_EVERY_SEC:
             return cached[2]
-        start, end = prev_session_close(day), day_start_utc(day) + NSE_OPEN_MIN * 60
+        start, end = prev_session_close(day), day_start_utc(day) + ORDERS_SHUT_MIN * 60
         rows: list[Filing] = []
         for item in self._news_books["live"].window(start, end, now):
-            kind, filed = event_kind(item), item.kind == FILING
-            if not filed and kind != "order":
-                continue  # a news report counts only as an order win; any exchange filing counts
+            if item.kind != FILING:
+                continue
             at = item.published if item.published is not None else item.recorded
             spec = ALL_SOURCES.get(item.source)
-            for symbol in (order_winners(item) if kind == "order" else item.symbols):
-                rows.append(Filing(symbol, at, item.text if filed else item.title, kind,
-                                   spec.name if spec else item.source, filed, item.link))
+            for symbol in item.symbols:
+                rows.append(Filing(symbol, at, item.text, event_kind(item), spec.name if spec else item.source, True,
+                                   item.link))
         filings = Filings(rows, desk.coverage("nse"))
         self._filings_cache = (day, now, filings)
         return filings
@@ -625,9 +626,7 @@ def _switch_feed(settings: Settings, broker: str) -> Settings:
 
 
 def strategy_universe(settings: Settings) -> tuple[str, ...]:
-    """The stocks a live feed also prices for the Signals tab: the F&O list (NSE's liquid stocks) and the extra ones
-    named in Settings. Quotes only: they get no history and no zone engine."""
+    """The stocks a live feed also prices for the Signals tab: the F&O list, the only stocks the rules read. Quotes
+    only: they get no history and no zone engine."""
     s = settings.strategies
-    if not s.enabled:
-        return ()
-    return tuple(dict.fromkeys([*(FNO_NAMES if s.fno else ()), *s.extra]))
+    return tuple(FNO_NAMES) if s.enabled and s.fno else ()

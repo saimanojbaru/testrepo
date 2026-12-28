@@ -45,7 +45,7 @@
     <div class="seg left-seg" id="leftSeg" role="tablist" aria-label="left column">
       <button type="button" data-left="market" class="on">Market</button>
       <button type="button" data-left="news" title="live news from every source, day and night, with the sectors and stocks it may move: context, it changes no alert">Events</button>
-      <button type="button" data-left="signals" title="three paper strategies from research on the live feed: ideas before the open, their paper trades and results after costs; no order is placed">Signals</button>
+      <button type="button" data-left="signals" title="two paper strategies from research on the live feed: ideas before the open, their paper trades and results after costs; no order is placed">Signals</button>
       <button type="button" data-left="flow" title="where today's money is going: a description, not a signal">Flow</button>
       <button type="button" data-left="board" title="stock setups in or near a zone, each with its option, after-costs verdict and clock: research rows, not trade calls">Board</button>
       <button type="button" data-left="research" title="how finished plan trades did, by factor, against random entries: for research, not for changing the forward test">Research</button>
@@ -363,19 +363,18 @@
 
       <fieldset>
         <legend>Signals (paper strategies)</legend>
-        <p class="hint">Three strategies from earlier research, paper traded on the live feed: the auction gap fade,
-          the results-day short and the order-win fade. They need the feed logged in before 09:00, and the NSE filings
-          source above, read all night with the app running: a night with a gap in the filings is shown but not
-          counted. Upstox sends the auction's price while orders are taken; Kite only after, too late to enter as
-          tested. No order is ever placed, and nothing here changes a zone alert, a grade or the forward test.</p>
-        <label class="check"><input id="sgEnabled" type="checkbox"> Run the three paper strategies</label>
+        <p class="hint">Two strategies from earlier research, paper traded on the live feed of F&amp;O stocks: the
+          results-day short (the main signal) and the auction gap fade, buy side only. They need the feed logged in
+          before 09:00, the app running through 15:30 the day before, and the NSE filings source above, read all night
+          with the app running: a night with a gap in the filings is shown but not counted. Upstox sends the
+          auction's price while orders are taken; Kite only after, too late to enter as tested. No order is ever
+          placed, and nothing here changes a zone alert, a grade or the zone forward test. Switching off the F&amp;O
+          prices below changes the registered settings: trades made so are listed apart, never counted.</p>
+        <label class="check"><input id="sgEnabled" type="checkbox"> Run the two paper strategies</label>
         <label class="check"><input id="sgAlerts" type="checkbox"> Alert me on the phone and Telegram (a new idea
           buzzes; entries and exits arrive quietly)</label>
         <label class="check"><input id="sgFno" type="checkbox"> Price every F&amp;O stock for them (about 200 more
-          quotes; no chart, no zone alert)</label>
-        <label class="col">More stocks to watch for them <small>NSE symbols, comma-separated, at most 100: for
-          example a smaller company that often wins orders</small>
-          <textarea id="sgExtra" rows="2" spellcheck="false" placeholder="GRSE"></textarea></label>
+          quotes; no chart, no zone alert). The registered test counts only with this on.</label>
       </fieldset>
 
       <fieldset>

@@ -19,11 +19,12 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from .config import NSE_CLOSE_MIN
 from .options import THURSDAY, TUESDAY, _expiry_day
-from .timeutil import ist_day
+from .timeutil import day_start_utc, ist_day
 
 _EVENT = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?\s+(.+?)\s*$")
 _ACTION = re.compile(r"\b(split|bonus|demerger|consolidation|corporate action)\b", re.IGNORECASE)
@@ -32,6 +33,9 @@ MAX_EVENTS = 200
 SCHEDULE = (("NIFTY", TUESDAY, True), ("BANKNIFTY", TUESDAY, False), ("FINNIFTY", TUESDAY, False),
             ("MIDCPNIFTY", TUESDAY, False), ("stock options", TUESDAY, False),
             ("SENSEX", THURSDAY, True), ("BANKEX", THURSDAY, False))
+# Exchange holidays on fixed dates (Republic Day, Ambedkar Jayanti, Maharashtra Day, Independence Day, Gandhi
+# Jayanti, Christmas). Festival holidays move every year and are not known here.
+FIXED_HOLIDAYS = frozenset({(1, 26), (4, 14), (5, 1), (8, 15), (10, 2), (12, 25)})
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +84,33 @@ def parse_events(lines: Any) -> tuple[CalendarEvent, ...]:
 
 def event_text(events: tuple[CalendarEvent, ...]) -> list[str]:
     return [" ".join(filter(None, [e.as_dict()["date"], e.as_dict()["time"], e.label])) for e in events]
+
+
+def is_session(day: int) -> bool:
+    """A weekday that is not a fixed-date exchange holiday (``day`` counts days from 1 Jan 1970)."""
+    when = date(1970, 1, 1) + timedelta(days=day)
+    return when.weekday() < 5 and (when.month, when.day) not in FIXED_HOLIDAYS
+
+
+def session_before(day: int) -> int:
+    """The last session day before ``day``."""
+    before = day - 1
+    while not is_session(before):
+        before -= 1
+    return before
+
+
+def prev_session_close(day: int) -> int:
+    """15:30 on the last session before ``day``."""
+    return day_start_utc(session_before(day)) + NSE_CLOSE_MIN * 60
+
+
+def nifty_expiry(day: int) -> int:
+    """NIFTY's weekly options expiry on or after IST ``day``: the Tuesday, or the session before it when that Tuesday
+    is a fixed-date holiday (a festival holiday is not known here)."""
+    tuesday = _expiry_day(day, TUESDAY, weekly=True)
+    expiry = tuesday if is_session(tuesday) else session_before(tuesday)
+    return expiry if expiry >= day else nifty_expiry(tuesday + 1)
 
 
 def expiries_on(day: int) -> list[str]:

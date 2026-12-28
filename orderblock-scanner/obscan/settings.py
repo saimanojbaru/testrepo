@@ -81,21 +81,14 @@ class NewsSettings:
             raise ValueError(f"news sources must be among {NEWS_SOURCES}, not {unknown}")
 
 
-MAX_STRATEGY_EXTRA = 100  # stocks priced for the Signals tab only, beyond the F&O list
-
-
 @dataclass(frozen=True)
 class StrategySettings:
-    """The Signals tab's three paper strategies (``obscan.strategies``): display and alerts, never an order."""
+    """The Signals tab's two paper strategies (``obscan.strategies``): display and alerts, never an order. The rules
+    read only the F&O list; the extra stocks of 0.18 are gone (an old saved list is ignored on load)."""
 
     enabled: bool = True
     alerts: bool = True           # buzz the phone and Telegram: a new idea loudly, the rest quietly
-    fno: bool = True              # also price every F&O stock for them (quotes only, no history, no zone alerts)
-    extra: tuple[str, ...] = ()   # more NSE stocks to price for them, such as a smaller order winner
-
-    def __post_init__(self) -> None:
-        if len(self.extra) > MAX_STRATEGY_EXTRA:
-            raise ValueError(f"at most {MAX_STRATEGY_EXTRA} extra stocks for the Signals tab")
+    fno: bool = True              # price every F&O stock for them (quotes only, no history, no zone alerts)
 
 
 NOTIFY_LEVELS = ("low", "medium", "high", "critical")
@@ -223,9 +216,6 @@ def from_dict(data: dict[str, Any]) -> Settings:
     for key in ("enabled", "alerts", "fno"):
         if key in strat:
             strat[key] = _flag(strat[key])
-    if "extra" in strat:
-        named = clean_symbols(strat["extra"] or ())
-        strat["extra"] = tuple(s for s in named if "|" not in s and not canonical_index(s))  # stocks only
     base["strategies"] = StrategySettings(**strat)
     if "symbols" in base:
         base["symbols"] = clean_symbols(base["symbols"])
@@ -300,7 +290,7 @@ def public_view(settings: Settings, now: float) -> dict[str, Any]:
             "events": list(settings.events),
             "news": {"enabled": settings.news.enabled, "sources": list(settings.news.sources)},
             "strategies": {"enabled": settings.strategies.enabled, "alerts": settings.strategies.alerts,
-                           "fno": settings.strategies.fno, "extra": list(settings.strategies.extra)}}
+                           "fno": settings.strategies.fno}}
 
 
 def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
