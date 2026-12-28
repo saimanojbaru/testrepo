@@ -450,11 +450,11 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
-## Expired option history from Upstox (0.25.0)
+## Expired option history from Upstox (0.25.1)
 
 *Settings, Tools, Fetch expired option history* downloads the 1-minute prices of expired NIFTY and Bank Nifty
 contracts with this app's own Upstox login (Upstox serves expired contracts on its Plus plan). It is read-only and
-separate from the scanner: it changes no zone, grade, idea, count, fingerprint or stream setting. Install 0.25.0
+separate from the scanner: it changes no zone, grade, idea, count, fingerprint or stream setting. Install 0.25.1
 after 15:31 IST on a trading day, or before 09:00.
 
 **What it asks Upstox** (`api.upstox.com/v2/expired-instruments`, the token goes nowhere else):
@@ -496,7 +496,8 @@ and the screen shows which). Each file has a Share button, and the button under 
   which is slower but safe.
 * **Within Upstox's limits** (50 a second, 500 a minute, 2,000 in 30 minutes per user): at most one request a second
   and 1,500 in any 30 minutes, remembered across restarts. On 429 or a 5xx answer it waits 30 s, doubling to 10
-  minutes, and pauses after eight tries. Any other refusal skips that month and is listed; 25 in a row pause the job.
+  minutes, for up to eight retries, then pauses. Any other refusal skips that month and is listed; 25 in a row
+  pause the job.
 * **The login.** Upstox ends every login at 03:30. A running job then waits, and carries on by itself after the
   morning login. A 403 (the Plus plan) pauses it.
 * **Resumable.** Every finished contract is kept as it completes. Stop, closing the app or a crash costs at most the
@@ -508,7 +509,7 @@ and the screen shows which). Each file has a Share button, and the button under 
 the waits for market hours and the login. Its zips may come to a few hundred megabytes, up to about 1 GB. The Bank
 Nifty weeklies are far larger, likely tens of thousands of requests over several nights, with early months that
 Upstox may not serve. The real count shows on the screen once each expiry's contracts are listed. Use Wi-Fi and
-keep the phone charging; the app stays running while a job is active.
+keep the phone charging. While a job is active the app does not stop itself after 15:45 (Settings, Auto-run).
 
 ## Trading ideas: a check that cannot apply, and two failed checks (0.24.2)
 

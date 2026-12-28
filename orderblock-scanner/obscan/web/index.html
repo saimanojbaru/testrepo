@@ -446,8 +446,9 @@
           expiry, one request a month per contract, and saves each expiry as zips of one CSV (24 MB at most) in the
           phone's Download/upstox_expired. It places no order, reads no holdings or funds and never touches the live
           price feed. It runs only outside 09:00-15:31 on trading days, at most one request a second within Upstox's
-          limits, and carries on by itself after market hours, a stop of the app or the 03:30 login reset once you
-          log in again. Use Wi-Fi and keep the phone charging: the full run takes hours.</p>
+          limits. It waits by itself through market hours and through the 03:30 login reset until you log in again;
+          if the app stops, Resume carries on from the contract it was on. Use Wi-Fi and keep the phone charging: the
+          full run takes hours.</p>
         <p id="exLogin" class="up-status"></p>
         <div id="exSets"></div>
         <div class="ex-actions">

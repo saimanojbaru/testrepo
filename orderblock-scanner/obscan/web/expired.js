@@ -61,7 +61,9 @@ function filesHtml(v) {
   const all = isNative && v.files.some((f) => f.uri)
     ? `<button type="button" id="exShareAll">Share the last ${Math.min(v.files.length, SHARE_MAX)}</button>` : "";
   const files = `${count(v.files_total)} file${v.files_total === 1 ? "" : "s"}`;
-  return `<h4>Saved: ${files}, ${mb(v.files_bytes)}, in ${esc(v.folder)}</h4>${more}`
+  const latest = v.files[v.files.length - 1];  // Android 9 and older keep them in the app's own folder
+  const folder = String(latest?.where || "").replace(/\/[^/]*$/, "") || v.folder;
+  return `<h4>Saved: ${files}, ${mb(v.files_bytes)}, in ${esc(folder)}</h4>${more}`
     + `<ul class="ex-files">${rows}</ul>${all}`;
 }
 
