@@ -253,12 +253,12 @@ async function checkSignals(page, name) {
   check(labels.join("|") === "works (backtest)|paper-trade", `${name}: Signals rule labels ${labels}`);
   check((await page.$$('#signals [data-k="tally"] .sg-tally')).length === 2,
     `${name}: the registered tally is not one per strategy`);
-  check(/6e757d8e6fe7/.test(await page.textContent('#signals [data-k="registered"]')),
+  check(/8531f2d9a3bd/.test(await page.textContent('#signals [data-k="registered"]')),
     `${name}: the registered settings fingerprints are not shown`);
   const shadow = await page.textContent('#signals [data-k="shadow"]');
   check((await page.$$('#signals [data-k="shadow"] .sg-shadow')).length === 2 && /Rules pending/.test(shadow),
     `${name}: the shadow bucket does not show its two pending experiments`);
-  check(/15:15-15:20/.test(await page.textContent('#signals [data-k="exit"]')),
+  check(/15:15 to 15:26/.test(await page.textContent('#signals [data-k="exit"]')),
     `${name}: the Signals tab lost its MIS square-off note`);
   check((await page.$$("#signals button")).length === 0, `${name}: the Signals tab has a button`);
   const overflow = await page.evaluate(() => document.querySelector("#signals").scrollWidth

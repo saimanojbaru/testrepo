@@ -56,10 +56,9 @@ class FakeQuotes:
     def __init__(self, prev: dict[str, float], indicative: dict[str, float] | None = None,
                  opening: dict[str, float] | None = None,
                  path: dict[str, Callable[[int], float | None]] | None = None,
-                 vwaps: dict[str, float] | None = None, values: dict[str, float] | None = None,
-                 official: set[str] | None = None) -> None:
+                 values: dict[str, float] | None = None, official: set[str] | None = None) -> None:
         self.prev, self.ind, self.open, self.path = prev, indicative or {}, opening or {}, path or {}
-        self.vwaps, self.values, self.official = vwaps or {}, values or {}, official or set()
+        self.values, self.official = values or {}, official or set()
 
     def stocks(self) -> list[str]:
         return [s for s in self.prev if s != "NIFTY"]
@@ -72,14 +71,6 @@ class FakeQuotes:
 
     def value_cr(self, symbol: str) -> float | None:
         return self.values.get(symbol)
-
-    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None:
-        if symbol in self.vwaps:
-            return self.vwaps[symbol], "vwap"
-        prices = [self.at(symbol, ts) for ts in range(start, end, 60)]
-        if not prices or any(p is None for p in prices):
-            return None
-        return sum(prices) / len(prices), "minutes"
 
     def indicative(self, symbol: str, now: int) -> float | None:
         return self.ind.get(symbol)
@@ -160,11 +151,11 @@ def test_gap_fade_seen_in_the_pre_open_is_alerted_entered_at_the_auction_and_clo
     assert kind == "entered" and (entered.state, entered.entry, entered.gap_pct, entered.cost_bps) == (OPEN, 96.0,
                                                                                                        -4.0, 10.0)
     assert entered.entry_ts == at(9, 8)
-    q.vwaps = {"AAA": 97.0}  # the 15:00-15:30 VWAP
-    assert b.step(at(15, 29, 59), q, record_) == []
-    (kind, closed), = b.step(at(15, 30), q, record_)
+    q.path = {"AAA": lambda ts: 97.0 if ts < at(15, 15) else 99.0}  # the 15:14 close; a later price is not it
+    assert b.step(at(15, 14, 59), q, record_) == []
+    (kind, closed), = b.step(at(15, 15), q, record_)
     assert kind == "closed" and (closed.state, closed.exit, closed.exit_ts, closed.note) == (CLOSED, 97.0,
-                                                                                            at(15, 30), "")
+                                                                                            at(15, 15), "")
     assert result_bps(closed, closed.exit) == (104.2, 94.2)
     stored = record(closed)
     assert (stored["net_bps"], stored["gross_bps"], stored["checked"], stored["early"]) == (94.2, 104.2, True, True)
@@ -313,10 +304,10 @@ def test_results_short_sells_a_quiet_open_after_overnight_results() -> None:
     assert sig.filings[0].subject == "Financial Result Updates"
     q.ind, q.open = {}, {"RES": 201.0, "BIG": 205.0, "CLR": 201.0, "NIFTY": 20010.0}
     assert kinds(b.step(at(9, 9), q, record_)) == [("entered", "results_short", "RES")]
-    q.path = {"RES": lambda ts: 198.0}  # no traded volume: the minutes' average stands in, with a note
+    q.path = {"RES": lambda ts: 198.0}  # bought back at the 15:14 close
     (kind, sig), = b.step(at(15, 30), q, record_)
     assert kind == "closed" and result_bps(sig, sig.exit)[0] == pytest.approx(149.3, abs=0.1)
-    assert "average of the minutes' prices" in sig.note
+    assert (sig.exit, sig.exit_ts, sig.note) == (198.0, at(15, 15), "")
 
 
 RESULTS = [Filing("RES", NIGHT + 3600, "Financial Result Updates", "results", "NSE filings", True)]
@@ -411,7 +402,7 @@ def test_an_exit_with_no_price_is_missed_and_a_new_day_settles_yesterday() -> No
     b = book()
     b.step(at(9, 9), q, full_record())
     (kind, sig), = b.step(at(15, 30), q, full_record())
-    assert kind == "missed" and sig.state == MISSED and "no price for the 15:00-15:30 VWAP" in sig.note
+    assert kind == "missed" and sig.state == MISSED and "no price for the 15:14 close" in sig.note
     again = book()
     again.step(at(9, 9), q, full_record())
     q.path = {"AAA": lambda ts: 97.0}
@@ -454,7 +445,7 @@ def test_the_registered_fingerprints_are_pinned() -> None:
     """The fingerprints the registered forward test counts under (docs/signals-forward-test.md). A change to any rule
     parameter, the universe, the market minimum or the costs changes them: that is a new registration, not an edit."""
     assert RESEARCH_COST_BPS == 17.0 and REGISTERED_FROM == (date(2026, 12, 29) - date(1970, 1, 1)).days
-    assert REGISTERED == {"results_short": "6e757d8e6fe7", "gap_fade": "1929c2496acb"}
+    assert REGISTERED == {"results_short": "8531f2d9a3bd", "gap_fade": "8fe07fd89a4a"}
     assert fingerprint("gap_fade", 17.0) == REGISTERED["gap_fade"]
     assert fingerprint("gap_fade", 17.04) == REGISTERED["gap_fade"]  # rounded to 0.1 bps, as the trades store it
     changed = {fingerprint("gap_fade", 17.3), fingerprint("gap_fade", 17.0, fno=False),
@@ -582,18 +573,15 @@ def test_price_book_keeps_the_last_price_before_1530_once_the_feed_streamed_at_1
     assert pb.close_refs(DAY) is None
 
 
-def test_price_book_vwap_from_traded_value_else_the_minutes_average() -> None:
-    pb, start, end = PriceBook(), at(15, 0), at(15, 30)
-    for ts, price, atp, volume in ((at(14, 59, 30), 100.0, 100.0, 1000), (at(15, 10), 102.0, 100.5, 2000),
-                                   (at(15, 10, 40), 102.5, 100.6, 2500),  # the same minute: its last figures count
-                                   (at(15, 29, 50), 101.0, 100.8, 3000), (at(15, 30, 5), 101.0, 100.9, 3100)):
-        pb.on_tick(Tick("AAA", ts, price, cum_volume=volume, atp=atp))
-    assert pb.vwap("AAA", start, end) == (pytest.approx(101.2), "vwap")  # (302,400 - 100,000) / 2,000
-    for ts, price in ((at(14, 59), 10.0), (at(15, 5), 11.0), (at(15, 14), 12.0), (at(15, 20), 13.0)):
-        pb.on_tick(Tick("IDX", ts, price))  # no volume: each minute's last price, averaged
-    assert pb.vwap("IDX", start, end) == (pytest.approx((5 * 10 + 9 * 11 + 6 * 12 + 10 * 13) / 30), "minutes")
-    pb.on_tick(Tick("LATE", at(15, 5), 5.0, cum_volume=10, atp=5.0))
-    assert pb.vwap("LATE", start, end) is None and pb.vwap("NONE", start, end) is None
+def test_the_1514_close_is_the_last_price_before_1515_from_the_live_record() -> None:
+    pb = PriceBook()
+    for ts, price in ((at(15, 13, 40), 101.0), (at(15, 14, 10), 102.0), (at(15, 14, 50), 102.5),
+                      (at(15, 15, 5), 103.0)):
+        pb.on_tick(Tick("AAA", ts, price))
+    q = BookQuotes(pb)
+    assert q.at("AAA", at(15, 14, 59)) == 102.5  # the close of the 15:14 minute, not the 15:15 print
+    pb.on_tick(Tick("LATE", at(15, 20), 50.0))  # the app came up after 15:14: no close to exit at
+    assert q.at("LATE", at(15, 14, 59)) is None and q.at("NONE", at(15, 14, 59)) is None
 
 
 def test_kite_packets_state_the_days_open() -> None:

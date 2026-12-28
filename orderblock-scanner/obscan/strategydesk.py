@@ -26,6 +26,7 @@ from .strategies import (
     ALERT_FROM_MIN,
     CLOSED,
     DROPPED,
+    EXIT_MIN,
     MIN_MARKET_STOCKS,
     MISSED,
     OPEN,
@@ -69,10 +70,11 @@ STATE_WORD = {WATCH: "Idea", OPEN: "Paper trade open", CLOSED: "Closed", DROPPED
 STANDING_WORD = {"counted": "counted", "unchecked": "registered settings, not counted (a check could not be made)",
                  "changed": "changed settings: listed apart, never counted",
                  "before": "before the registered test began: not counted"}
-EXIT_NOTE = ("Both rules exit at the 15:00-15:30 VWAP, but brokers square off intraday (MIS) positions at about "
-             "15:15-15:20, before most of that window. The stock future (NRML) can be held to 15:30, and so can a "
-             "cash buy taken as delivery (CNC), at delivery's higher charges. The research is rerunning exits that "
-             "end before 15:15; the paper trades keep the tested exit until a rule change is registered.")
+EXIT_NOTE = ("Both rules exit at the 15:14 close, the last price before 15:15: ahead of the brokers' square-off of "
+             "intraday (MIS) positions, published from 15:15 to 15:26 by broker and segment (check yours: brokers "
+             "change it). The research's rerun put it within 2 bps of the 15:00-15:30 VWAP it first tested. Keep "
+             "the app running past 15:30 all the same: it records the 15:29 prices the next session's gaps are read "
+             "from.")
 TITLE = {
     "new": "{name}: {what} {when}",
     "late": "{name}: {what} seen late",
@@ -345,8 +347,11 @@ def phase_text(now: int, book: StrategyBook) -> str:
                 if minute < AUCTION_MIN + 1 else "Waiting for the auction's prices.")
     if minute < NSE_OPEN_MIN:
         return f"Auction done: the day's {TOP_N} best of each rule opened at its price. Trading starts at 09:15."
+    if minute < EXIT_MIN:
+        return "Session open: each paper trade runs to its exit at the 15:14 close."
     if minute < NSE_CLOSE_MIN:
-        return "Session open: each paper trade runs to its exit at the 15:00-15:30 VWAP."
+        return ("Exits taken at the 15:14 close. Keep the app running past 15:30: it records the 15:29 prices the "
+                "next session's gaps are read from.")
     return "Session closed. Today's paper trades are in the tally below."
 
 

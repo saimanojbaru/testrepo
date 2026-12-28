@@ -116,7 +116,7 @@ def test_a_trade_under_the_registered_settings_is_counted_and_others_are_listed_
     registered = StrategyDesk(tmp_path, lambda price: 17.0, weights={"ZZZ": 1.0})  # 20 stocks for a market
     prev = {f"S{n}": 100.0 for n in range(20)} | {"NIFTY": 20000.0}
     opening = {s: 99.0 for s in prev if s != "NIFTY"} | {"S0": 96.0, "NIFTY": 19800.0}  # the market -1%
-    q = FakeQuotes(prev, opening=opening, vwaps={"S0": 97.0})
+    q = FakeQuotes(prev, opening=opening, path={"S0": lambda ts: 97.0})
     day = REGISTERED_FROM
     (kind, sig), = registered.step(at(9, 9, day=day), q, full_record_on(day))
     assert (kind, sig.symbol, sig.fingerprint) == ("late", "S0", REGISTERED["gap_fade"])
@@ -220,16 +220,16 @@ def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() ->
     (row,) = msg["rows"]
     assert (row["symbol"], row["side"], row["state_word"], row["entry"], row["entry_time"]) == (
         "AAA", "Buy", "Paper trade open", 96.0, "09:08")
-    assert row["planned_exit"] == "the 15:00-15:30 VWAP" and row["price"] == 98.0 and row["market_pct"] == -4.0
+    assert row["planned_exit"] == "the 15:14 close" and row["price"] == 98.0 and row["market_pct"] == -4.0
     assert row["result"]["live"] and row["result"]["net_bps"] == pytest.approx(198.3, abs=0.1)
     assert row["result"]["rupees"] == round(row["result"]["net_bps"] / 1e4 * 500_000)
     assert [(r["key"], r["label"], r["exit"]) for r in msg["rules"]] == [
-        ("results_short", "works (backtest)", "the 15:00-15:30 VWAP"),
-        ("gap_fade", "paper-trade", "the 15:00-15:30 VWAP")]
+        ("results_short", "works (backtest)", "the 15:14 close"),
+        ("gap_fade", "paper-trade", "the 15:14 close")]
     assert [r["fingerprint"] for r in msg["rules"]] == [REGISTERED["results_short"], REGISTERED["gap_fade"]]
     assert row["fingerprint"] == d.book.fingerprint("gap_fade", 10.0) and not row["registered"]
     assert msg["registered"]["fingerprints"] == REGISTERED and "29 Dec 2026" in msg["registered"]["note"]
-    assert "15:15-15:20" in msg["exit_note"] and "MIS" in msg["exit_note"]
+    assert "15:15 to 15:26" in msg["exit_note"] and "MIS" in msg["exit_note"]
     shadow = {e["key"]: e for e in msg["shadow"]["experiments"]}
     assert set(shadow) == {"wing_ratio", "iron_fly"} and all(e["pending"] for e in shadow.values())
     assert shadow["iron_fly"]["window"] == "04 Jan 15:20"  # 28 Dec's has passed
@@ -284,7 +284,9 @@ def test_each_moment_of_the_day_and_each_event_has_its_own_words() -> None:
     assert "09:07" in said[2] and "about 09:08" in said[3]
     d.book.locked = True
     assert phase_text(at(9, 12), d.book).startswith("Auction done") and "09:15" in phase_text(at(9, 12), d.book)
-    assert phase_text(at(11, 0), d.book).startswith("Session open")
+    assert phase_text(at(11, 0), d.book).startswith("Session open") and "15:14 close" in phase_text(at(15, 14),
+                                                                                                         d.book)
+    assert "records the 15:29 prices" in phase_text(at(15, 20), d.book)  # exits are done: keep it running
     assert phase_text(at(15, 40), d.book).startswith("Session closed")
     assert phase_text(at(11, 0, day=DAY - 3), d.book).startswith("No session today")  # a Saturday
 
@@ -322,12 +324,12 @@ def test_telegram_gets_the_tab_in_one_message() -> None:
     d = desk(None)
     gap_day(d)
     text = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True})
-    assert "Auction gap fade, paper-trade (exit at the 15:00-15:30 VWAP)" in text and "BUY AAA" in text
+    assert "Auction gap fade, paper-trade (exit at the 15:14 close)" in text and "BUY AAA" in text
     assert "Results-day short, works (backtest)" in text
     assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text
     assert "nothing today" in text  # the results short
     assert "Registered forward test" in text and "Shadow bucket" in text and "Rules pending" in text
-    assert "15:15-15:20" in text
+    assert "15:15 to 15:26" in text
     assert strategies_text({"enabled": False}).endswith("Off in Settings, Signals.")
     long = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True}, limit=200)
     assert len(long) <= 200 and long.endswith("(more in the app)")

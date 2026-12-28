@@ -1,6 +1,8 @@
 # Signals forward test
 
 **Registered 28 December 2026** (obscan 0.19.0), before the first counted session: **Tuesday 29 December 2026**.
+**Amended the same day** (amendment 1, obscan 0.19.1; see the end), also before any counted session: both rules exit
+at the 15:14 close instead of the 15:00-15:30 VWAP. No trade was ever counted under the first registration.
 The rules were chosen on 28 December 2026 from the research chat's proposal of 24 December 2026 (another Claude
 session, which tested them on NSE minute data from 2022 to 2026 after its own costs). This app has not rerun those
 backtests. It applies the rules live, as written below, and counts the results here.
@@ -27,7 +29,7 @@ Both are paper trades on the live feed: the app shows each idea and alerts it, a
 | Bad print | a gap of more than 20% is ignored |
 | Overnight filings | NSE filings from 15:30 the session before to 09:07 |
 | Entry | the pre-open auction price (an order placed 09:00-09:07) |
-| Exit | the 15:00-15:30 VWAP |
+| Exit | the 15:14 close: the last traded price before 15:15 (amendment 1) |
 | Size and costs | ₹2,00,000 a trade; the broker's intraday charges plus 3 bps slippage a side, never less than 17 bps a round trip (17.0 bps for cash and futures at this size) |
 | Day's cap | 5 trades a rule a day |
 
@@ -38,7 +40,7 @@ Both are paper trades on the live feed: the app shows each idea and alerts it, a
 * **Weak-open filter:** the day NIFTY opens below **−0.09%** from its own 15:29 price, the rule sits out. The research
   offered "halve the size or skip". **Skip is registered**, so every counted trade weighs the same.
 * NIFTY's gap is read from its own price, or from its members' when at least 60% of its weight is priced.
-* Sell at the auction price, buy back at the 15:00-15:30 VWAP. The day's 5 most traded (rupees the session before).
+* Sell at the auction price, buy back at the 15:14 close. The day's 5 most traded (rupees the session before).
 * Research: +74 bps a trade after costs in training and +68 in the test period (455 test trades) with the filter,
   against +42 and +56 without it.
 
@@ -47,7 +49,7 @@ Both are paper trades on the live feed: the app shows each idea and alerts it, a
 * The auction price is 2% to 8% **below** the 15:29 price (3% to 8% for a NIFTY 50 member).
 * The market opens down too: the median gap of the liquid stocks, from at least 20 of them, is below zero.
 * No NSE filing from the company overnight (a fund's NAV aside).
-* Buy at the auction price, sell at the 15:00-15:30 VWAP. The day's 5 largest gaps.
+* Buy at the auction price, sell at the 15:14 close. The day's 5 largest gaps.
 * Gap-ups are not sold. In the research's test the short side made about 0, and ETFs' stale opening prices had made
   36% of the earlier result. On stocks only: +40 bps a trade in training, +20 in the test period.
 
@@ -63,7 +65,7 @@ A finished paper trade is **counted** when all of these hold:
    * the night's NSE filings were read without a gap from 15:30 to 09:07;
    * the gap was read from the 15:29 price (the app ran through 15:29-15:30 the session before);
    * for the results short, NIFTY's opening gap was known and also read from its 15:29 price.
-4. It has an exit price: the app had prices for 15:00-15:30.
+4. It has an exit price: the app was running at 15:14.
 
 A trade that misses check 3 is shown as *registered settings, not counted*. One that misses check 4 is *missed*.
 Neither enters the mean.
@@ -86,8 +88,10 @@ setup is the F&O list priced and 17.0 bps.
 
 | Rule | Registered fingerprint |
 |---|---|
-| Results-day short | `6e757d8e6fe7` |
-| Auction gap fade | `1929c2496acb` |
+| Results-day short | `8531f2d9a3bd` |
+| Auction gap fade | `8fe07fd89a4a` |
+
+The first registration's prints (`6e757d8e6fe7` and `1929c2496acb`, exit at the VWAP) never counted a trade.
 
 `tests/test_strategies.py` pins these values, so a code change that would move them fails the tests first.
 
@@ -106,7 +110,7 @@ A day the app could not run as registered still shows its ideas: they are listed
   gap.
 * The feed logged in to **Upstox** before 09:00. Upstox sends the auction's price while orders are taken. Kite sends
   it only at about 09:08, too late to enter as tested.
-* The app running from 15:00 to 15:30 for the exits.
+* The app running at 15:14 for the exits, and on through 15:30 for the next session's 15:29 prices.
 
 ## The weak-open filter in practice
 
@@ -119,14 +123,19 @@ reads NIFTY's indicative gap:
 
 ## The exit and a broker's MIS square-off
 
-Brokers square off intraday (MIS) positions at about 15:15-15:20, before most of the 15:00-15:30 VWAP window.
+Brokers square off intraday (MIS) positions late in the session. The times they published, as found on 28 December
+2026: Zerodha 15:25 for cash and 15:26 for F&O; Upstox 15:25 for F&O (from September 2026) and, in an older notice,
+15:15 for cash. Both rules exit at the 15:14 close, ahead of all of these, so an intraday position can follow the
+rule. Brokers change these times: check yours. One that starts before 15:15 would square off before the rule's exit.
 
-* The short can be done through the stock future (NRML), which can be held to 15:30. That is one reason the rules
-  read only F&O stocks.
-* A cash buy can be held as delivery (CNC), at delivery's higher charges.
+## Amendment 1 (obscan 0.19.1, 28 December 2026)
 
-The research is rerunning exits that end before 15:15. Until a changed exit is registered, the paper trades keep the
-tested one.
+Made before the first counted session, so no counted trade saw either version.
+
+* **Exit**: from the 15:00-15:30 VWAP to the **15:14 close**, the last traded price before 15:15, for both rules.
+* **Why**: brokers square off intraday (MIS) positions inside the VWAP window (from 15:15 to 15:26, above). The research
+  chat reran its tests with the 15:14 close and found under 2 bps a trade of difference. This app has not rerun it.
+* **Fingerprints**: the exit is part of each rule's parameters, so both prints changed (table above).
 
 ## The shadow bucket
 

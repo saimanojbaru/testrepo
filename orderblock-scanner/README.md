@@ -452,7 +452,8 @@ rule changes. It does not change the counting, because that would change the reg
 
 ## Signals: the chosen rules, a registered forward test and a shadow bucket (0.19.0)
 
-On 28 Dec 2026 the Signals rules were settled from the research's proposal of 24 Dec.
+On 28 Dec 2026 the Signals rules were settled from the research's proposal of 24 Dec, and amended the same day
+(0.19.1), before any counted session: both rules exit at the **15:14 close** instead of the 15:00-15:30 VWAP.
 * The results-day short (the research's S2_G, with a weak-open filter) is the main signal.
 * The gap fade buys only, and on stocks only (its S1b).
 * The order-win fade is removed.
@@ -478,7 +479,8 @@ experiments sit apart from it in a **shadow bucket**. The registration, with eve
   ignored.
 - **The registered forward test.** Each paper trade carries a *settings fingerprint*: 12 hex digits of a SHA-256 over
   its rule's numbers, whether the F&O list is priced, and its round-trip cost.
-  - The registered prints are `6e757d8e6fe7` (results short) and `1929c2496acb` (gap fade), and the tests pin them.
+  - The registered prints are `8531f2d9a3bd` (results short) and `8fe07fd89a4a` (gap fade), and the tests pin
+    them. 0.19.0's prints (`6e757d8e6fe7`, `1929c2496acb`, VWAP exit) never counted a trade.
   - A trade counts only when it has its rule's registered print, is from 29 Dec 2026 on, and every check could be
     made.
   - Trades under changed settings, and trades from before the test (0.18.0's included), are listed apart and never
@@ -492,18 +494,20 @@ experiments sit apart from it in a **shadow bucket**. The registration, with eve
   Day 2027 is one. Their exact rules are still to come from the research. Until then the tab shows each experiment's
   next window and *rules pending*, and they trade nothing. With rules, their trades go to their own file and tally,
   never into the registered test.
-- **The exit and MIS.** Brokers square off intraday (MIS) positions at about 15:15-15:20, before most of the
-  15:00-15:30 VWAP window.
-  - The short can run to 15:30 in the stock future (NRML), a cash buy as delivery (CNC).
-  - Exits that end before 15:15 are being rerun in the research. Until a changed exit is registered, the paper
-    trades keep the tested one.
+- **The exit: the 15:14 close** (0.19.1), the last traded price before 15:15. Brokers square off intraday (MIS)
+  positions inside the VWAP window the rules were first tested with: their published times run from 15:15 to 15:26
+  by broker and segment. The research's rerun put the 15:14 close within 2 bps a trade of the VWAP; this app has
+  not rerun it. Check your broker's own cut-off. The app still needs to run past 15:30, for the 15:29 prices the next
+  session's gaps are read from.
 - **Unchanged**: entry at the pre-open auction, the 15:29 base, the liquid filter, the day's top 5, costs (17 bps at
-  ₹2,00,000), alerts and Telegram. Nothing here changes a zone alert, a grade, a plan or the zone forward test.
+  ₹2,00,000), alerts and Telegram. The price book's VWAP, which only the old exit read, is gone. Nothing here
+  changes a zone alert, a grade, a plan or the zone forward test.
   Paper only: no order is placed. Not financial advice.
 - **Tested**: `tests/test_strategies.py`, `tests/test_strategydesk.py` and `tests/test_shadow.py`, plus the tab in a
   browser (`tests/ui/smoke.cjs`).
 
-**Install 0.19.0 after 15:31**, not from 15:25 to 15:31, so the app keeps the session's 15:29 prices.
+**Install 0.19.1 before 15:10 or after 15:31**, never from 15:10 to 15:31: that window holds the 15:14 exits and
+the 15:29 prices the next session's gaps are read from.
 
 ## Signals: three paper strategies at the open, and updates inside the app (0.18.0)
 

@@ -12,16 +12,21 @@ official close (the 15:00-15:30 average), as the research did. The app records t
 
 ``results_short`` (S2_G, the main signal) a liquid F&O stock that filed "Financial Result Updates" or "Integrated
                   Filing- Financial" with NSE between 15:30 the session before and 09:07, whose auction price is less
-                  than 2% from its 15:29 price. Sell it at the auction price; buy back at the 15:00-15:30 VWAP. The
+                  than 2% from its 15:29 price. Sell it at the auction price; buy back at the 15:14 close. The
                   day's 5 most traded. The weak-open filter: on a day NIFTY opens more than 0.09% below its own 15:29
                   price, the rule sits out. The research offered "halve the size or skip"; the app registers the skip,
                   so every counted trade weighs the same.
 ``gap_fade``      (S1b) a liquid F&O stock whose auction price is 2% to 8% below its 15:29 price (3% to 8% for a NIFTY
                   50 member) while the market opens down too (the median gap of the liquid stocks), with no NSE filing
                   from the company (a fund's NAV aside) between 15:30 the session before and 09:07. Buy it at the
-                  auction price; exit at the 15:00-15:30 VWAP. The day's 5 largest gaps. Gap-ups are not sold: in the
+                  auction price; sell at the 15:14 close. The day's 5 largest gaps. Gap-ups are not sold: in the
                   research's test the short side made about nothing, and ETFs' stale opening prices had made much of
                   the rest, so the rule reads stocks only (the F&O list holds no ETF and no BE-series stock).
+
+Both exit at the 15:14 close (the last traded price before 15:15), ahead of the brokers' square-off of intraday (MIS)
+positions, published from 15:15 to 15:26 by broker and segment. The research first tested the 15:00-15:30 VWAP; its
+rerun put the 15:14 close within 2 bps of it, and the registration was amended to the close before any session was
+counted.
 
 Liquid here: an NSE F&O stock, priced at least Rs 50 at 15:29, with at least Rs 50 crore traded the session before
 when the app saw it, and no split or bonus entered for the day in Settings. The research asked for a 20-day median of
@@ -69,13 +74,12 @@ RESEARCH_COST_BPS = 17.0           # the research's round trip, which the paper 
 ALERT_FROM_MIN = PRE_OPEN_MIN + 2   # 09:02: the first two minutes' indicative prices swing on few orders
 LOCK_MIN = AUCTION_MIN + 1          # 09:09: the auction's prices are out
 LOCK_LATEST_MIN = NSE_OPEN_MIN + 5  # without the market's open by 09:20, decide with what there is
-VWAP_FROM_MIN = 15 * 60             # both rules exit at the 15:00-15:30 VWAP
+EXIT_MIN = 15 * 60 + 15             # 15:15: both rules exit at the 15:14 close, the last price before then
 MIN_INDEX_COVER = 0.6               # NIFTY's gap from its members needs this much of its weight priced
 FILINGS_TO = {"results_short": ORDERS_SHUT_MIN, "gap_fade": ORDERS_SHUT_MIN}
 NAV_FILING = re.compile(r"\bNAV\b|net asset value", re.IGNORECASE)
 RESULTS_FILING = re.compile(r"financial results? updates?|integrated filing\W*financial", re.IGNORECASE)
 RANK_WORD = {"gap_fade": "largest gaps", "results_short": "most traded (rupees the session before)"}
-EXIT_NOTE = {"minutes": "the feed sent no traded volume: exited at the average of the minutes' prices, 15:00-15:30"}
 REGISTERED_FROM = (date(2026, 12, 29) - date(1970, 1, 1)).days  # the first session the forward test counts
 _NIFTY = basket(INDEX)
 WEIGHTS: dict[str, float] = {m.symbol: m.share for m in _NIFTY.members} if _NIFTY else {}
@@ -100,17 +104,17 @@ RULES: dict[str, Rule] = {r.key: r for r in (
     Rule("results_short", "Results-day short", "works (backtest)",
          "A liquid F&O stock filed its results with NSE overnight (Financial Result Updates or Integrated Filing- "
          "Financial) and opens less than 2% from its last price at 15:29 the session before. Sell it at the open and "
-         "buy it back over the last half hour. The weak-open filter: on a day NIFTY opens more than 0.09% below its "
-         "own 15:29 price, sit out. The day's 5 most traded only.",
-         "the pre-open auction price (an order placed 09:00-09:07)", "the 15:00-15:30 VWAP", NSE_CLOSE_MIN,
+         "buy it back before the close. The weak-open filter: on a day NIFTY opens more than 0.09% below its "
+         "own 15:29 price, sit out. The day's 5 most traded only. Buy it back at the 15:14 close.",
+         "the pre-open auction price (an order placed 09:00-09:07)", "the 15:14 close", EXIT_MIN,
          "+74 bps a trade after costs in training and +68 in the test period (455 test trades) with the weak-open "
          "filter, against +42 and +56 without it; needs an intraday short or the stock future"),
     Rule("gap_fade", "Auction gap fade", "paper-trade",
          "A liquid F&O stock opens 2-8% below its last price at 15:29 the session before (3-8% for a NIFTY 50 "
          "stock) while the market opens down too (the median stock's gap), with no NSE filing from the company "
-         "overnight. Buy it at the open, betting on part of the gap closing. Gap-ups are not sold. The day's 5 "
-         "largest gaps only.",
-         "the pre-open auction price (an order placed 09:00-09:07)", "the 15:00-15:30 VWAP", NSE_CLOSE_MIN,
+         "overnight. Buy it at the open, betting on part of the gap closing, and sell at the 15:14 close. Gap-ups "
+         "are not sold. The day's 5 largest gaps only.",
+         "the pre-open auction price (an order placed 09:00-09:07)", "the 15:14 close", EXIT_MIN,
          "on stocks: +40 bps a trade after costs in training and +20 in the test period; the short side made about "
          "0 in the test, and ETFs' stale opening prices had made 36% of the earlier result"),
 )}
@@ -121,7 +125,7 @@ def rule_params(rule: str, min_market: int = MIN_MARKET_STOCKS) -> dict[str, Any
     common = {"base": "last traded price at 15:29 the session before", "universe": "NSE F&O stocks",
               "liquid": [MIN_PRICE, MIN_VALUE_CR], "bad_print_pct": BAD_PRINT_PCT, "top_n": TOP_N,
               "entry": "pre-open auction", "filings": ["NSE", "15:30 the session before", FILINGS_TO[rule]],
-              "exit": ["vwap", VWAP_FROM_MIN, NSE_CLOSE_MIN]}
+              "exit": ["last traded price", "15:14", EXIT_MIN]}
     if rule == "results_short":
         return {**common, "side": "sell", "gap_max_pct": RESULTS_GAP_MAX_PCT, "filing": RESULTS_FILING.pattern,
                 "weak_open": [WEAK_OPEN_PCT, "skip", "NIFTY from its 15:29 price", MIN_INDEX_COVER],
@@ -178,8 +182,7 @@ class Quotes(Protocol):
     def value_cr(self, symbol: str) -> float | None: ...  # rupees crore traded the session before, when seen
     def indicative(self, symbol: str, now: int) -> float | None: ...
     def opening(self, symbol: str, now: int) -> float | None: ...
-    def at(self, symbol: str, ts: int) -> float | None: ...
-    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None: ...
+    def at(self, symbol: str, ts: int) -> float | None: ...  # the last price in ``ts``'s minute or before it
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,9 +228,6 @@ class BookQuotes:
 
     def at(self, symbol: str, ts: int) -> float | None:
         return self.book.at(symbol, ts)
-
-    def vwap(self, symbol: str, start: int, end: int) -> tuple[float, str] | None:
-        return self.book.vwap(symbol, start, end)
 
 
 @dataclass(frozen=True, slots=True)
@@ -624,14 +624,12 @@ class StrategyBook:
             exit_ts = day_start_utc(sig.day) + rule.exit_min * 60
             if now < exit_ts:
                 continue
-            found = quotes.vwap(sig.symbol, day_start_utc(sig.day) + VWAP_FROM_MIN * 60, exit_ts)
-            if found is None:
+            price = quotes.at(sig.symbol, exit_ts - 1)  # the close of the minute before ``exit_min``
+            if price is None:
                 self._emit("missed", replace(sig, state=MISSED,
                                              note=f"no price for {rule.exit}: the app was not running then"))
                 continue
-            price, how = found
-            self._emit("closed", replace(sig, state=CLOSED, exit=round(price, 2), exit_ts=exit_ts,
-                                         note=joined(sig.note, EXIT_NOTE.get(how, ""))))
+            self._emit("closed", replace(sig, state=CLOSED, exit=round(price, 2), exit_ts=exit_ts))
 
     def _emit(self, kind: str, sig: Signal) -> None:
         self.signals[sig.key] = sig
