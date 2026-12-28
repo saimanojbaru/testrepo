@@ -450,6 +450,57 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Trading ideas: the research's full figures (0.24.1)
+
+The evidence panel on every trading idea now shows the figures the research thread read from its research files on
+28 December 2026:
+
+* each period with its dates, trades and win rate;
+* all six checks, with what the research said;
+* its notes and caveats;
+* what was tested.
+
+They replace the 0.23.0 table further down. Display only: no rule, count, fingerprint or stream setting changes, and
+the app has not re-measured any figure.
+
+| Idea | Rules picked | Untouched | Checks passed | Grade |
+|---|---|---|---|---|
+| Results-day short | Feb–Dec 2024: +78 bps, 211 trades, 63% won | 9 Jan 2025 – 16 Nov 2026: +69 bps, 460 trades, 61.5% won | 5 of 6 (another market not tested) | Medium |
+| Gap-down rebound buy, a wider version | 2022–24: +52.5 bps, 403 trades, 52.6% won | 10 Jan 2025 – 16 Dec 2026: +61.8 bps, 284 trades, 55.3% won | 1 of 6 (deflated Sharpe, placebo, bootstrap and slower fills failed) | Medium |
+| Expiry-day option skew buy | 17 Mar 2022 – 19 Dec 2024: +9.2% of premium, 141 trades, 62.4% won | 2 Jan 2025 – 19 May 2026: +10.4%, 73 trades, 63% won | 1 of 6 (placebo) | Experimental |
+| Expiry-eve range trade (condor) | 5 Jan 2022 – 18 Dec 2024: +3.37% of max loss, 146 trades, 53.4% won | 1 Jan 2025 – 18 May 2026: +5.55%, 66 trades, 54.5% won | 2 of 6 (placebo, bootstrap) | Experimental |
+
+* **Results-day short**:
+  * On cleaned data: +74 and +68 bps, the figures in the rule's own claim.
+  * Without its best 5 days: +46 bps a trade in the untouched period.
+  * All 12 quarters since the start of 2024 were positive.
+  * The rules were picked on one short year.
+* **Gap-down rebound buy**:
+  * The figures are for a realistic version, wider than the rule traded here: EQ-series stocks from a broad liquid
+    set, not only F&O stocks, with days a stock opened at its price band or was locked left out. The table's caption
+    says so.
+  * The rule's own claim stays beside them: +40 and +20 bps.
+  * Without its best 10 days it made about 0 in the untouched period.
+  * The long side was split out after the results were seen, so it is a hypothesis.
+* **Skew buy**:
+  * By year: 2022 +1.5%, 2023 +14.1%, 2024 +13.1%, 2025 +2.4% (t 0.5), first half of 2026 +31.7%.
+  * The research expects +3% to +8% of premium.
+  * Its backtest took monthly expiries, each as that week's expiry, so a monthly expiry now shows ✓.
+* **Condor**:
+  * The stop was hit on 60% of trades in 2022-24 and 55% in 2025-26.
+  * Since NIFTY's expiries moved to Tuesday: t 0.91.
+  * Its 53 monthly nights were mixed: −0.66% of the maximum loss a trade in 2022-24, +12.9% in 2025-26. A monthly
+    expiry such as Tue 29 Dec shows –: inside what was tested, but how it does is not known.
+* **The grades did not change.** The rule is the same, and a check with no result never counts as passed.
+  * The results short stays Medium on its one untested check (another market).
+  * The gap-down buy is Medium too, though four of its six checks failed, because Medium asks only that both periods
+    be positive. The panel's heading now says how many checks passed, for example *Why Medium: the evidence · 1 of 6
+    checks passed*. Telegram's `/ideas` says the same on each idea's line.
+* **Unchanged**: the four fingerprints (`8531f2d9a3bd`, `8fe07fd89a4a`, `1aab2422a3c2`, `505fdd780f03`), the rules,
+  the counts, the option stream and the stock feed.
+
+Not financial advice.
+
 ## Trading ideas: NIFTY option prices streamed (0.24.0)
 
 From Tuesday 29 December, the option-chain recorder and the shadow ideas' fills can price NIFTY options from a live

@@ -309,9 +309,15 @@ async function checkSignals(page, name) {
     `${name}: the traded rows do not carry their grade`);
   check((await page.$$('#signals [data-k="graderule"] details li')).length === 4,
     `${name}: the tab does not say how the confidence grade works`);
-  check((await page.$$("#signals .sg-rule .sg-evt tbody tr")).length === 4
-    && (await page.textContent("#signals .sg-rule .sg-ev")).includes("not reported"),
-  `${name}: the evidence panel lacks its two periods or its "not reported"`);
+  // 0.24.1: each period with its dates, the checks passed in the panel's summary, the notes and what was tested
+  const evs = await page.$$eval("#signals .sg-rule .sg-ev", (els) => els.map((el) => el.textContent));
+  const spans = await page.$$eval("#signals .sg-rule .sg-evt tbody th small", (els) => els.map((el) => el.textContent));
+  check((await page.$$("#signals .sg-rule .sg-evt tbody tr")).length === 4 && evs.length === 2
+    && evs[0].includes("5 of 6 checks passed") && evs[1].includes("1 of 6 checks passed")
+    && evs.every((t) => t.includes("What was tested") && t.includes("Rules picked") && t.includes("Untouched"))
+    && evs[0].includes("not tested (n/a)") && spans.join("|").startsWith("Feb–Dec 2024|9 Jan 2025 – 16 Nov 2026")
+    && (await page.$$("#signals .sg-rule .sg-ev .sg-notes li")).length >= 10,
+  `${name}: the evidence panel lacks its periods and dates, its checks passed, its notes or what was tested`);
   const labels = await page.$$eval("#signals .sg-rule .sg-label", (els) => els.map((el) => el.textContent));
   check(labels.join("|") === "works (backtest)|paper-trade", `${name}: Signals rule labels ${labels}`);
   check((await page.$$('#signals [data-k="tally"] .sg-tally')).length === 2,

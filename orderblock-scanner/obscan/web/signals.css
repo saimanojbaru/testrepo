@@ -58,6 +58,9 @@
 .sg-evt th, .sg-evt td { padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
 .sg-evt thead th { color: var(--ink-3); font-size: 11px; }
 .sg-evt tbody th { color: var(--ink-2); }
+.sg-evt tbody th small { display: block; color: var(--ink-3); font-size: 11px; }
+.sg-notes { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; color: var(--ink-2);
+  font-size: 12px; line-height: 1.45; }
 .sg-evt .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sg-gr { padding: 8px 12px; border-radius: var(--r2); background: var(--s2); }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0);

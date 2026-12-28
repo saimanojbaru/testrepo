@@ -510,7 +510,7 @@ def with_evidence(msg: dict[str, Any], spot: float | None) -> dict[str, Any]:
     shadow = msg.get("shadow") or {"experiments": []}
     experiments = []
     for e in shadow["experiments"]:
-        fit = shadow_fit(e.get("expiry_day"))
+        fit = shadow_fit(e["key"], e.get("expiry_day"))
         experiments.append({**e, "how": shadow_how(e, spot), "fit": fit, "evidence": evidence(e["key"]),
                             "grade": grade(RESEARCH[e["key"]], fit), "forward": shadow_forward(e, e["key"])})
     return {**msg, "rules": rules, "shadow": {**shadow, "experiments": experiments}, "grade_rule": list(GRADE_RULE)}
@@ -557,12 +557,12 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
     if msg.get("grade_rule"):
         lines.append("Confidence (High, Medium or Experimental) follows a fixed rule shown on the Trading ideas tab: "
                      "High needs both test periods positive after costs, every robustness check passed and today "
-                     "inside what was tested. Not reported never counts as passed.")
+                     "inside what was tested. A check with no result never counts as passed.")
     for rule in msg["rules"]:
         rows = [r for r in msg["rows"] if r["rule"] == rule["key"]]
-        level = (rule.get("grade") or {}).get("grade", "")
-        lines.append(f"\n{rule['name']}, {rule['label']}" + (f", {level} confidence" if level else "")
-                     + f" (exit at {rule['exit']})")
+        g = rule.get("grade") or {}
+        level = (f", {g['grade']} confidence, {g['passed']} of {g['checks']} checks passed" if g.get("grade") else "")
+        lines.append(f"\n{rule['name']}, {rule['label']}{level} (exit at {rule['exit']})")
         if not rows:
             lines.append(f"  nothing today. {rule.get('how', '')}".rstrip())
         for r in rows:
@@ -615,7 +615,8 @@ def backtest_text(rules: Sequence[dict[str, Any]], t: dict[str, Any]) -> str:
     periods = (rule or {}).get("evidence", {}).get("periods")
     if not periods:
         return f"research: {t['claim']}"
-    return "backtest " + ", ".join(f"{p['net']} in {p['label']}" for p in periods) + ", after costs"
+    said = ", ".join(f"{p['net']} in {p['span']} ({p['label'].lower()})" for p in periods)
+    return f"backtest {said}, after costs"
 
 
 def size_text(size: int) -> str:

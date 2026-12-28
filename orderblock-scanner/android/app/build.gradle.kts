@@ -20,8 +20,8 @@ android {
         applicationId = "com.obscan.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.24.0"
+        versionCode = 30
+        versionName = "0.24.1"
         ndk {
             // Chaquopy's Python 3.13 supports 64-bit devices only; x86_64 is for emulators.
             abiFilters += listOf("arm64-v8a", "x86_64")

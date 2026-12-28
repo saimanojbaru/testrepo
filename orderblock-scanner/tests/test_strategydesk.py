@@ -331,11 +331,12 @@ def test_every_idea_carries_its_trade_in_plain_words_its_fit_its_grade_and_the_e
     msg = d.message(at(9, 3), q, CTX)
     (aaa,) = msg["rows"]
     assert aaa["how"].startswith("Buy AAA in the pre-open: order between 09:00 and 09:07")
-    assert aaa["grade"]["grade"] == "Medium" and [m["state"] for m in aaa["grade"]["marks"]][:2] == ["pass", "unknown"]
+    assert aaa["grade"]["grade"] == "Medium" and [m["state"] for m in aaa["grade"]["marks"]][:2] == ["pass", "fail"]
+    assert (aaa["grade"]["passed"], aaa["grade"]["checks"]) == (1, 6)  # Medium by the rule, with 4 checks failed
     assert aaa["fit"][0]["text"].startswith("Inside the rule as tested: gap -3.5%, the market -3.5%")
     rules = {r["key"]: r for r in msg["rules"]}
     assert rules["gap_fade"]["name"] == "Gap-down rebound buy" and rules["gap_fade"]["grade"]["grade"] == "Medium"
-    assert rules["results_short"]["evidence"]["periods"][1]["net"] == "+68 bps"
+    assert rules["results_short"]["evidence"]["periods"][1]["net"] == "+69 bps"
     assert rules["results_short"]["forward"] == {"state": "unknown", "text": "No counted paper trade yet."}
     assert rules["gap_fade"]["how"].endswith("Size ₹5,00,000 a trade, at most 5 a day.")
     experiments = {e["key"]: e for e in msg["shadow"]["experiments"]}
@@ -354,7 +355,11 @@ def test_telegram_gets_the_tab_in_one_message() -> None:
     d = desk(None)
     gap_day(d)
     text = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True})
-    assert "Gap-down rebound buy, paper-trade, Medium confidence (exit at the 15:14 close)" in text
+    assert "Gap-down rebound buy, paper-trade, Medium confidence, 1 of 6 checks passed (exit at the 15:14 close)" \
+        in text
+    assert "Results-day short, works (backtest), Medium confidence, 5 of 6 checks passed" in text
+    assert "backtest +78 bps in Feb–Dec 2024 (rules picked), +69 bps in 9 Jan 2025 – 16 Nov 2026 (untouched)" in text
+    assert "A check with no result never counts as passed." in text
     assert "BUY AAA: idea, Medium confidence. Buy AAA in the pre-open: order between 09:00 and 09:07" in text
     assert "Results-day short, works (backtest)" in text
     assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text

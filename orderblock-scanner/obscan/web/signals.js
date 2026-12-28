@@ -19,7 +19,7 @@ const tone = (v) => (v == null || v === 0 ? "" : v > 0 ? "up" : "down");
 const rupee = (v) => (v == null ? "—" : `${sign(v)}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`);
 const px = (v) => (v == null ? "—" : `₹${fmtPx(v)}`);
 
-const MARK = { pass: ["✓", "passed"], fail: ["✗", "failed"], unknown: ["–", "not reported or not known yet"] };
+const MARK = { pass: ["✓", "passed"], fail: ["✗", "failed"], unknown: ["–", "no result or not known yet"] };
 const GRADE_CLASS = { High: "g-high", Medium: "g-medium", Experimental: "g-exp" };
 const NOT_TRADED = new Set(["dropped", "missed"]);
 
@@ -41,14 +41,19 @@ function gradeChip(g) {
 /** The research behind an idea: the backtest by period, the robustness checks, and the forward test so far. */
 function evidenceHtml(ev, forward, grade) {
   if (!ev) return "";
-  const rows = ev.periods.map((p) => `<tr><th scope="row">${esc(p.label)}</th><td class="num">${esc(p.net)}</td>
-    <td class="num">${esc(p.trades)}</td><td class="num">${esc(p.win)}</td></tr>`).join("");
-  return `<details class="sg-plain sg-ev"><summary>Why ${esc(grade?.grade || "this grade")}: the evidence</summary>
+  const rows = ev.periods.map((p) => `<tr><th scope="row">${esc(p.label)}${p.span ? `<small>${esc(p.span)}</small>`
+    : ""}</th><td class="num">${esc(p.net)}</td><td class="num">${esc(p.trades)}</td><td class="num">${esc(p.win)}</td>
+    </tr>`).join("");
+  const passed = grade?.checks ? ` · ${grade.passed} of ${grade.checks} checks passed` : "";
+  const notes = (ev.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  return `<details class="sg-plain sg-ev"><summary>Why ${esc(grade?.grade || "this grade")}: the evidence${passed}
+    </summary>
     ${marksHtml(grade?.marks)}
-    <table class="sg-evt"><caption>Backtest, the average trade after costs</caption>
+    <table class="sg-evt"><caption>${esc(ev.caption || "Backtest, the average trade after costs")}</caption>
       <thead><tr><th scope="col">Period</th><th scope="col" class="num">Average</th><th scope="col" class="num">Trades</th>
       <th scope="col" class="num">Won</th></tr></thead><tbody>${rows}</tbody></table>
-    ${ev.note ? `<p>${esc(ev.note)}</p>` : ""}
+    ${notes ? `<ul class="sg-notes">${notes}</ul>` : ""}
+    ${ev.tested ? `<h4>What was tested</h4><p>${esc(ev.tested)}</p>` : ""}
     <h4>Robustness checks</h4>${marksHtml(ev.checks)}
     <h4>Live forward test so far</h4>${marksHtml(forward ? [forward] : [])}
     <p><small>${esc(ev.source)} Research code: ${esc(ev.code)}.</small></p>

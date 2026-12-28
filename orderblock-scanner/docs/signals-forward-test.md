@@ -305,3 +305,23 @@ Nothing registered changes:
   condor's 15:20 decision and fills, and any exit after 15:10, are always requests.
 * **Plans, option watch, costs and zone alerts** never use the stream.
 * **The fingerprints are unchanged**: `8531f2d9a3bd`, `8fe07fd89a4a`, `1aab2422a3c2` and `505fdd780f03`.
+
+## The research's full figures in the evidence panel (28 December 2026, obscan 0.24.1)
+
+The Trading ideas evidence panel now shows the figures the research thread read from its research files on
+28 December 2026:
+
+* each period with its dates, trades and win rate;
+* the six checks;
+* the notes;
+* what was tested.
+
+It is display only, and nothing registered changes:
+
+* the four fingerprints;
+* the rules;
+* what counts;
+* the start of counting (29 December 2026).
+
+The gap-down rebound buy's new figures are for a wider, realistic version: EQ-series stocks from a broad liquid set,
+not only F&O stocks. The rule's own claim above (+40 and +20 bps on stocks) stays as registered.

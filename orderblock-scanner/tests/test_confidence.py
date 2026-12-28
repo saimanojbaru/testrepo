@@ -1,6 +1,6 @@
-"""The trading ideas' evidence and confidence grade (0.23.0): the figures exactly as the research thread reported
-them, "not reported" never counted as passed, the grade by its fixed rule, today's fit, and the forward test shown as a
-running estimate that never moves the grade."""
+"""The trading ideas' evidence and confidence grade (0.23.0; the research's full figures 0.24.1): the figures
+exactly as the research thread reported them, a check without a result never counted as passed, the grade by its
+fixed rule, today's fit, and the forward test shown as a running estimate that never moves the grade."""
 
 from __future__ import annotations
 
@@ -21,9 +21,11 @@ from obscan.confidence import (
     MEDIUM,
     NOT_REPORTED,
     PASS,
+    PICK,
     RESEARCH,
     THIN_TRADES,
     UNKNOWN,
+    UNTOUCHED,
     Period,
     Research,
     evidence,
@@ -63,21 +65,34 @@ def test_figures_are_shown_exactly_and_a_missing_one_says_not_reported() -> None
 
 
 def test_the_research_figures_are_the_ones_the_thread_reported_and_nothing_more() -> None:
-    def nets(key: str) -> list[float | None]:
-        return [p.net for p in RESEARCH[key].periods]
+    def table(key: str) -> list[tuple]:
+        return [(p.label, p.span, p.net, p.trades, p.win_pct) for p in RESEARCH[key].periods]
 
-    assert nets("results_short") == [74.0, 68.0] and RESEARCH["results_short"].periods[1].trades == 455
-    assert nets("gap_fade") == [40.0, 20.0] and RESEARCH["gap_fade"].periods[1].trades is None
-    assert nets("wing_ratio") == [9.2, 10.4] and RESEARCH["wing_ratio"].unit == "% of premium"
-    assert nets("eve_condor") == [None, None]  # +5.55% of the maximum loss, not split by period: in its note
-    assert "+5.55% of the maximum loss" in RESEARCH["eve_condor"].note
-    assert all(p.win_pct is None for r in RESEARCH.values() for p in r.periods)  # no win rate was reported
-    assert {k: {c: v[0] for c, v in r.checks.items()} for k, r in RESEARCH.items() if r.checks} == {
-        "wing_ratio": {"t_stat": False, "slow_fill": None},
-        "eve_condor": {"t_stat": False, "other_market": False}}
+    assert table("results_short") == [(PICK, "Feb–Dec 2024", 78.0, 211, 63.0),
+                                      (UNTOUCHED, "9 Jan 2025 – 16 Nov 2026", 69.0, 460, 61.5)]
+    assert table("gap_fade") == [(PICK, "2022–24", 52.5, 403, 52.6),
+                                 (UNTOUCHED, "10 Jan 2025 – 16 Dec 2026", 61.8, 284, 55.3)]
+    assert table("wing_ratio") == [(PICK, "17 Mar 2022 – 19 Dec 2024", 9.2, 141, 62.4),
+                                   (UNTOUCHED, "2 Jan 2025 – 19 May 2026", 10.4, 73, 63.0)]
+    assert table("eve_condor") == [(PICK, "5 Jan 2022 – 18 Dec 2024", 3.37, 146, 53.4),
+                                   (UNTOUCHED, "1 Jan 2025 – 18 May 2026", 5.55, 66, 54.5)]
+    assert {k: {c: v[0] for c, v in r.checks.items()} for k, r in RESEARCH.items()} == {
+        "results_short": {"deflated": True, "placebo": True, "bootstrap": True, "slow_fill": True,
+                          "other_market": None, "t_stat": True},
+        "gap_fade": {"deflated": False, "placebo": False, "bootstrap": False, "slow_fill": False,
+                     "other_market": None, "t_stat": True},
+        "wing_ratio": {"deflated": None, "placebo": True, "slow_fill": False, "other_market": False, "t_stat": False},
+        "eve_condor": {"deflated": False, "placebo": True, "bootstrap": True, "slow_fill": None, "other_market": False,
+                       "t_stat": False}}
+    assert "+74 bps and +68 bps" in " ".join(RESEARCH["results_short"].notes)  # the cleaned data: the rule's claim
+    assert "not only F&O stocks" in RESEARCH["gap_fade"].notes[0]  # a wider version than the rule traded here
+    assert "+40 bps and +20 bps" in " ".join(RESEARCH["gap_fade"].notes)  # the rule's own claim, kept beside it
+    assert "about 0" in " ".join(RESEARCH["gap_fade"].notes)  # without its best 10 days
     assert [k for k, r in RESEARCH.items() if r.shadow] == ["wing_ratio", "eve_condor"]
     assert [r.code for r in RESEARCH.values()] == ["S2_G", "S1b, long only", "SHADOW_WING_RATIO",
                                                    "SHADOW_EVE_CONDOR"]
+    assert all(r.tested for r in RESEARCH.values())
+    assert [k for k, r in RESEARCH.items() if r.monthly] == ["wing_ratio", "eve_condor"]
 
 
 # ----- the grade -----------------------------------------------------------------------------------------------------
@@ -130,39 +145,61 @@ def test_nothing_grades_high_tonight_the_registered_rules_are_medium_and_the_sha
         "results_short": MEDIUM, "gap_fade": MEDIUM, "wing_ratio": EXPERIMENTAL, "eve_condor": EXPERIMENTAL}
     marks = grade(RESEARCH["results_short"], perfect_day)["marks"]
     assert [m["state"] for m in marks] == [PASS, UNKNOWN, PASS, PASS]
-    assert marks[0]["text"] == "Positive in both periods: +74 bps in 2022-24 and +68 bps in 2025-26, after costs"
-    assert marks[1]["text"] == "Checks: 6 of 6 not reported" and marks[2]["text"] == "Sample: 455 trades in 2025-26"
+    assert marks[0]["text"] == ("Positive in both periods: +78 bps when the rules were picked, +69 bps in the "
+                                "untouched period, after costs")
+    assert marks[1]["text"] == "Checks: 5 of 6 passed; no result for another market"  # so not High
+    assert marks[2]["text"] == "Sample: 460 trades in the untouched period"
+    gap = grade(RESEARCH["gap_fade"], perfect_day)
+    assert gap["grade"] == MEDIUM and (gap["passed"], gap["checks"]) == (1, 6)  # Medium all the same, by the rule
+    assert gap["marks"][1] == mark(FAIL, "Checks: 1 of 6 passed; deflated Sharpe, placebo dates, bootstrap, slower "
+                                         "fills failed; no result for another market")
+    assert grade(RESEARCH["results_short"], perfect_day)["passed"] == 5
     condor = grade(RESEARCH["eve_condor"], perfect_day)["marks"]
-    assert condor[2] == mark(FAIL, "Checks: another market, significance failed; 4 not reported")
-    assert condor[1] == mark(UNKNOWN, "Positive in both periods: not reported by period")
+    assert condor[1]["text"].startswith("Positive in both periods: +3.37% of max loss when the rules were picked")
+    assert condor[2] == mark(FAIL, "Checks: 2 of 6 passed; deflated Sharpe, another market, significance failed; "
+                                   "no result for slower fills")
+    assert condor[3] == mark(FAIL, f"Thin sample: 66 trades in the untouched period, under {THIN_TRADES}")
+    assert grade(proven(), INSIDE)["marks"][1] == mark(PASS, "All 6 checks passed")
 
 
 def test_the_grade_rule_shown_in_the_app_says_how_each_grade_is_reached() -> None:
     text = " ".join(GRADE_RULE)
     for words in ("High: positive after costs in both periods", "every check passed", "Medium:", "Experimental:",
-                  "A shadow idea never shows above Medium", "Not reported never counts as passed",
-                  f"under {THIN_TRADES} trades in 2025-26", "does not change the grade"):
+                  "A shadow idea never shows above Medium",
+                  "A check with no result (not reported, not computed or not tested) never counts as passed",
+                  f"under {THIN_TRADES} trades in the untouched period", "does not change the grade"):
         assert words in text
     assert "%" not in text.replace("5% level", "")  # reasons as ticks and crosses, never a made-up percentage
 
 
 # ----- the evidence panel ------------------------------------------------------------------------------------------
-def test_the_evidence_lists_both_periods_and_all_six_checks_and_says_not_reported() -> None:
+def test_the_evidence_lists_both_periods_with_dates_all_six_checks_the_notes_and_what_was_tested(
+        monkeypatch: pytest.MonkeyPatch) -> None:
     ev = evidence("results_short")
     assert ev["code"] == "S2_G" and "not re-measured" in ev["source"]
     assert ev["periods"] == [
-        {"label": "2022-24 (rules picked)", "net": "+74 bps", "trades": NOT_REPORTED, "win": NOT_REPORTED},
-        {"label": "2025-26 (untouched)", "net": "+68 bps", "trades": "455", "win": NOT_REPORTED}]
-    assert [c["state"] for c in ev["checks"]] == [UNKNOWN] * 6
-    assert ev["checks"][0]["text"].startswith("Deflated Sharpe, ") and ev["checks"][0]["text"].endswith(
-        ": not reported")
+        {"label": "Rules picked", "span": "Feb–Dec 2024", "net": "+78 bps", "trades": "211", "win": "63%"},
+        {"label": "Untouched", "span": "9 Jan 2025 – 16 Nov 2026", "net": "+69 bps", "trades": "460",
+         "win": "61.5%"}]
+    assert [c["state"] for c in ev["checks"]] == [PASS, PASS, PASS, PASS, UNKNOWN, PASS]
+    assert ev["checks"][0]["text"] == ("Deflated Sharpe, still good after allowing for the many versions tried: "
+                                       "passed (0.94, over 164 versions tried)")
+    assert ev["checks"][4]["text"].endswith(": not tested (n/a)")  # no result, so never a pass
+    assert ev["notes"][0].startswith("With the weak-open filter") and ev["tested"].startswith("A gap under 2%")
     wing = evidence("wing_ratio")
-    assert [c["state"] for c in wing["checks"]] == [UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, FAIL]
-    assert wing["checks"][-1]["text"].endswith(": failed (t 1.88)")
-    assert wing["checks"][3]["text"].endswith("not reported (the research expects +3% to +8% of premium once fills "
-                                              "are slower)")
-    assert wing["periods"][1]["net"] == "+10.4% of premium"
-    assert evidence("eve_condor")["periods"][0]["net"] == NOT_REPORTED
+    assert [c["state"] for c in wing["checks"]] == [UNKNOWN, PASS, UNKNOWN, FAIL, FAIL, FAIL]
+    assert wing["checks"][0]["text"].endswith(": not computed for the nested pick")
+    assert wing["checks"][2]["text"].endswith(": not reported")  # the bootstrap: the research said nothing
+    assert wing["checks"][-1]["text"].endswith(": failed (t 1.88 by day, 2.35 by trade)")
+    assert wing["periods"][1]["net"] == "+10.4% of premium" and wing["caption"] == confidence.CAPTION
+    assert evidence("gap_fade")["caption"].startswith("Backtest of a wider version than the rule traded here")
+    condor = evidence("eve_condor")
+    assert condor["periods"][0]["net"] == "+3.37% of max loss" and condor["periods"][1]["trades"] == "66"
+    assert condor["checks"][3]["text"].endswith(": not separately reported")
+    monkeypatch.setitem(RESEARCH, "bare", Research("T", "bps", (Period("a"), Period("b"))))
+    bare = evidence("bare")
+    assert [(p["trades"], p["win"], p["span"]) for p in bare["periods"]] == [(NOT_REPORTED, NOT_REPORTED, "")] * 2
+    assert bare["notes"] == [] and bare["tested"] == ""
 
 
 # ----- today's fit -------------------------------------------------------------------------------------------------
@@ -204,15 +241,27 @@ def test_a_gap_down_buy_reads_the_market_and_has_no_filing_line() -> None:
     assert fit[2]["text"].startswith("No NSE filing from the company overnight") and len(fit) == 5
 
 
-def test_an_expiry_is_weekly_as_tested_and_a_monthly_one_even_moved_by_a_holiday_is_flagged() -> None:
-    assert shadow_fit(day_of(2027, 1, 5)) == [mark(PASS, "The Tue 05 Jan expiry is a weekly one, as tested")]
-    monthly = shadow_fit(day_of(2026, 12, 29))[0]
-    assert monthly["state"] == UNKNOWN and monthly["text"].startswith("The Tue 29 Dec expiry is the monthly one")
-    assert "not reported" in monthly["text"]
+def test_a_weekly_expiry_is_as_tested_and_a_monthly_one_reads_as_the_research_said_for_each_idea() -> None:
+    assert shadow_fit("wing_ratio", day_of(2027, 1, 5)) == [
+        mark(PASS, "The Tue 05 Jan expiry is a weekly one, as tested")]
+    assert shadow_fit("wing_ratio", day_of(2026, 12, 29)) == [
+        mark(PASS, "The Tue 29 Dec expiry is the monthly one: the backtest took monthly expiries too, each as that "
+                   "week's expiry")]
+    condor = shadow_fit("eve_condor", day_of(2026, 12, 29))[0]  # tonight's entry: inside, on the mixed monthly nights
+    assert condor["state"] == UNKNOWN and "inside what was tested, but the monthly nights were mixed" in condor["text"]
+    assert "−0.66%" in condor["text"] and "+12.9%" in condor["text"]
     assert expiry_tuesday(day_of(2027, 1, 25)) == day_of(2027, 1, 26)  # Republic Day moves it to the Monday
-    assert shadow_fit(day_of(2027, 1, 25))[0]["state"] == UNKNOWN
+    assert shadow_fit("eve_condor", day_of(2027, 1, 25))[0]["state"] == UNKNOWN
+    assert shadow_fit("wing_ratio", day_of(2027, 1, 25))[0]["state"] == PASS
     assert expiry_tuesday(day_of(2027, 1, 5)) == day_of(2027, 1, 5)
-    assert shadow_fit(None) == [mark(UNKNOWN, "The next expiry is not known")]
+    assert shadow_fit("eve_condor", None) == [mark(UNKNOWN, "The next expiry is not known")]
+
+
+def test_a_monthly_expiry_the_research_said_nothing_about_is_a_dash(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(RESEARCH, "unsaid", replace(RESEARCH["wing_ratio"], monthly=None))
+    got = shadow_fit("unsaid", day_of(2026, 12, 29))[0]
+    assert got == mark(UNKNOWN, "The Tue 29 Dec expiry is the monthly one: whether the backtest took monthly "
+                                "expiries was not reported")
 
 
 # ----- the forward test ----------------------------------------------------------------------------------------------
@@ -221,9 +270,9 @@ def test_the_forward_test_is_a_running_estimate_beside_the_backtest_and_never_a_
     some = registered_forward({"n": 3, "wins": 2, "mean_bps": 41.0, "se_bps": 30.0}, "results_short")
     assert some["state"] == UNKNOWN
     assert some["text"].startswith("3 counted, 2 won, mean +41 bps ± 30 after costs; so far below the backtest's "
-                                   "+68 bps in 2025-26.")
+                                   "+69 bps a trade in its untouched period.")
     above = registered_forward({"n": 3, "wins": 3, "mean_bps": 90.0, "se_bps": None}, "results_short")
-    assert "so far at or above the backtest's +68 bps" in above["text"] and "±" not in above["text"]
+    assert "so far at or above the backtest's +69 bps" in above["text"] and "±" not in above["text"]
     assert registered_forward({"n": 1, "mean_bps": None}, "gap_fade")["text"] == "1 counted, no result yet."
 
 
