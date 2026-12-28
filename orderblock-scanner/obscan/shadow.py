@@ -5,11 +5,14 @@ and never counted with it. Paper only: nothing here places an order.
 28 Dec 2026, written out word for word in ``CONDOR_RULES``, ``WING_RULES`` and ``COMMON_RULES`` below, with every
 number the engine uses in the experiment's ``params``: a change to either changes its fingerprint.
 
-Bars are named by their start, as the brokers' candles are: the 15:19 bar closes at 15:20:00, the 12:00 five-minute
-bar at 12:05:00. A decision is made at its bar's close and its fill (t+0) is the quote asked for at that moment, so
-the next minute's open; t+60s is about the next minute's close. NIFTY's closes come from the live feed. The option
-prices come from the broker's full-quote request (last price, bid, ask and the last trade's time) at each decision,
-fill and exit, not from the stream: it is asked off the event loop, so a slow answer cannot hold up the feed.
+Bars are 1-minute bars named by their start, as the brokers' candles are: the 15:19 bar closes at 15:20:00, the
+wing's 12:00 bar at 12:01:00 (the backtest's 1-minute candles). A decision is made at its bar's close. Its t+0 fill
+is the quote asked for at that moment, the next minute's open: a faster fill than the backtest's. t+60s, about the
+next minute's close, is the backtest-equivalent fill, as the backtest fills at the close of the next 1-minute candle;
+exits are looked at the same two ways. NIFTY's closes come from the live feed. The option prices come from the
+broker's full-quote request (last price, bid, ask and the last trade's time) at each decision, fill and exit, not
+from the stream: it is asked off the event loop, so a slow answer cannot hold up the feed. Costs use the option STT
+in force from 1 April 2026 (``obscan.costs.RATES_FROM_APR_2026``).
 
 Finished trades, and eligible days that traded nothing (skipped, with the reason, or missed while the app was not
 running), go to their own file (``shadow.jsonl``), each with the bucket "shadow" and the fingerprint of its
@@ -27,14 +30,15 @@ import math
 import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from .calendar import is_session, nifty_expiry, session_before
-from .costs import BROKERAGE_PER_ORDER, charges
+from .costs import BROKERAGE_PER_ORDER, GST, RATES_FROM_APR_2026, SEBI_FEE, charges
 from .options import INDEX_LOTS, Contract, OptionDesk, Quote
-from .timeutil import day_start_utc, ist_day, ist_seconds_of_day
+from .shadowview import check_view, clock_text, day_hhmm, day_text, hhmm, net, position_view, tally, trade_view
+from .timeutil import day_start_utc, ist_day
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +57,7 @@ LATE_SEC = 30          # a decision or a second look not asked for by then is mi
 RETRY_SEC = 3          # a failed quote request is asked again after this
 WARM_MIN = 15          # the contract list is loaded up to this long before a decision, so the decision is not slowed
 SLIPPAGE = 0.005       # of the premium, on each fill of each leg
+OPTION_RATES = RATES_FROM_APR_2026  # the option STT from 1 Apr 2026: 0.15% of the sell premium
 KEEP_DAYS = 3          # decisions remembered this long, so a restart does not make one twice
 CHECKS_KEPT = 200      # the latest checks held for the tab
 
@@ -68,7 +73,8 @@ CONDOR_RISK = 0.10                # (400 - credit) x quantity = 10% of the capit
 
 # SHADOW_WING_RATIO
 WING_BAR_MIN = 5
-WING_FIRST_MIN, WING_LAST_MIN = 12 * 60, 14 * 60 + 50   # the 5-minute bars, by their start
+WING_DECIDE_MIN = 1    # decided at the close of the 1-minute bar starting on each 5-minute mark, as the backtest
+WING_FIRST_MIN, WING_LAST_MIN = 12 * 60, 14 * 60 + 50   # those bars, by their start: decided 12:01:00 to 14:51:00
 WING_AWAY, TRADE_AWAY = 200, 100
 WING_HOURS = ((11 * 60 + 15, -0.0089, 0.5446), (12 * 60 + 15, 0.0098, 0.5687),
               (13 * 60 + 15, 0.0194, 0.5578), (14 * 60 + 15, -0.0056, 0.4913))  # (from, mean, sd), an hour each
@@ -80,11 +86,16 @@ MARKET_SHUT_MIN = 15 * 60 + 30    # an exit not priced by then cannot be
 RULES_DAY = (date(2026, 12, 28) - date(1970, 1, 1)).days  # the rules came that afternoon: none missed is recorded
 
 COMMON_RULES = (
-    "Paper only. Each leg's last price, bid and ask are kept at the fill (t+0) and a minute after (t+60s), going in "
-    "and coming out; the result is given at last prices and at the quotes (the ask for a buy, the bid for a sell).",
-    "Costs: Rs 20 an order, the options' STT, exchange fee, SEBI fee, GST and stamp duty, plus slippage of 0.5% of "
-    "the premium on each fill of each leg (in the last-price result; the result at the quotes pays the spread).",
-    "Bars are named by their start: a decision is made at its bar's close and filled at the quote asked then.",
+    "Paper only. Each leg's last price, bid and ask are kept twice, going in and coming out: at t+0, the quote asked "
+    "at the decision or exit moment (the next minute's open: a faster fill than the backtest's), and at t+60s, about "
+    "the next minute's close: the backtest fills at the close of the next 1-minute candle, so t+60s is the "
+    "backtest-equivalent fill. The result is given at both, at last prices and at the quotes (the ask for a buy, the "
+    "bid for a sell).",
+    "Costs: Rs 20 an order, STT of 0.15% of the sell premium (from 1 Apr 2026), the exchange fee, SEBI fee, GST and "
+    "stamp duty, plus slippage of 0.5% of the premium on each fill of each leg (in the last-price result; the result "
+    "at the quotes pays the spread).",
+    "Bars are 1-minute bars named by their start: a decision is made at its bar's close, from NIFTY's last price in "
+    "that minute.",
 )
 CONDOR_RULES = (
     "Day: the last session before a NIFTY weekly expiry, only when the expiry is the next calendar day.",
@@ -94,18 +105,21 @@ CONDOR_RULES = (
     "Size: (400 - credit) x quantity = 10% of capital (5% is the research's recommendation for real money), in "
     "whole lots at or under it: about 4 lots on the paper capital of Rs 10 lakh.",
     "Exit on the expiry day: the first 1-minute NIFTY close more than P away from K closes all legs the next minute; "
-    "else all close at 15:20.",
+    "else all close at 15:20. The backtest's exits are about 60 s after those moments: t+60s is its exit, and t+0 "
+    "(15:20:00 for the close) a minute early.",
     "One trade is the four legs, entry to exit.",
 )
 WING_RULES = (
     "Day: a NIFTY weekly expiry day.",
-    "At each 5-minute close, the 12:00 bar to the 14:50 bar: K = round(NIFTY/50)*50; wing = ln(PE(K-200)/CE(K+200)), "
-    "current weekly, from last trades no more than 3 minutes old.",
-    "z = (wing - mean)/sd by the bar's hour: 11:15-12:14 -0.0089/0.5446; 12:15-13:14 +0.0098/0.5687; "
+    "At the close of the 1-minute bar starting on each 5-minute mark, the 12:00 bar to the 14:50 bar (so at 12:01:00, "
+    "12:06:00 ... 14:51:00), as in the backtest's 1-minute candles: K = round(NIFTY/50)*50; wing = "
+    "ln(PE(K-200)/CE(K+200)), current weekly, from last trades no more than 3 minutes old.",
+    "z = (wing - mean)/sd by the hour the bar starts in: 11:15-12:14 -0.0089/0.5446; 12:15-13:14 +0.0098/0.5687; "
     "13:15-14:14 +0.0194/0.5578; 14:15-15:14 -0.0056/0.4913.",
     "z >= +1.576 buys the CE K-100; z <= -1.703 buys the PE K+100; filled the next minute.",
-    "Exit 45 minutes after the fill, 15:14 at the latest. No stop. One position at a time. Rs 25,000 of premium a "
-    "trade, in whole lots at or under it.",
+    "Exit 45 minutes after the fill (the exit's t+60s look is the backtest's exit, 45 minutes after its fill), 15:14 "
+    "at the latest: a deliberate change, as the backtest capped at 15:20. No stop. One position at a time. Rs 25,000 "
+    "of premium a trade, in whole lots at or under it.",
 )
 
 
@@ -135,14 +149,17 @@ class Experiment:
 
 COMMON_PARAMS: tuple[tuple[str, Any], ...] = (
     ("underlying", UNDERLYING), ("lot", LOT), ("strike_step", STRIKE_STEP), ("fresh_sec", FRESH_SEC),
-    ("snap_after_sec", SNAP_AFTER_SEC), ("slippage", SLIPPAGE), ("brokerage_per_order", BROKERAGE_PER_ORDER))
+    ("snap_after_sec", SNAP_AFTER_SEC), ("slippage", SLIPPAGE), ("brokerage_per_order", BROKERAGE_PER_ORDER),
+    ("option_charges", (OPTION_RATES["options"].stt_sell, OPTION_RATES["options"].exchange,
+                        OPTION_RATES["options"].stamp_buy, SEBI_FEE, GST)))
 EXPERIMENTS: dict[str, Experiment] = {e.key: e for e in (
     Experiment("wing_ratio", "Expiry-day wing ratio", "NIFTY options, the expiring week",
-               "On NIFTY's expiry day, every 5 minutes from 12:05 to 14:55, it compares the put 200 points below "
+               "On NIFTY's expiry day, every 5 minutes from 12:01 to 14:51, it compares the put 200 points below "
                "the money with the call 200 points above. When the put is unusually dear against the call it buys "
                "the call 100 points in the money; when unusually cheap, the put. Held 45 minutes, to 15:14 at most.",
-               0, WING_FIRST_MIN, WING_LAST_MIN, "\n".join(WING_RULES + COMMON_RULES), "SHADOW_WING_RATIO",
-               COMMON_PARAMS + (("bars", (WING_FIRST_MIN, WING_LAST_MIN, WING_BAR_MIN)),
+               0, WING_FIRST_MIN + WING_DECIDE_MIN, WING_LAST_MIN + WING_DECIDE_MIN,
+               "\n".join(WING_RULES + COMMON_RULES), "SHADOW_WING_RATIO",
+               COMMON_PARAMS + (("bars", (WING_FIRST_MIN, WING_LAST_MIN, WING_BAR_MIN, WING_DECIDE_MIN)),
                                 ("away", (WING_AWAY, TRADE_AWAY)), ("hours", WING_HOURS), ("z", (Z_CALL, Z_PUT)),
                                 ("hold_min", HOLD_MIN), ("cap_min", CAP_MIN), ("premium", PREMIUM))),
     Experiment("eve_condor", "Expiry-eve iron condor", "NIFTY options, the next day's expiry",
@@ -272,7 +289,7 @@ def result(legs: list[dict[str, Any]], qty: int, when: str) -> dict[str, float |
                 continue
             gross[view] += side * (p_out - p_in) * qty
             buy, sell = (p_in, p_out) if side > 0 else (p_out, p_in)
-            cost[view] += charges("options", buy * qty, sell * qty)
+            cost[view] += charges("options", buy * qty, sell * qty, OPTION_RATES)
             if view == "last":
                 slip += SLIPPAGE * (p_in + p_out) * qty
     out: dict[str, float | None] = {}
@@ -288,7 +305,8 @@ def result(legs: list[dict[str, Any]], qty: int, when: str) -> dict[str, float |
 # ----- the experiments ------------------------------------------------------------------------------------------
 class ShadowRun:
     """Runs the two experiments on the live feed. ``due`` says which quotes are needed now (reading NIFTY's closes,
-    which only the event loop may touch); the app asks for them off the loop (``fetch``) and hands them to ``done``.
+    which only the event loop may touch); the app asks for them off the loop (``legs``, then the option snapshot) and
+    hands them to ``done``.
     A failure anywhere here is logged by the caller and must never reach the scanner or the registered test."""
 
     def __init__(self, book: ShadowBook, folder: Path | None) -> None:
@@ -452,18 +470,18 @@ class ShadowRun:
 
     def _wing_job(self, day: int, start: int, now: int,
                   nifty: Callable[[int], float | None]) -> tuple[Job | None, bool]:
-        warm = self._warm(day, start + (WING_FIRST_MIN + WING_BAR_MIN) * 60, now, nifty)
+        warm = self._warm(day, start + (WING_FIRST_MIN + WING_DECIDE_MIN) * 60, now, nifty)
         if warm is not None:
             return warm, False
         moved = False
         for label in range(WING_FIRST_MIN, WING_LAST_MIN + 1, WING_BAR_MIN):
-            moment = start + (label + WING_BAR_MIN) * 60
+            moment = start + (label + WING_DECIDE_MIN) * 60  # the bar's close: 12:01:00 for the 12:00 bar
             key = f"wing_ratio:{day}:{label}"
             if now < moment:
                 break
             if key in self.decided:
                 continue
-            bar = _clock(label)
+            bar = clock_text(label)
             self.decided[key] = now  # made below, or missed; a failed request takes it back
             if now >= moment + LATE_SEC:
                 reason = self.failed.pop(key, "the app was not running then")
@@ -474,7 +492,7 @@ class ShadowRun:
             spot = nifty(moment - 1)
             if spot is None:
                 self._log({"experiment": "wing_ratio", "day": day, "ts": moment, "bar": bar, "action": "skipped",
-                           "note": "no NIFTY price from the feed in the bar's last minute"})
+                           "note": f"no NIFTY price from the feed in the {bar} minute"})
                 return None, True
             k = strike_of(spot)
             wanted = (("PE", k - WING_AWAY), ("CE", k + WING_AWAY), ("CE", k - TRADE_AWAY), ("PE", k + TRADE_AWAY))
@@ -520,7 +538,7 @@ class ShadowRun:
         decision: dict[str, Any] = {"ts": job.at, "bar": "15:19", "nifty": spot, "k": k}
         if got.expiry is None or ist_day(got.expiry) != day + 1:
             self._skip("eve_condor", day, decision,
-                       f"the current weekly expires {_day_text(got.expiry)}, not the next calendar day", "skipped", now)
+                       f"the current weekly expires {day_text(got.expiry)}, not the next calendar day", "skipped", now)
             return
         ce, pe = _quote(got, "CE", k), _quote(got, "PE", k)
         decision.update(ce_k=snap(got.at, ce), pe_k=snap(got.at, pe))
@@ -552,11 +570,11 @@ class ShadowRun:
         self.decided[job.ref] = now
         k, spot = float(job.info["k"]), float(job.info["nifty"])
         pe, ce = _quote(got, "PE", k - WING_AWAY), _quote(got, "CE", k + WING_AWAY)
-        row: dict[str, Any] = {"experiment": "wing_ratio", "day": day, "ts": job.at, "bar": _clock(label),
+        row: dict[str, Any] = {"experiment": "wing_ratio", "day": day, "ts": job.at, "bar": clock_text(label),
                                "nifty": spot, "k": k, "pe": pe.ltp if pe else None, "pe_ltt": pe.ltt if pe else None,
                                "ce": ce.ltp if ce else None, "ce_ltt": ce.ltt if ce else None}
         if got.expiry is None or ist_day(got.expiry) != day:
-            self._log({**row, "action": "skipped", "note": f"the current weekly expires {_day_text(got.expiry)}"})
+            self._log({**row, "action": "skipped", "note": f"the current weekly expires {day_text(got.expiry)}"})
             return
         if pe is None or ce is None or not (fresh(pe, job.at) and fresh(ce, job.at)):
             self._log({**row, "action": "skipped", "note": "a wing's last trade is missing or more than 3 minutes old"})
@@ -581,7 +599,7 @@ class ShadowRun:
         exact = PREMIUM / (leg["in"]["t0"]["last"] * LOT)
         exit_at = min(got.at + HOLD_MIN * 60, day_start_utc(day) + CAP_MIN * 60)
         reason = "45 minutes after the fill" if exit_at == got.at + HOLD_MIN * 60 else "15:14, the latest exit"
-        decision = {"ts": job.at, "bar": _clock(label), "nifty": spot, "k": k, "wing": row["wing"], "z": row["z"],
+        decision = {"ts": job.at, "bar": clock_text(label), "nifty": spot, "k": k, "wing": row["wing"], "z": row["z"],
                     "pe": pe.ltp, "ce": ce.ltp, "signal": signal}
         self._open("wing_ratio", job, got, decision, [leg], exact, day, exit_at, reason)
         self._log({**row, "action": "bought", "contract": leg["label"]})
@@ -633,7 +651,7 @@ class ShadowRun:
             row["pnl"] = {when: result(pos["legs"], int(pos["qty"]), when) for when in ("t0", "t60")}
         self.book.add(row)
         self._log({"experiment": pos["experiment"], "day": ist_day(now), "ts": now, "action": row["status"],
-                   "net_last": _net(row, "net_last")})
+                   "net_last": net(row, "net_last"), "net_last_t60": net(row, "net_last", "t60")})
 
     def _skip(self, experiment: str, day: int, decision: dict[str, Any], note: str, status: str, now: int) -> None:
         self.decided[f"{experiment}:{day}"] = now
@@ -650,9 +668,7 @@ class ShadowRun:
             start, end, expiry = next_window(exp, now)
             mine = [r for r in self.book.records if r.get("experiment") == key]
             current = [r for r in mine if r.get("rules_fingerprint") == exp.fingerprint()]
-            closed = [r for r in current if r.get("status") == "closed" and _net(r, "net_last") is not None]
-            nets = [float(_net(r, "net_last") or 0.0) for r in closed]
-            at_quotes = [q for r in closed if (q := _net(r, "net_quotes")) is not None]
+            closed = [r for r in current if r.get("status") == "closed"]
             checks = [c for c in self.checks if c.get("experiment") == key]
             out.append({"key": key, "code": exp.code, "name": exp.name, "instrument": exp.instrument,
                         "plain": exp.plain, "rules": exp.rules.split("\n") if exp.rules else [],
@@ -662,10 +678,7 @@ class ShadowRun:
                         "open": [position_view(p) for p in self.positions if p["experiment"] == key],
                         "last_check": check_view(checks[-1]) if checks else None,
                         "recent": [trade_view(r) for r in reversed(current[-5:])],
-                        "n": len(closed), "wins": sum(1 for x in nets if x > 0),
-                        "mean_net": round(sum(nets) / len(nets), 2) if nets else None,
-                        "total_net": round(sum(nets), 2),
-                        "mean_net_quotes": round(sum(at_quotes) / len(at_quotes), 2) if at_quotes else None,
+                        **tally(closed, "t0"), "t60": tally(closed, "t60"),
                         "skipped": sum(1 for r in current if r.get("status") == "skipped"),
                         "missed": sum(1 for r in current if r.get("status") == "missed"),
                         "older_rules": len(mine) - len(current),
@@ -673,47 +686,12 @@ class ShadowRun:
         return {"experiments": out, "capital": PAPER_CAPITAL,
                 "note": "Shadow bucket: paper experiments kept apart from the registered test and never counted with "
                         "it. Rupees after costs at last prices (and at the bid and ask): the condor on a paper "
-                        "capital of Rs 10 lakh, the wing ratio Rs 25,000 of premium a trade."}
+                        "capital of Rs 10 lakh, the wing ratio Rs 25,000 of premium a trade. Each result is given at "
+                        "the backtest-equivalent fill (t+60s: the backtest fills at the close of the next 1-minute "
+                        "candle) and at the faster fill (t+0, the quote at the decision or exit)."}
 
 
-# ----- views and small helpers ----------------------------------------------------------------------------------
-def position_view(pos: dict[str, Any]) -> dict[str, Any]:
-    d, legs = pos["decision"], pos["legs"]
-    names = ", ".join(f"{'sell' if leg['side'] < 0 else 'buy'} {leg['strike']:.0f} {leg['kind']} at "
-                      f"{leg['in']['t0']['last']:,.2f}" for leg in legs)
-    if pos["experiment"] == "eve_condor":
-        k, p = float(d["k"]), float(d["p"])
-        exit_text = (pos.get("exit_reason") or "") if pos.get("exit_at") else (
-            f"on the expiry day it closes the minute after NIFTY closes outside {k - p:,.2f} to {k + p:,.2f}, "
-            "else at 15:20")
-        text = f"{pos['lots']} lots: {names}. Credit {d['credit']:,.2f}; K {k:,.0f}, P {p:,.2f}; {exit_text}."
-    else:
-        text = (f"{pos['lots']} lots: {names} (z {d['z']:+.2f} at the {d['bar']} bar). Exit at "
-                f"{hhmm(pos.get('exit_at'))}, {pos.get('exit_reason') or ''}.")
-    return {"id": pos["id"], "state": pos["state"], "since": day_hhmm(int(pos["in_at"])), "lots": pos["lots"],
-            "text": text, "gaps": len(pos.get("gaps", []))}
-
-
-def check_view(c: dict[str, Any]) -> dict[str, Any]:
-    words = {"none": "no signal", "held": "a signal, but a position is open", "bought": "bought",
-             "entered": "entered", "skipped": "skipped", "missed": "missed", "closed": "closed"}
-    detail = str(c.get("note") or "")
-    if c.get("z") is not None:
-        detail = f"z {c['z']:+.2f}" + (f"; {detail}" if detail else "")
-    return {"when": day_hhmm(int(c.get("ts") or 0)), "bar": c.get("bar") or "",
-            "action": words.get(str(c.get("action")), str(c.get("action"))), "detail": detail}
-
-
-def trade_view(r: dict[str, Any]) -> dict[str, Any]:
-    pnl = (r.get("pnl") or {}).get("t0") or {}
-    legs = r.get("legs") or []
-    what = ", ".join(f"{'sell' if leg['side'] < 0 else 'buy'} {leg['strike']:.0f} {leg['kind']}" for leg in legs)
-    return {"day": day_hhmm(day_start_utc(int(r.get("day") or 0)))[:6], "status": r.get("status"),
-            "what": f"{r.get('lots')} lots: {what}" if legs else "",
-            "exit": r.get("exit_reason") or "", "note": r.get("note") or "; ".join(r.get("notes") or []),
-            "net_last": pnl.get("net_last"), "net_quotes": pnl.get("net_quotes")}
-
-
+# ----- small helpers --------------------------------------------------------------------------------------------------
 def strike_of(spot: float) -> float:
     """K = round(NIFTY / 50) * 50, as the research wrote it (Python rounds a half to the even side)."""
     return float(round(spot / STRIKE_STEP) * STRIKE_STEP)
@@ -724,25 +702,7 @@ def hour_of(label: int) -> tuple[float, float]:
     for start, mean, sd in reversed(WING_HOURS):
         if label >= start:
             return mean, sd
-    raise ValueError(f"no wing hour for the {_clock(label)} bar")
-
-
-def hhmm(ts: int | None) -> str:
-    if ts is None:
-        return "--:--"
-    return _clock(ist_seconds_of_day(int(ts)) // 60)
-
-
-def day_hhmm(ts: int) -> str:
-    return (date(1970, 1, 1) + timedelta(days=ist_day(ts))).strftime("%d %b ") + hhmm(ts)
-
-
-def _clock(minute: int) -> str:
-    return f"{minute // 60:02d}:{minute % 60:02d}"
-
-
-def _day_text(expiry: int | None) -> str:
-    return "unknown" if expiry is None else day_hhmm(expiry)[:6]
+    raise ValueError(f"no wing hour for the {clock_text(label)} bar")
 
 
 def _word(side: str) -> str:
@@ -767,11 +727,6 @@ def _gap(pos: dict[str, Any], minute: int) -> None:
         gaps[-1][1] = hhmm(minute * 60)
     else:
         gaps.append([hhmm(minute * 60), hhmm(minute * 60)])
-
-
-def _net(r: dict[str, Any], key: str) -> float | None:
-    value = ((r.get("pnl") or {}).get("t0") or {}).get(key)
-    return float(value) if value is not None else None
 
 
 def _lines(path: Path) -> Iterable[dict[str, Any]]:

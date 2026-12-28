@@ -530,15 +530,21 @@ def size_text(size: int) -> str:
 
 
 def shadow_tally_text(e: dict[str, Any]) -> str:
-    """An experiment's own tally in a line: trades, wins, the mean in rupees at last prices and at the quotes."""
+    """An experiment's own tally: trades, wins, the mean in rupees at last prices and at the quotes, at the
+    backtest-equivalent fill (t+60s, where the research's backtest fills) and then at the faster fill (t+0)."""
     if not e.get("n"):
         text = "No paper trades yet."
     else:
-        quotes = f", {inr(e['mean_net_quotes'])} at the bid and ask" if e.get("mean_net_quotes") is not None else ""
-        text = (f"{e['n']} paper trades, {e['wins']} won; mean {inr(e['mean_net'])} after costs at last prices"
-                f"{quotes}; total {inr(e['total_net'])}.")
+        text = " ".join(look_text(t) for t in (e.get("t60") or {}, e) if t.get("n"))
     apart = [f"{e[k]} {word}" for k, word in (("skipped", "skipped"), ("missed", "missed")) if e.get(k)]
     return text + (f" Days without a trade: {', '.join(apart)}." if apart else "")
+
+
+def look_text(t: dict[str, Any]) -> str:
+    quotes = f", {inr(t['mean_net_quotes'])} at the bid and ask" if t.get("mean_net_quotes") is not None else ""
+    trades = f"{t['n']} paper trade{'' if t['n'] == 1 else 's'}"
+    return (f"At {t.get('label') or 'the faster fill (t+0)'}: {trades}, {t['wins']} won; mean {inr(t['mean_net'])} "
+            f"after costs at last prices{quotes}; total {inr(t['total_net'])}.")
 
 
 def inr(value: float | None) -> str:

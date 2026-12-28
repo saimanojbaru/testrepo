@@ -21,6 +21,11 @@ order (for cash, 0.03% when that is lower). The spread is paid once per round tr
 half coming out. Options are priced contract by contract in ``obscan.options``; this module covers
 cash and futures, whose costs are a fixed share of the position.
 
+From 1 April 2026 (Finance Act 2026; NSE circular FATAX73524) STT on a futures sale is 0.05% and on an
+option sale 0.15% of the premium; cash is unchanged. ``RATES_FROM_APR_2026`` has them. So far only the
+shadow bucket prices with them: moving the zone alerts, the option overlay, the journal and the news
+tracker changes the zone side's costs, which is the owner's decision (README, 0.21.1).
+
 Futures pay one more tick per fill (``slippage_bps``). The plan is judged on the stock's price, and a
 future does not fill at exactly the level the stock touched: the assumption is that the future moves
 with the stock for the minutes a trade lasts (the basis holds), less a tick each way. Nothing else
@@ -30,6 +35,7 @@ more than these numbers say, for every instrument.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -62,13 +68,15 @@ RATES = {
     "futures": Rates(0.0002, 0.0000173, 0.00002),
     "options": Rates(0.001, 0.0003503, 0.00003),
 }
+RATES_FROM_APR_2026 = {**RATES, "futures": Rates(0.0005, 0.0000173, 0.00002),
+                       "options": Rates(0.0015, 0.0003503, 0.00003)}
 
 
-def charges(instrument: str, buy_value: float, sell_value: float) -> float:
-    """Rupees of statutory charges and brokerage for one buy order and one sell order.
+def charges(instrument: str, buy_value: float, sell_value: float, table: Mapping[str, Rates] = RATES) -> float:
+    """Rupees of statutory charges and brokerage for one buy order and one sell order, at ``table``'s rates.
 
     For options the values are premium turnover (premium x quantity)."""
-    rates = RATES[instrument]
+    rates = table[instrument]
     if instrument == "cash":
         brokerage = (min(BROKERAGE_PER_ORDER, CASH_BROKERAGE_PCT * buy_value)
                      + min(BROKERAGE_PER_ORDER, CASH_BROKERAGE_PCT * sell_value))

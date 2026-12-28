@@ -65,8 +65,8 @@ If the broker does not price a contract in a snapshot, that contract has no row 
 
 ## The shadow bucket's fills come from the same quotes
 
-The shadow bucket needs quotes at set moments: the condor's 15:20 decision, the wing ratio's 5-minute closes on expiry
-day, each fill's second look a minute later, and each exit. At each of those moments, its legs are added to that
+The shadow bucket needs quotes at set moments: the condor's 15:20 decision, the wing ratio's decisions on expiry day
+(12:01:00, 12:06:00 ... 14:51:00, from 0.21.1), each fill's second look a minute later, and each exit. At each of those moments, its legs are added to that
 moment's snapshot. One request serves both, so the rows written are the exact quotes its paper fills used. Legs
 outside the 13 strikes, such as the condor's wings 500 points away, are recorded only at those moments. Such a
 snapshot can fall within the same 5 seconds as the regular one.

@@ -117,21 +117,28 @@ function shadowOpenHtml(o) {
     <span>${esc(o.text)}</span></div>`;
 }
 
+// t+60s, about the next minute's close, is where the research's backtest fills: its result is the one to set against
+// the backtest. t+0, the quote at the decision itself, is a faster fill.
 function shadowTradeHtml(r) {
   const money = r.status === "closed"
-    ? `<b class="${tone(r.net_last)}">${rupee(r.net_last)}</b> <small>after costs at last prices, ${
-      rupee(r.net_quotes)} at the bid and ask</small>`
+    ? `<b class="${tone(r.net_last_t60)}">${rupee(r.net_last_t60)}</b> <small>at the backtest-equivalent fill (t+60s), ${
+      rupee(r.net_quotes_t60)} at the bid and ask · ${rupee(r.net_last)} at the faster fill (t+0), ${
+      rupee(r.net_quotes)} at the bid and ask · after costs</small>`
     : `<small>${esc(r.status)}</small>`;
   const what = [r.what, r.exit, r.note].filter(Boolean).map((t) => `<small>${esc(t)}</small>`).join("");
   return `<li><small>${esc(r.day)}</small> ${money}${what}</li>`;
 }
 
+function lookHtml(t) {
+  const quotes = t.mean_net_quotes == null ? "" : `, ${rupee(t.mean_net_quotes)} at the bid and ask`;
+  return `<small>At ${esc(t.label)}: ${t.n} paper trade${t.n === 1 ? "" : "s"}, ${t.wins} won · mean <b class="${
+    tone(t.mean_net)}">${rupee(t.mean_net)}</b> after costs at last prices${quotes} · total ${rupee(t.total_net)}</small>`;
+}
+
 function shadowTally(e) {
-  if (e.pending) return esc(e.note);
-  if (!e.n) return "No paper trades yet.";
-  const quotes = e.mean_net_quotes == null ? "" : `, ${rupee(e.mean_net_quotes)} at the bid and ask`;
-  return `${e.n} paper trade${e.n === 1 ? "" : "s"}, ${e.wins} won · mean <b class="${tone(e.mean_net)}">${
-    rupee(e.mean_net)}</b> after costs at last prices${quotes} · total ${rupee(e.total_net)}`;
+  if (e.pending) return `<small>${esc(e.note)}</small>`;
+  if (!e.n) return "<small>No paper trades yet.</small>";
+  return [e.t60, e].filter((t) => t?.n).map(lookHtml).join("");  // the backtest-equivalent fill first, then t+0
 }
 
 function shadowHtml(s) {
@@ -155,7 +162,7 @@ function shadowHtml(s) {
         ? " · open now" : ""}</small></div>
       ${(e.open || []).map(shadowOpenHtml).join("")}
       ${check}
-      <small>${shadowTally(e)}</small>
+      ${shadowTally(e)}
       ${apart ? `<small>Days without a trade: ${esc(apart)}</small>` : ""}
       ${recent}${rules}
     </div>`;

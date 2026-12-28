@@ -15,7 +15,7 @@ import pytest
 from obscan import options, shadow
 from obscan.calendar import nifty_expiry, session_before
 from obscan.controller import Controller
-from obscan.costs import charges
+from obscan.costs import RATES, RATES_FROM_APR_2026, charges
 from obscan.drivers import PriceBook
 from obscan.feeds.base import Tick
 from obscan.options import Contract, OptionDesk, Quote, trade_time
@@ -35,7 +35,7 @@ from obscan.shadow import (
     result,
     strike_of,
 )
-from obscan.strategydesk import TRADES_FILE, Context, StrategyDesk, sample_message, strategies_text
+from obscan.strategydesk import TRADES_FILE, Context, StrategyDesk, sample_message, shadow_tally_text, strategies_text
 from obscan.timeutil import day_start_utc
 
 
@@ -141,11 +141,11 @@ def test_each_experiment_has_its_next_window_and_the_condor_sits_out_a_monday_ex
     assert next_window(condor, at(13, 30, MON)) == (at(15, 20, MON), at(15, 21, MON), TUE)  # today: the expiry's eve
     assert next_window(condor, at(15, 20, MON, 30))[0] == at(15, 20, MON)  # still open through 15:20
     assert next_window(condor, at(15, 21, MON))[:2] == (at(15, 20, EVE), at(15, 21, EVE))
-    assert next_window(wing, at(13, 30, MON)) == (at(12, 0, TUE), at(14, 51, TUE), TUE)
-    assert next_window(wing, at(14, 51, TUE))[2] == EXP
+    assert next_window(wing, at(13, 30, MON)) == (at(12, 1, TUE), at(14, 52, TUE), TUE)  # 12:01:00 to 14:51:00
+    assert next_window(wing, at(14, 51, TUE))[2] == TUE and next_window(wing, at(14, 52, TUE))[2] == EXP
     # Monday 25 Jan 2027's expiry: its eve is Friday 22 Jan, not the calendar day before, so the next is 1 Feb's
     assert next_window(condor, at(10, 0, day_of(2027, 1, 20)))[0] == at(15, 20, day_of(2027, 2, 1))
-    assert next_window(wing, at(10, 0, day_of(2027, 1, 20)))[0] == at(12, 0, day_of(2027, 1, 25))
+    assert next_window(wing, at(10, 0, day_of(2027, 1, 20)))[0] == at(12, 1, day_of(2027, 1, 25))
 
 
 def test_both_experiments_carry_the_research_rules_and_a_print_that_moves_with_any_number() -> None:
@@ -156,6 +156,13 @@ def test_both_experiments_carry_the_research_rules_and_a_print_that_moves_with_a
     for text in ("1.576", "-1.703", "-0.0089/0.5446", "+0.0194/0.5578", "Rs 25,000", "15:14"):
         assert text in wing.rules, text
     assert "0.5% of the premium" in condor.rules and "0.5% of the premium" in wing.rules
+    assert "12:01:00, 12:06:00 ... 14:51:00" in wing.rules and "the hour the bar starts in" in wing.rules
+    assert "a deliberate change, as the backtest capped at 15:20" in wing.rules
+    assert "t+60s is its exit, and t+0 (15:20:00 for the close) a minute early" in condor.rules
+    for exp in (condor, wing):
+        assert "0.15% of the sell premium (from 1 Apr 2026)" in exp.rules
+        assert "t+60s is the backtest-equivalent fill" in exp.rules and "a faster fill" in exp.rules
+        assert dict(exp.params)["option_charges"][0] == 0.0015  # the STT is in the print
     assert condor.fingerprint() != wing.fingerprint()
     nudged = replace(wing, params=tuple((k, (1.6, -1.703) if k == "z" else v) for k, v in wing.params))
     assert nudged.fingerprint() != wing.fingerprint()  # a threshold alone changes the print
@@ -200,19 +207,36 @@ def test_the_result_is_at_last_prices_less_costs_and_slippage_and_at_the_bid_and
                 "out": {"t0": {"last": 130.0, "bid": 129.5, "ask": 130.5}}}
     r = result([long_leg], 195, "t0")
     assert r["gross_last"] == 3900.0 and r["slippage"] == pytest.approx(0.005 * 240 * 195)
-    assert r["charges_last"] == pytest.approx(round(charges("options", 110 * 195, 130 * 195), 2))
-    assert r["net_last"] == pytest.approx(3900 - charges("options", 110 * 195, 130 * 195) - 234, abs=0.01)
+    assert r["charges_last"] == pytest.approx(round(fees(110 * 195, 130 * 195), 2))
+    assert r["net_last"] == pytest.approx(3900 - fees(110 * 195, 130 * 195) - 234, abs=0.01)
     assert r["gross_quotes"] == pytest.approx((129.5 - 110.5) * 195)  # bought at the ask, sold at the bid
-    assert r["net_quotes"] == pytest.approx((129.5 - 110.5) * 195 - charges("options", 110.5 * 195, 129.5 * 195),
-                                            abs=0.01)
+    assert r["net_quotes"] == pytest.approx((129.5 - 110.5) * 195 - fees(110.5 * 195, 129.5 * 195), abs=0.01)
     short_leg = {"side": -1, "in": {"t0": {"last": 25.0, "bid": 24.8, "ask": 25.2}},
                  "out": {"t0": {"last": 40.0, "bid": 39.8, "ask": 40.2}}}
     s = result([short_leg], 260, "t0")
     assert s["gross_last"] == -3900.0 and s["gross_quotes"] == pytest.approx(-(40.2 - 24.8) * 260)
-    assert s["charges_last"] == pytest.approx(round(charges("options", 40 * 260, 25 * 260), 2))  # bought back at 40
+    assert s["charges_last"] == pytest.approx(round(fees(40 * 260, 25 * 260), 2))  # bought back at 40
     missing = result([{**long_leg, "out": {}}], 195, "t0")
     assert missing["net_last"] is None and missing["net_quotes"] is None and missing["slippage"] is None
     assert result([], 65, "t0")["net_last"] is None
+
+
+def fees(buy: float, sell: float) -> float:
+    """The shadow bucket's charges for one buy and one sell of option premium: STT at 0.15% of the sell premium."""
+    return charges("options", buy, sell, RATES_FROM_APR_2026)
+
+
+def test_the_shadow_pays_the_option_stt_in_force_since_april_2026_and_the_zone_side_keeps_its_rates() -> None:
+    """The research's check: 0.15% of the sell premium from 1 Apr 2026 (it was 0.1%). Only the shadow bucket moves:
+    the zone alerts' option overlay, the journal and the registered tests keep their rates until the owner decides."""
+    buy, sell = 110 * 195, 130 * 195
+    assert fees(buy, sell) - charges("options", buy, sell) == pytest.approx(0.0005 * sell)
+    assert result([{"side": 1, "in": {"t0": {"last": 110.0}}, "out": {"t0": {"last": 130.0}}}], 195,
+                  "t0")["charges_last"] == pytest.approx(round(fees(buy, sell), 2))
+    assert RATES["options"].stt_sell == 0.001 and RATES["futures"].stt_sell == 0.0002  # the zone side, unchanged
+    assert options.charges(110.0, 130.0, 3, 65) == pytest.approx(charges("options", buy, sell))  # the overlay too
+    assert RATES_FROM_APR_2026["options"].stt_sell == 0.0015 and RATES_FROM_APR_2026["futures"].stt_sell == 0.0005
+    assert RATES_FROM_APR_2026["cash"] == RATES["cash"]
 
 
 # ----- SHADOW_EVE_CONDOR ---------------------------------------------------------------------------------------------
@@ -246,7 +270,7 @@ def test_the_condor_enters_at_1520_and_closes_the_minute_after_nifty_leaves_the_
     assert pnl["gross_last"] == pytest.approx(-3900 + 5460 - 390 - 754)
     assert pnl["slippage"] == pytest.approx(0.005 * (65 + 23 + 2.5 + 3.1) * 260)
     legs = [(25.0, 40.0, -1), (22.0, 1.0, -1), (2.0, 0.5, 1), (3.0, 0.1, 1)]
-    cost = sum(charges("options", (b if s < 0 else a) * 260, (a if s < 0 else b) * 260) for a, b, s in legs)
+    cost = sum(fees((b if s < 0 else a) * 260, (a if s < 0 else b) * 260) for a, b, s in legs)
     assert pnl["net_last"] == pytest.approx(416 - cost - pnl["slippage"], abs=0.05)
     assert pnl["net_quotes"] is not None and pnl["net_quotes"] < pnl["gross_last"]
     assert row["pnl"]["t60"]["gross_last"] == pnl["gross_last"]  # the same made-up quotes a minute later
@@ -256,6 +280,11 @@ def test_the_condor_enters_at_1520_and_closes_the_minute_after_nifty_leaves_the_
     tally = run.view(at(11, 0, EXP))["experiments"][1]
     assert (tally["n"], tally["wins"], tally["mean_net"]) == (1, int(pnl["net_last"] > 0), pnl["net_last"])
     assert tally["recent"][0]["net_last"] == pnl["net_last"] and tally["open"] == []
+    later = row["pnl"]["t60"]["net_last"]  # the backtest-equivalent fill: a minute after each moment
+    assert (tally["t60"]["n"], tally["t60"]["mean_net"], tally["recent"][0]["net_last_t60"]) == (1, later, later)
+    assert tally["t60"]["label"] == "the backtest-equivalent fill (t+60s)" and tally["label"] == "the faster fill (t+0)"
+    text = shadow_tally_text(tally)
+    assert text.startswith("At the backtest-equivalent fill (t+60s): 1 paper trade, ") and "At the faster fill" in text
 
 
 def test_the_condor_closes_at_1520_when_nifty_stays_inside_and_notes_the_minutes_it_did_not_see() -> None:
@@ -350,48 +379,67 @@ def test_a_condor_whose_expiry_day_passed_unseen_is_kept_as_missed() -> None:
 
 
 # ----- SHADOW_WING_RATIO ---------------------------------------------------------------------------------------------
-def test_the_wing_ratio_checks_each_5_minute_close_and_buys_the_call_on_a_dear_put(tmp_path) -> None:
+def test_the_wing_ratio_decides_at_each_5_minute_marks_1_minute_close_and_buys_the_call_on_a_dear_put(tmp_path) -> None:
     desk = Desk(EXP)
     run = ShadowRun(ShadowBook(tmp_path), tmp_path)
     wing_book(desk, 20.0, 20.0)
     nifty = closes(26030.0)
-    drive(run, desk, at(11, 45, EXP), at(12, 6, EXP), nifty)
+    drive(run, desk, at(11, 45, EXP), at(12, 2, EXP), nifty)
     assert desk.asked[0] == ["NIFTY 25850 PE", "NIFTY 26250 CE", "NIFTY 25950 CE", "NIFTY 26150 PE"]
     first = run.checks[-1]
-    assert (first["bar"], first["k"], first["action"], first["ts"]) == ("12:00", 26050.0, "none", at(12, 5, EXP))
+    assert (first["bar"], first["k"], first["action"], first["ts"]) == ("12:00", 26050.0, "none", at(12, 1, EXP))
     assert first["z"] == pytest.approx((0.0 + 0.0089) / 0.5446, abs=1e-3)
-    wing_book(desk, 30.0, 12.0)  # ln(2.5) = 0.916: z = 1.70 at the 12:05 bar
-    drive(run, desk, at(12, 7, EXP), at(12, 11, EXP), nifty)
+    wing_book(desk, 30.0, 12.0)  # ln(2.5) = 0.916: z = 1.70 at the 12:05 bar, decided at 12:06:00
+    drive(run, desk, at(12, 3, EXP), at(12, 8, EXP), nifty)
     (pos,) = run.positions
     assert pos["decision"]["signal"] == "CE" and pos["decision"]["z"] == pytest.approx(1.699, abs=1e-3)
+    assert pos["decision"]["bar"] == "12:05" and pos["decided_at"] == pos["in_at"] == at(12, 6, EXP)
     assert pos["legs"][0]["label"] == "NIFTY 25950 CE" and pos["lots"] == 3 == math.floor(25_000 / (110 * 65))
-    assert pos["exit_at"] == at(12, 55, EXP) and pos["exit_reason"] == "45 minutes after the fill"
-    drive(run, desk, at(12, 12, EXP), at(12, 16, EXP), nifty)
-    assert run.checks[-1]["action"] == "held"  # one position at a time
+    assert pos["legs"][0]["in"]["t60"]["ts"] == at(12, 7, EXP)  # the backtest's fill: the next minute's close
+    assert pos["exit_at"] == at(12, 51, EXP) and pos["exit_reason"] == "45 minutes after the fill"
+    drive(run, desk, at(12, 9, EXP), at(12, 12, EXP), nifty)
+    assert run.checks[-1]["action"] == "held"  # one position at a time (the 12:10 bar, at 12:11:00)
     wing_book(desk, 20.0, 20.0)
     desk.book[("CE", 25950.0)] = (130.0, 129.5, 130.5)
-    drive(run, desk, at(12, 17, EXP), at(12, 57, EXP), nifty)
+    drive(run, desk, at(12, 13, EXP), at(12, 53, EXP), nifty)
     (row,) = run.book.records
-    assert row["status"] == "closed" and row["out_at"] == at(12, 55, EXP) and run.positions == []
+    assert row["status"] == "closed" and row["out_at"] == at(12, 51, EXP) and run.positions == []
+    assert row["legs"][0]["out"]["t60"]["ts"] == at(12, 52, EXP)  # the backtest's exit: 45 minutes after its fill
     assert row["pnl"]["t0"]["gross_last"] == pytest.approx(20 * 195)
     assert row["pnl"]["t0"]["gross_quotes"] == pytest.approx((129.5 - 110.5) * 195)
     view = run.view(at(13, 0, EXP))["experiments"][0]
     assert view["key"] == "wing_ratio" and view["n"] == 1 and view["wins"] == 1 and view["live"]
+    assert view["t60"]["n"] == 1 and view["window"] == "05 Jan 12:01-14:51"
     assert view["last_check"]["action"] == "closed"
-    logged = [json.loads(line).get("bar") for line in (tmp_path / LOG_FILE).read_text().splitlines()]
-    assert [b for b in logged if b][:4] == ["12:00", "12:05", "12:10", "12:15"]
+    logged = [json.loads(line) for line in (tmp_path / LOG_FILE).read_text().splitlines()]
+    assert [(c["bar"], c["ts"]) for c in logged if c.get("bar")][:4] == [
+        ("12:00", at(12, 1, EXP)), ("12:05", at(12, 6, EXP)), ("12:10", at(12, 11, EXP)), ("12:15", at(12, 16, EXP))]
+
+
+def test_the_wing_reads_niftys_close_in_its_own_bar_and_takes_its_hour_from_the_bars_start() -> None:
+    """The backtest decides on the close of the 1-minute candle starting on each 5-minute mark (12:01:00 for the 12:00
+    bar), with the hour's mean and sd picked by that bar's start."""
+    for hh, mm, hour in ((12, 10, (-0.0089, 0.5446)), (12, 15, (0.0098, 0.5687)), (14, 10, (0.0194, 0.5578))):
+        desk = Desk(EXP)
+        wing_book(desk, 20.0, 20.0)
+        run = ShadowRun(ShadowBook(None), None)
+        own = at(hh, mm, EXP) // 60  # NIFTY 26,030 (K 26,050, which is quoted) only in the bar's own minute
+        drive(run, desk, at(hh, mm, EXP), at(hh, mm + 2, EXP), closes(26230.0, **{f"m{own}": 26030.0}))
+        check = run.checks[-1]
+        assert (check["bar"], check["ts"], check["k"]) == (f"{hh:02d}:{mm:02d}", at(hh, mm + 1, EXP), 26050.0)
+        assert check["action"] == "none" and (check["mean"], check["sd"]) == hour
 
 
 def test_the_wing_ratio_buys_the_put_on_a_cheap_put_and_exits_by_1514() -> None:
     desk = Desk(EXP)
     run = ShadowRun(ShadowBook(None), None)
     wing_book(desk, 10.0, 30.0)  # ln(1/3) = -1.10: z = -2.22 in the 14:15 hour
-    drive(run, desk, at(14, 54, EXP), at(14, 56, EXP), closes(26030.0))
+    drive(run, desk, at(14, 50, EXP), at(14, 52, EXP), closes(26030.0))
     (pos,) = run.positions
-    assert pos["decision"]["bar"] == "14:50" and pos["decision"]["signal"] == "PE"
+    assert pos["decision"]["bar"] == "14:50" and pos["decision"]["signal"] == "PE" and pos["in_at"] == at(14, 51, EXP)
     assert pos["legs"][0]["label"] == "NIFTY 26150 PE" and pos["exit_at"] == at(15, 14, EXP)
     assert pos["exit_reason"] == "15:14, the latest exit"
-    assert len([c for c in run.checks if c["action"] == "missed"]) == 34  # the app started at 14:54
+    assert len([c for c in run.checks if c["action"] == "missed"]) == 34  # the app started at 14:50
     stale = Desk(EXP)
     wing_book(stale, 30.0, 12.0)
     stale.age = 200
@@ -421,9 +469,10 @@ def test_a_pending_experiment_cannot_trade_and_one_with_rules_keeps_its_own_file
     view = ShadowRun(again, None).view(at(13, 30, MON))
     by = {e["key"]: e for e in view["experiments"]}
     assert by["eve_condor"]["skipped"] == 1 and by["eve_condor"]["n"] == 0 and by["eve_condor"]["recent"]
-    assert by["wing_ratio"]["window"] == "29 Dec 12:00-14:50" and by["eve_condor"]["window"] == "28 Dec 15:20"
+    assert by["wing_ratio"]["window"] == "29 Dec 12:01-14:51" and by["eve_condor"]["window"] == "28 Dec 15:20"
     assert all(not e["pending"] and e["rules"] and e["note"] == "" for e in by.values())
     assert "never counted" in view["note"] and "Rs 10 lakh" in view["note"]
+    assert "backtest-equivalent fill (t+60s" in view["note"] and "faster fill (t+0" in view["note"]
 
 
 def test_the_two_records_never_mix(tmp_path) -> None:
@@ -451,7 +500,8 @@ def test_telegram_shows_each_experiments_tally_and_open_position() -> None:
     text = strategies_text({**sample_message(now, ctx), "enabled": True, "shadow": run.view(now)})
     assert "Expiry-eve iron condor (SHADOW_EVE_CONDOR)" in text and "No paper trades yet." in text
     assert "Open since 04 Jan 15:20: 4 lots: sell 26100 CE at 25.00" in text
-    assert "Expiry-day wing ratio (SHADOW_WING_RATIO): next 05 Jan 12:00-14:50" in text
+    assert "Expiry-day wing ratio (SHADOW_WING_RATIO): next 05 Jan 12:01-14:51" in text
+    assert "buy 25500 PE at 3.00 (t+0). Credit 42.00" in text  # the fill prices are t+0's
     assert "Rules pending" not in text
 
 
@@ -511,19 +561,22 @@ def test_late_looks_and_odd_quotes_are_noted_not_guessed() -> None:
     wing_book(desk, 30.0, 12.0)
     desk.fail = True
     run = ShadowRun(ShadowBook(None), None)
-    drive(run, desk, at(12, 5, EXP), at(12, 5, EXP, 4), closes(26030.0), step=1)
+    drive(run, desk, at(12, 1, EXP), at(12, 1, EXP, 4), closes(26030.0), step=1)
     assert run.positions == [] and f"wing_ratio:{EXP}:720" not in run.decided  # asked again within its bar
     desk.fail = False
-    drive(run, desk, at(12, 5, EXP, 6), at(12, 5, EXP, 6), closes(26030.0))
+    drive(run, desk, at(12, 1, EXP, 6), at(12, 1, EXP, 6), closes(26030.0))
     (pos,) = run.positions
-    assert pos["in_at"] == at(12, 5, EXP, 6) and not run.failed
-    drive(run, desk, at(12, 7, EXP), at(12, 7, EXP), closes(26030.0))  # back after the second look's window
+    assert pos["in_at"] == at(12, 1, EXP, 6) and not run.failed
+    drive(run, desk, at(12, 3, EXP), at(12, 3, EXP), closes(26030.0))  # back after the second look's window
     assert pos["state"] == "open" and pos["notes"] == [
         "no second look a minute after the fill: the app was not running then"]
-    wing = run.view(at(12, 8, EXP))["experiments"][0]
-    assert "(z +1.70 at the 12:00 bar). Exit at 12:50" in wing["open"][0]["text"]
+    wing = run.view(at(12, 4, EXP))["experiments"][0]
+    assert "(t+0) (z +1.70 at the 12:00 bar). Exit at 12:46" in wing["open"][0]["text"]
     assert wing["last_check"]["detail"] == "z +1.70" and wing["last_check"]["action"] == "bought"
-    drive(run, desk, at(12, 52, EXP), at(12, 53, EXP), closes(26030.0))  # the app was away at the 12:50:06 exit
+    drive(run, desk, at(12, 48, EXP), at(12, 49, EXP), closes(26030.0))  # the app was away at the 12:46:06 exit
     (row,) = run.book.records
-    assert row["out_at"] == at(12, 52, EXP) and "exit priced 114 s after its moment" in row["notes"][-1]
+    assert row["out_at"] == at(12, 48, EXP) and "exit priced 114 s after its moment" in row["notes"][-1]
+    # no second look a minute after the fill: no backtest-equivalent result, and none guessed
+    assert row["pnl"]["t60"]["net_last"] is None is run.checks[-1]["net_last_t60"]
+    assert run.view(at(13, 0, EXP))["experiments"][0]["t60"]["n"] == 0
     assert len([c for c in run.checks if c["action"] == "missed"]) == 9  # the 12:05 to 12:45 bars

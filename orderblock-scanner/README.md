@@ -450,6 +450,51 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Signals: the shadow rules as the research checked them (0.21.1)
+
+On 28 Dec 2026 the research thread checked the shadow bucket's rules as built. It asked for three changes before the
+wing ratio's first day (Tuesday 29 Dec, from 12:01). All three are in 0.21.1. The rest it confirmed as built.
+
+* **Wing ratio timing**: it decides at the close of the 1-minute bar starting on each 5-minute mark, from the 12:00
+  bar to the 14:50 bar, as the backtest's 1-minute candles do. That is 12:01:00, 12:06:00 ... 14:51:00. 0.20.0 and
+  0.21.0 waited for 5-minute bars to close (12:05 ... 14:55), four minutes late. The hour's mean and sd still follow
+  the bar's start.
+* **Option STT**: 0.15% of the sell premium from 1 April 2026 (Finance Act 2026), not 0.1%. Both experiments' costs
+  use it.
+* **Labels**: each fill and exit is looked at twice.
+  * **t+60s is the backtest-equivalent fill**: the backtest fills at the close of the next 1-minute candle.
+  * **t+0 is a faster fill**: the quote at the decision itself.
+
+  The tab and Telegram now show the tally at both, t+60s first.
+  * **Condor exits**: the backtest exits about 60 s after the stop minute and after 15:20. Its t+60s look is the
+    backtest's exit; the 15:20:00 close is a minute early.
+  * **Wing exits**: 45 minutes after the fill, with the same two looks. The 15:14 cap is a deliberate change: the
+    backtest capped at 15:20.
+* **New fingerprints**: wing ratio `1aab2422a3c2` (was `afc27aa0acb1`), condor `505fdd780f03` (was `39395a1f5042`).
+  * Rows made under the old fingerprints are kept apart, as under older rules.
+  * A condor already open when 0.21.1 starts keeps its entry and closes under the new fingerprint, at the new STT.
+    Its entry rules did not change.
+
+**Not moved yet: the zone side's costs.** The same budget raised STT on futures sales from 0.02% to 0.05%. These
+still use the earlier (FY2025-26) rates:
+
+* the zone alerts' futures costs, 3 bps a round trip too low;
+* the option overlay's charges;
+* the journal's option outcomes;
+* the news tracker.
+
+Changing them changes what the zone side reports, so it waits for the owner's decision. The registered Signals tests
+are not affected. Their paper cost stays at the research's 17 bps floor under either table, at every trade size from
+Rs 1 lakh to Rs 50 lakh, so their fingerprints stay. The new table is `RATES_FROM_APR_2026` in
+[`obscan/costs.py`](obscan/costs.py).
+
+Sources:
+
+* [NSE circular FATAX73524](https://nsearchives.nseindia.com/content/circulars/FATAX73524.pdf)
+* [Zerodha's bulletin](https://zerodha.com/marketintel/bulletin/445377/revision-in-stt-securities-transaction-tax-from-1st-april-2026)
+
+Paper only: no order is placed, and no alert is sent. Not financial advice.
+
 ## Signals: a NIFTY option-chain recorder on the phone (0.21.0)
 
 The research thread asked for NIFTY's option chain to be recorded through the app's own broker login, so the
@@ -483,7 +528,7 @@ in [`docs/signals-forward-test.md`](docs/signals-forward-test.md#the-shadow-buck
 
 | Experiment | When | What it does (paper) |
 |---|---|---|
-| Expiry-day wing ratio (SHADOW_WING_RATIO) | NIFTY's expiry day, each 5-minute close 12:05-14:55 | z of ln(put 200 below / call 200 above) by hour; z >= +1.576 buys the call 100 in the money, z <= -1.703 the put; out 45 minutes later, 15:14 at the latest; Rs 25,000 of premium |
+| Expiry-day wing ratio (SHADOW_WING_RATIO) | NIFTY's expiry day, at the close of the 1-minute bar on each 5-minute mark: 12:01:00-14:51:00 (from 0.21.1; 0.20.0 checked at 12:05-14:55) | z of ln(put 200 below / call 200 above) by hour; z >= +1.576 buys the call 100 in the money, z <= -1.703 the put; out 45 minutes later, 15:14 at the latest; Rs 25,000 of premium |
 | Expiry-eve iron condor (SHADOW_EVE_CONDOR) | 15:20 the session before expiry, when expiry is the next calendar day | sells the call and put 100 points out, buys them 500 out; closes the minute after NIFTY closes further from K than the 15:19 straddle, else 15:20 on expiry day; sized to 10% of Rs 10 lakh |
 
 * **Prices**: NIFTY's minute closes from the live feed; the option quotes (last, bid, ask, last-trade time) from the
@@ -1833,7 +1878,8 @@ live quotes (Upstox or Kite; simulated quotes in practice mode, clearly marked).
 **estimate**: the backtest measured the stock, not the option. For the nearest-to-the-money and one-out contract
 on the nearest expiry: implied volatility from the mid price (Black-Scholes, 6.5% rate), premium at the plan's
 entry, stop and target, **spread** in rupees and as a share of the premium, exchange **charges** (FY2025-26 rates:
-brokerage ₹20 an order, STT 0.1% on the sell side, exchange 0.03503%, GST 18%, stamp 0.003%), **risk per lot**,
+brokerage ₹20 an order, STT 0.1% on the sell side, exchange 0.03503%, GST 18%, stamp 0.003%; STT has been 0.15%
+since 1 April 2026, see 0.21.1), **risk per lot**,
 **costs in R**, delta, time decay per day, **what one point of IV is worth in R**, lots for your *risk per trade*,
 and the grade's measured edge less the costs. Indices get no plan here either (0.9.0, audit F-76): `/option NIFTY`,
 `/api/option/NIFTY` and the index card answer with the index's option levels (see *Flow*), never an entry, a stop

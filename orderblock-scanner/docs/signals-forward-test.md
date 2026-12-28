@@ -145,12 +145,23 @@ the engine uses. Paper only: nothing places an order or sends an alert.
 
 | Experiment | Research name | When | Rules fingerprint |
 |---|---|---|---|
-| Expiry-day wing ratio | SHADOW_WING_RATIO | NIFTY's expiry day, at each 5-minute close from the 12:00 bar to the 14:50 bar | `afc27aa0acb1` |
-| Expiry-eve iron condor | SHADOW_EVE_CONDOR | 15:20 on the session before NIFTY's expiry, only when the expiry is the next calendar day | `39395a1f5042` |
+| Expiry-day wing ratio | SHADOW_WING_RATIO | NIFTY's expiry day, at the close of the 1-minute bar starting on each 5-minute mark, the 12:00 bar to the 14:50 bar (12:01:00 to 14:51:00) | `1aab2422a3c2` |
+| Expiry-eve iron condor | SHADOW_EVE_CONDOR | 15:20 on the session before NIFTY's expiry, only when the expiry is the next calendar day | `505fdd780f03` |
 
 The fingerprint covers the rules' text, every number (strikes, thresholds, hours, sizes, slippage, brokerage) and the
 window. Each finished row carries the fingerprint it was made under, and each tally reads only rows under the
 current one.
+
+**Changed in 0.21.1.** The research thread checked the rules as built on 28 Dec 2026 and asked for three changes:
+
+* the wing ratio decides at the close of the 1-minute bar starting on each 5-minute mark (12:01:00 ... 14:51:00),
+  not at 12:05 ... 14:55;
+* option STT is 0.15% of the sell premium from 1 April 2026, not 0.1%;
+* the two looks are labelled: t+60s is the backtest-equivalent fill, t+0 a faster one.
+
+Both fingerprints changed; they were `afc27aa0acb1` (wing ratio) and `39395a1f5042` (condor). Rows made under the old
+ones are counted apart, as under older rules. A condor opened before 0.21.1 and still open when it starts closes
+under the new fingerprint: its entry rules are the same, and its costs are counted at the new STT.
 
 NIFTY's expiry is the Tuesday. When that Tuesday is a fixed-date holiday, it moves to the session before. Republic
 Day 2027 is one: expiry is Monday 25 Jan, and its eve, Friday 22 Jan, is not the calendar day before, so the condor
@@ -174,15 +185,17 @@ skipped day with the reason.
   calendar day.
 * **Exit** on the expiry day: each 1-minute NIFTY close, the 09:15 bar to the 15:18 bar, is compared with K +- P. The
   first close outside closes all four legs the next minute (the quotes asked at its start); else all four close at
-  15:20. Minutes the feed did not price are listed as gaps and are not checked.
+  15:20. Minutes the feed did not price are listed as gaps and are not checked. The backtest's exits are about 60 s
+  after those moments: the t+60s look is its exit, and t+0 (15:20:00 for the close) is a minute early.
 * One trade is the four legs, entry to exit.
 
 ### SHADOW_WING_RATIO
 
 * **Day**: a NIFTY weekly expiry day. The first is Tuesday 29 December 2026.
-* **Check** at the close of each 5-minute bar, the 12:00 bar to the 14:50 bar (so at 12:05 ... 14:55):
-  K = round(NIFTY/50) x 50; wing = ln(PE(K-200) / CE(K+200)), current weekly, from last trades no more than 3
-  minutes old.
+* **Check** at the close of the 1-minute bar starting on each 5-minute mark, the 12:00 bar to the 14:50 bar (so at
+  12:01:00, 12:06:00 ... 14:51:00), as in the backtest's 1-minute candles: K = round(NIFTY/50) x 50, from the feed's
+  last NIFTY price in that minute; wing = ln(PE(K-200) / CE(K+200)), current weekly, from last trades no more than 3
+  minutes old. 0.20.0 and 0.21.0 checked at the close of 5-minute bars (12:05 ... 14:55), four minutes late.
 * **z** = (wing - mean) / sd, by the hour the bar starts in:
 
   | Bars starting | Mean | Sd |
@@ -192,23 +205,35 @@ skipped day with the reason.
   | 13:15-14:14 | +0.0194 | 0.5578 |
   | 14:15-15:14 | -0.0056 | 0.4913 |
 
-* **Signal**: z >= +1.576 buys the CE K-100; z <= -1.703 buys the PE K+100, at the quotes asked at the bar's close
-  (the next minute's open).
-* **Exit** 45 minutes after the fill, 15:14 at the latest. No stop. One position at a time: a signal while one is
-  open is logged as held.
+* **Signal**: z >= +1.576 buys the CE K-100; z <= -1.703 buys the PE K+100. The t+0 fill is the quotes asked at the
+  bar's close (12:01:00 for the 12:00 bar). The t+60s look, a minute later, is where the backtest fills: at the close
+  of the next 1-minute candle.
+* **Exit** 45 minutes after the fill, 15:14 at the latest. The exit's t+60s look is the backtest's exit, 45 minutes
+  after its fill. The 15:14 cap is a deliberate change: the backtest capped at 15:20. No stop. One position at a
+  time: a signal while one is open is logged as held.
 * **Size**: Rs 25,000 of premium, in whole lots at or under it from the fill's last price, at least one.
 
 ### Fills, prices and costs (both)
 
 * Each leg's last price, bid, ask and last-trade time are kept at the fill (t+0) and a minute after (t+60s), going in
   and coming out.
+  * **t+60s is the backtest-equivalent fill.** The backtest fills at the close of the next 1-minute candle, about a
+    minute after the decision.
+  * **t+0 is a faster fill**: the quote asked at the decision itself.
+
+  Exits are looked at the same two ways.
 * The result is given at t+0 and at t+60s, each two ways: at last prices, and at the quotes (the ask for a buy, the
   bid for a sell).
-* Costs: Rs 20 an order, the options' STT, exchange fee, SEBI fee, GST and stamp duty
-  ([`obscan/costs.py`](../obscan/costs.py)), and slippage of 0.5% of the premium on each fill of each leg. The
-  slippage is taken from the result at last prices only: the result at the quotes already pays the spread.
-* The tab's tally is the t+0 result after costs at last prices, with the result at the quotes beside it. Every
-  component (gross, charges, slippage) is kept in the row.
+* Costs: Rs 20 an order; STT of 0.15% of the sell premium (from 1 April 2026, Finance Act 2026; it was 0.1%); the
+  exchange fee, SEBI fee, GST and stamp duty (`RATES_FROM_APR_2026` in [`obscan/costs.py`](../obscan/costs.py)); and
+  slippage of 0.5% of the premium on each fill of each leg. The slippage is taken from the result at last prices
+  only: the result at the quotes already pays the spread. So far only the shadow bucket prices with the 2026 rates.
+  The zone alerts' option overlay, the journal and the news tracker keep the earlier table until the owner decides
+  (README, 0.21.1).
+* The tab's tally shows the result at the backtest-equivalent fill (t+60s) first, then at the faster fill (t+0).
+  Each is after costs at last prices, with the result at the quotes beside it. A trade whose t+60s look was missed
+  (the app was not running a minute after a fill) has no backtest-equivalent result. It is left out of that line,
+  not guessed. Every component (gross, charges, slippage) is kept in the row.
 
 ### Where the prices come from
 

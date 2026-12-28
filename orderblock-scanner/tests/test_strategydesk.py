@@ -233,7 +233,7 @@ def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() ->
     shadow = {e["key"]: e for e in msg["shadow"]["experiments"]}
     assert set(shadow) == {"wing_ratio", "eve_condor"} and not any(e["pending"] for e in shadow.values())
     assert shadow["eve_condor"]["window"] == "04 Jan 15:20"  # 28 Dec's has passed
-    assert shadow["wing_ratio"]["window"] == "29 Dec 12:00-14:50"
+    assert shadow["wing_ratio"]["window"] == "29 Dec 12:01-14:51"
     assert shadow["wing_ratio"]["code"] == "SHADOW_WING_RATIO"
     assert msg["news"]["state"] == "ok" and msg["nifty"]["source"] == "index"
     assert msg["market"] == {"gap_pct": -4.0, "stocks": 1, "note": "the median of 1 liquid stocks"}
@@ -449,10 +449,12 @@ def test_nothing_on_the_alert_path_imports_the_strategies_and_they_import_no_new
         reached.add(name)
         todo.extend(_imports(path))
     assert not reached & {"strategies", "strategydesk"}, sorted(reached & {"strategies", "strategydesk"})
-    assert not reached & {"shadow"}  # nor the shadow bucket
+    assert not reached & {"shadow", "shadowview"}  # nor the shadow bucket, nor its display
     news = {"news", "newsdesk", "newsprice", "newsimpact", "newstrack", "newsthemes", "stocknames"}
-    for name in ("strategies", "strategydesk", "shadow"):
+    for name in ("strategies", "strategydesk", "shadow", "shadowview"):
         assert not _imports(pkg / f"{name}.py") & news, name
+    assert _imports(pkg / "shadowview.py") <= {"timeutil"}  # display only: it computes from the rows it is handed
+    assert "RATES_FROM_APR_2026" not in (pkg / "options.py").read_text() + (pkg / "journal.py").read_text()
     assert not _imports(pkg / "shadow.py") & {"strategies", "strategydesk"}  # it neither reads nor writes their record
     importers = {p.stem for p in pkg.glob("*.py") if _imports(p) & {"strategies", "strategydesk"}}
     assert importers == {"strategydesk", "controller", "telegram"}, importers
