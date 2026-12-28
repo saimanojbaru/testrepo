@@ -110,17 +110,54 @@ function tallyHtml(t) {
   </div>`;
 }
 
+function shadowOpenHtml(o) {
+  const state = { entering: "just filled", open: "open", exiting: "just closed" }[o.state] || o.state;
+  const gaps = o.gaps ? ` · the feed sent no NIFTY price in ${o.gaps} minute${o.gaps === 1 ? "" : "s"}` : "";
+  return `<div class="sg-shadow-pos"><small>Paper position ${esc(state)}, since ${esc(o.since)}${gaps}</small>
+    <span>${esc(o.text)}</span></div>`;
+}
+
+function shadowTradeHtml(r) {
+  const money = r.status === "closed"
+    ? `<b class="${tone(r.net_last)}">${rupee(r.net_last)}</b> <small>after costs at last prices, ${
+      rupee(r.net_quotes)} at the bid and ask</small>`
+    : `<small>${esc(r.status)}</small>`;
+  const what = [r.what, r.exit, r.note].filter(Boolean).map((t) => `<small>${esc(t)}</small>`).join("");
+  return `<li><small>${esc(r.day)}</small> ${money}${what}</li>`;
+}
+
+function shadowTally(e) {
+  if (e.pending) return esc(e.note);
+  if (!e.n) return "No paper trades yet.";
+  const quotes = e.mean_net_quotes == null ? "" : `, ${rupee(e.mean_net_quotes)} at the bid and ask`;
+  return `${e.n} paper trade${e.n === 1 ? "" : "s"}, ${e.wins} won · mean <b class="${tone(e.mean_net)}">${
+    rupee(e.mean_net)}</b> after costs at last prices${quotes} · total ${rupee(e.total_net)}`;
+}
+
 function shadowHtml(s) {
   if (!s?.experiments?.length) return "";
   const cards = s.experiments.map((e) => {
-    const result = e.pending ? esc(e.note)
-      : `${e.n} paper trades · mean ${bps(e.mean_bps)}${e.se_bps == null ? "" : ` ± ${e.se_bps.toFixed(1)}`}`;
+    const apart = [e.skipped ? `${e.skipped} skipped` : "", e.missed ? `${e.missed} missed` : "",
+      e.older_rules ? `${e.older_rules} under older rules, apart` : ""].filter(Boolean).join(" · ");
+    const c = e.last_check;
+    const check = c ? `<small>Last check ${esc(c.when)}${c.bar ? ` (the ${esc(c.bar)} bar)` : ""}: ${esc(c.action)}${
+      c.detail ? `, ${esc(c.detail)}` : ""}</small>` : "";
+    const recent = e.recent?.length ? `<details class="sg-plain"><summary>Latest days</summary>
+      <ul class="sg-shadow-list">${e.recent.map(shadowTradeHtml).join("")}</ul></details>` : "";
+    const rules = e.rules?.length ? `<details class="sg-plain"><summary>The exact rules</summary>
+      <ol class="sg-shadow-list">${e.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>
+      <small>Rules print ${esc(e.fingerprint)}: a change to any rule or number changes it.</small></details>` : "";
     return `<div class="sg-tally sg-shadow">
-      <div class="sg-th"><b>${esc(e.name)}</b><small>${esc(e.instrument)}</small></div>
+      <div class="sg-th"><b>${esc(e.name)}</b><small>${esc(e.code || "")}</small></div>
+      <small>${esc(e.instrument)} · paper only</small>
       <small>${esc(e.plain)}</small>
       <div><small>next window</small> <b>${esc(e.window)}</b> <small>for the ${esc(e.expiry)} expiry${e.live
         ? " · open now" : ""}</small></div>
-      <small>${result}</small>
+      ${(e.open || []).map(shadowOpenHtml).join("")}
+      ${check}
+      <small>${shadowTally(e)}</small>
+      ${apart ? `<small>Days without a trade: ${esc(apart)}</small>` : ""}
+      ${recent}${rules}
     </div>`;
   }).join("");
   return `<div class="sg-tallies">${cards}</div><small class="note">${esc(s.note)}</small>`;
@@ -249,7 +286,7 @@ const SHELL = `
       once it has dozens.</small>
   </div>
   <div class="block">
-    <div class="block-head"><h2>Shadow bucket</h2><small>NIFTY options experiments, never counted above</small></div>
+    <div class="block-head"><h2>Shadow bucket</h2><small>NIFTY options paper experiments, never counted above</small></div>
     <div data-k="shadow"></div>
   </div>
   <div class="block">

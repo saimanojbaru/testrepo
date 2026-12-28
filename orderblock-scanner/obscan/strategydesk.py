@@ -21,7 +21,7 @@ from typing import Any
 from .config import AUCTION_MIN, NSE_CLOSE_MIN, NSE_OPEN_MIN, ORDERS_SHUT_MIN, PRE_OPEN_MIN
 from .costs import charges
 from .drivers import PriceBook
-from .shadow import EXPERIMENTS, ShadowBook, next_window
+from .shadow import ShadowBook, ShadowRun
 from .strategies import (
     ALERT_FROM_MIN,
     CLOSED,
@@ -46,7 +46,6 @@ from .strategies import (
     day_hhmm,
     hhmm,
     is_session,
-    mean_se,
     prev_session_close,
     record,
     result_bps,
@@ -120,6 +119,7 @@ class StrategyDesk:
         self.folder = folder  # strategies/ beside the settings; None keeps nothing (tests)
         self.book = StrategyBook(cost_bps, weights, min_market, universe)
         self.shadow = ShadowBook(folder)
+        self.shadow_run = ShadowRun(self.shadow, folder)  # the shadow bucket's two NIFTY options experiments
         self.records: list[dict[str, Any]] = []
         self.refs: CloseRefs | None = None  # the latest session's 15:29 prices the app recorded
         self.loaded = False
@@ -133,6 +133,7 @@ class StrategyDesk:
             return
         self.records = list(_read_lines(self.folder / TRADES_FILE))
         self.shadow.load()
+        self.shadow_run.load()
         self.refs = _read_refs(self.folder / REFS_FILE)
         try:
             saved = json.loads((self.folder / TODAY_FILE).read_text(encoding="utf-8"))
@@ -257,7 +258,7 @@ class StrategyDesk:
                 "universe": ctx.universe, "costs": costs_view(ctx), "exit_note": EXIT_NOTE,
                 "rules": [rule_view(r) for r in RULES.values()], "rows": rows, "registered": registered_view(),
                 "tally": tally_view(self.records), "history": history_view(self.records),
-                "shadow": shadow_view(self.shadow, now)}
+                "shadow": self.shadow_run.view(now)}
 
 
 # ----- words ----------------------------------------------------------------------------------------------------
@@ -472,25 +473,6 @@ def history_view(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             for r in rows if r.get("rule") in RULES]
 
 
-def shadow_view(book: ShadowBook, now: int) -> dict[str, Any]:
-    """The shadow bucket, apart from the registered test: each experiment's next window, whether its rules are in,
-    and its own paper tally (under its current rules only)."""
-    out = []
-    for key, exp in EXPERIMENTS.items():
-        start, end, expiry = next_window(exp, now)
-        mine = [r for r in book.records if r.get("experiment") == key and r.get("net_bps") is not None]
-        current = [float(r["net_bps"]) for r in mine if r.get("rules_fingerprint") == exp.fingerprint()]
-        out.append({"key": key, "name": exp.name, "instrument": exp.instrument, "plain": exp.plain,
-                    "pending": exp.pending, "fingerprint": exp.fingerprint(),
-                    "window": f"{day_hhmm(start)}" + (f"-{hhmm(end - 60)}" if end - start > 60 else ""),
-                    "starts": start, "expiry": day_hhmm(day_start_utc(expiry) + NSE_OPEN_MIN * 60)[:6],
-                    "live": start <= now < end, "n": len(current), **mean_se(current),
-                    "older_rules": len(mine) - len(current),
-                    "note": "Rules pending from the research thread: nothing is traded." if exp.pending else ""})
-    return {"experiments": out,
-            "note": "Shadow bucket: paper experiments kept apart from the registered test and never counted with it."}
-
-
 def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
     """The Signals tab as one Telegram message."""
     head = "Signals: two paper strategies (display and alerts, no orders)"
@@ -528,12 +510,29 @@ def strategies_text(msg: dict[str, Any], limit: int = 3900) -> str:
     if shadow["experiments"]:
         lines.append(f"\n{shadow['note']}")
     for e in shadow["experiments"]:
-        lines.append(f"  {e['name']} ({e['instrument']}): next {e['window']}, for the {e['expiry']} expiry. "
-                     + (e["note"] or f"{e['n']} paper trades."))
+        lines.append(f"  {e['name']} ({e.get('code') or e['instrument']}): next {e['window']}, for the {e['expiry']} "
+                     f"expiry. " + (e["note"] or shadow_tally_text(e)))
+        lines.extend(f"    Open since {o['since']}: {o['text']}" for o in e.get("open") or [])
     lines.append(msg.get("exit_note", ""))
     lines.append("Not financial advice.")
     text = "\n".join(lines)
     return text if len(text) <= limit else text[:limit - 20].rsplit("\n", 1)[0] + "\n... (more in the app)"
+
+
+def shadow_tally_text(e: dict[str, Any]) -> str:
+    """An experiment's own tally in a line: trades, wins, the mean in rupees at last prices and at the quotes."""
+    if not e.get("n"):
+        text = "No paper trades yet."
+    else:
+        quotes = f", {inr(e['mean_net_quotes'])} at the bid and ask" if e.get("mean_net_quotes") is not None else ""
+        text = (f"{e['n']} paper trades, {e['wins']} won; mean {inr(e['mean_net'])} after costs at last prices"
+                f"{quotes}; total {inr(e['total_net'])}.")
+    apart = [f"{e[k]} {word}" for k, word in (("skipped", "skipped"), ("missed", "missed")) if e.get(k)]
+    return text + (f" Days without a trade: {', '.join(apart)}." if apart else "")
+
+
+def inr(value: float | None) -> str:
+    return "—" if value is None else f"{'-' if value < 0 else '+'}Rs {abs(value):,.0f}"
 
 
 def _pct(value: float | None) -> str:
@@ -569,7 +568,7 @@ def sample_message(now: int, ctx: Context) -> dict[str, Any]:
             "refs": {"ok": True, "day": None, "stocks": 0, "note": "Practice: made up."}, "universe": ctx.universe,
             "costs": costs_view(ctx), "exit_note": EXIT_NOTE,
             "rules": [rule_view(r) for r in RULES.values()], "rows": rows, "registered": registered_view(),
-            "tally": tally_view([]), "history": [], "shadow": shadow_view(ShadowBook(None), now)}
+            "tally": tally_view([]), "history": [], "shadow": ShadowRun(ShadowBook(None), None).view(now)}
 
 
 # ----- files -----------------------------------------------------------------------------------------------------

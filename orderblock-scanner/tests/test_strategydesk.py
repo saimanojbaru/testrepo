@@ -231,9 +231,10 @@ def test_the_message_shows_the_rows_with_their_running_result_and_the_rules() ->
     assert msg["registered"]["fingerprints"] == REGISTERED and "29 Dec 2026" in msg["registered"]["note"]
     assert "15:15 to 15:26" in msg["exit_note"] and "MIS" in msg["exit_note"]
     shadow = {e["key"]: e for e in msg["shadow"]["experiments"]}
-    assert set(shadow) == {"wing_ratio", "iron_fly"} and all(e["pending"] for e in shadow.values())
-    assert shadow["iron_fly"]["window"] == "04 Jan 15:20"  # 28 Dec's has passed
-    assert shadow["wing_ratio"]["window"] == "29 Dec 13:00-14:50"
+    assert set(shadow) == {"wing_ratio", "eve_condor"} and not any(e["pending"] for e in shadow.values())
+    assert shadow["eve_condor"]["window"] == "04 Jan 15:20"  # 28 Dec's has passed
+    assert shadow["wing_ratio"]["window"] == "29 Dec 12:00-14:50"
+    assert shadow["wing_ratio"]["code"] == "SHADOW_WING_RATIO"
     assert msg["news"]["state"] == "ok" and msg["nifty"]["source"] == "index"
     assert msg["market"] == {"gap_pct": -4.0, "stocks": 1, "note": "the median of 1 liquid stocks"}
     assert not msg["refs"]["ok"] and "official close" in msg["refs"]["note"]
@@ -328,7 +329,8 @@ def test_telegram_gets_the_tab_in_one_message() -> None:
     assert "Results-day short, works (backtest)" in text
     assert "Market gap -3.5% (the median of 1 liquid stocks)" in text and "Not financial advice." in text
     assert "nothing today" in text  # the results short
-    assert "Registered forward test" in text and "Shadow bucket" in text and "Rules pending" in text
+    assert "Registered forward test" in text and "Shadow bucket" in text and "Rules pending" not in text
+    assert "Expiry-eve iron condor (SHADOW_EVE_CONDOR): next 04 Jan 15:20" in text and "No paper trades yet." in text
     assert "15:15 to 15:26" in text
     assert strategies_text({"enabled": False}).endswith("Off in Settings, Signals.")
     long = strategies_text({**d.message(at(9, 3), FakeQuotes({}), CTX), "enabled": True}, limit=200)

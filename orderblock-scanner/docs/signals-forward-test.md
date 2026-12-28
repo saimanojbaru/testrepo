@@ -137,22 +137,102 @@ Made before the first counted session, so no counted trade saw either version.
   chat reran its tests with the 15:14 close and found under 2 bps a trade of difference. This app has not rerun it.
 * **Fingerprints**: the exit is part of each rule's parameters, so both prints changed (table above).
 
-## The shadow bucket
+## The shadow bucket (0.20.0)
 
-Two NIFTY options paper experiments sit in a bucket of their own, [`obscan/shadow.py`](../obscan/shadow.py):
+Two NIFTY options paper experiments sit in a bucket of their own, [`obscan/shadow.py`](../obscan/shadow.py). Their
+rules came from the research thread on 28 Dec 2026 and are written into that file word for word, with every number
+the engine uses. Paper only: nothing places an order or sends an alert.
 
-| Experiment | When |
-|---|---|
-| Expiry-day wing ratio | on NIFTY's expiry day, 13:00-14:50 |
-| Expiry-eve iron fly | at 15:20 on the session before NIFTY's expiry |
+| Experiment | Research name | When | Rules fingerprint |
+|---|---|---|---|
+| Expiry-day wing ratio | SHADOW_WING_RATIO | NIFTY's expiry day, at each 5-minute close from the 12:00 bar to the 14:50 bar | `afc27aa0acb1` |
+| Expiry-eve iron condor | SHADOW_EVE_CONDOR | 15:20 on the session before NIFTY's expiry, only when the expiry is the next calendar day | `39395a1f5042` |
 
-NIFTY's expiry is the Tuesday. When that Tuesday is a fixed-date holiday, it moves to the session before. Festival
-holidays are not known to the app.
+The fingerprint covers the rules' text, every number (strikes, thresholds, hours, sizes, slippage, brokerage) and the
+window. Each finished row carries the fingerprint it was made under, and each tally reads only rows under the
+current one.
 
-Their exact rules are to come from the research thread. Until they are written into `shadow.py`, the experiments
-trade nothing, and the tab shows their next window and "rules pending".
+NIFTY's expiry is the Tuesday. When that Tuesday is a fixed-date holiday, it moves to the session before. Republic
+Day 2027 is one: expiry is Monday 25 Jan, and its eve, Friday 22 Jan, is not the calendar day before, so the condor
+sits that week out. Festival holidays are not known to the app. On such a week the contract list decides: an
+experiment trades only when the current weekly contract really expires on the day its rule needs, else it records a
+skipped day with the reason.
 
-Once they have rules, their paper trades go to their own file (`strategies/shadow.jsonl`, never `trades.jsonl`). Each
-trade carries the bucket `"shadow"` and a fingerprint of the experiment's rules, and the bucket has its own tally.
+### SHADOW_EVE_CONDOR
+
+* **Day**: the last session before a NIFTY weekly expiry, only when the expiry is the next calendar day. The rules
+  arrived on Monday 28 December 2026, itself an eve: it trades that day if 0.20.0 is running at 15:20, and a miss
+  that day is not recorded. Otherwise the first is Monday 4 January 2027, for Tuesday 5 January.
+* **Decision** at the 15:19 bar's close (15:20:00): K = round(NIFTY/50) x 50, from the feed's last NIFTY price in the
+  15:19 minute. P = CE(K) + PE(K), from last trades no more than 3 minutes old (the broker's last-trade time).
+* **Entry** at 15:20, current weekly: sell the CE K+100 and the PE K-100, buy the CE K+500 and the PE K-500, at the
+  quotes asked at 15:20:00. The credit is the two sold legs less the two bought, at last prices.
+* **Size**: (400 - credit) x quantity = 10% of a paper capital of Rs 10 lakh (the research recommends 5% for real
+  money), in whole lots of 65 at or under it, at least one. The exact lots are kept beside the whole ones.
+* **Skipped**, with the reason, when NIFTY has no price in the 15:19 minute, the straddle's last trade is missing or
+  stale, a leg has no quote, the credit is not between 0 and 400, or the listed weekly does not expire the next
+  calendar day.
+* **Exit** on the expiry day: each 1-minute NIFTY close, the 09:15 bar to the 15:18 bar, is compared with K +- P. The
+  first close outside closes all four legs the next minute (the quotes asked at its start); else all four close at
+  15:20. Minutes the feed did not price are listed as gaps and are not checked.
+* One trade is the four legs, entry to exit.
+
+### SHADOW_WING_RATIO
+
+* **Day**: a NIFTY weekly expiry day. The first is Tuesday 29 December 2026.
+* **Check** at the close of each 5-minute bar, the 12:00 bar to the 14:50 bar (so at 12:05 ... 14:55):
+  K = round(NIFTY/50) x 50; wing = ln(PE(K-200) / CE(K+200)), current weekly, from last trades no more than 3
+  minutes old.
+* **z** = (wing - mean) / sd, by the hour the bar starts in:
+
+  | Bars starting | Mean | Sd |
+  |---|---|---|
+  | 11:15-12:14 | -0.0089 | 0.5446 |
+  | 12:15-13:14 | +0.0098 | 0.5687 |
+  | 13:15-14:14 | +0.0194 | 0.5578 |
+  | 14:15-15:14 | -0.0056 | 0.4913 |
+
+* **Signal**: z >= +1.576 buys the CE K-100; z <= -1.703 buys the PE K+100, at the quotes asked at the bar's close
+  (the next minute's open).
+* **Exit** 45 minutes after the fill, 15:14 at the latest. No stop. One position at a time: a signal while one is
+  open is logged as held.
+* **Size**: Rs 25,000 of premium, in whole lots at or under it from the fill's last price, at least one.
+
+### Fills, prices and costs (both)
+
+* Each leg's last price, bid, ask and last-trade time are kept at the fill (t+0) and a minute after (t+60s), going in
+  and coming out.
+* The result is given at t+0 and at t+60s, each two ways: at last prices, and at the quotes (the ask for a buy, the
+  bid for a sell).
+* Costs: Rs 20 an order, the options' STT, exchange fee, SEBI fee, GST and stamp duty
+  ([`obscan/costs.py`](../obscan/costs.py)), and slippage of 0.5% of the premium on each fill of each leg. The
+  slippage is taken from the result at last prices only: the result at the quotes already pays the spread.
+* The tab's tally is the t+0 result after costs at last prices, with the result at the quotes beside it. Every
+  component (gross, charges, slippage) is kept in the row.
+
+### Where the prices come from
+
+NIFTY's 1-minute closes come from the live feed. The option prices come from the broker's full-quote request
+(Upstox's market quote, Kite's quote), asked at each decision, fill, exit and second look, off the event loop so a
+slow answer cannot hold up the feed. They are **not streamed**: adding the option contracts to the stream would
+change the live feed the registered test runs on, the day before its first counted session. Streaming them is a
+possible follow-up. Each moment needs one request; Kite allows about one a second.
+
+### What it cannot see
+
+* The app must be running. A decision the app did not see is recorded as missed (the condor's eve) or logged as
+  missed (each wing bar). An exit not priced by 15:30 that day is recorded as missed, without a result.
+* An exit the app was down for is taken when it returns, if before 15:30, and the delay is noted.
+* The quotes are the broker's last price and best bid and ask. An order of several lots could fill worse.
+
+### The files
+
+* `strategies/shadow.jsonl`: finished trades, skipped days and missed days, each with the bucket `"shadow"`, the
+  experiment and its rules fingerprint.
+* `strategies/shadow_open.json`: open paper positions and the decisions already made, so a restart neither loses a
+  position nor enters twice.
+* `strategies/shadow_log.jsonl`: every check (each wing bar with its z, each condor entry, skip and close).
+
 They are **never counted with the registered test**. The registered tally reads only rows whose rule is one of its
-two, so a shadow row could not enter it even by mistake.
+two, in `trades.jsonl`, so a shadow row could not enter it even by mistake. Nothing in the shadow bucket changes the
+registered rules, their fingerprints, the 15:29 capture or the live feed's watch list.

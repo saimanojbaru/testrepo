@@ -55,6 +55,8 @@ from .settings import (
     display_symbol,
     public_view,
 )
+from .shadow import UNDERLYING as SHADOW_INDEX
+from .shadow import fetch as shadow_fetch
 from .stocknames import FNO_NAMES
 from .strategies import BookQuotes, Filing, Filings, prev_session_close
 from .strategydesk import TRADE_VALUE, Context, StrategyDesk, paper_cost_bps
@@ -68,6 +70,7 @@ ALERTS_LIMIT = 300
 NEWS_MODES = ("settings", "live", "sample", "off")  # settings: live when Settings > News is on
 TRACK_KEYS_MAX = 60  # rows one tracker refresh may name (a screen names the rows it shows)
 STRATEGY_STEP_SEC = 1.0   # the paper strategies look at the prices about once a second
+SHADOW_STEP_SEC = 1.0     # and the shadow bucket's options experiments, on a loop of their own
 FILINGS_EVERY_SEC = 15    # the night's filings are read from the news record at most this often
 
 
@@ -222,6 +225,7 @@ class Controller:
             if not self.strategies.loaded:
                 self.strategies.load(int(time.time()))
             self._tasks.append(asyncio.create_task(self._strategy_loop()))
+            self._tasks.append(asyncio.create_task(self._shadow_loop()))
         self.hub.broadcast(self.hello())
 
     def _news_desk(self, settings: Settings) -> NewsDesk | None:
@@ -281,6 +285,35 @@ class Controller:
             self._deliver_strategy(alert)
         self.hub.broadcast({**self.strategies_message(), "alerts_sent": alerts})
         return alerts
+
+    async def _shadow_loop(self) -> None:
+        while True:
+            await asyncio.sleep(SHADOW_STEP_SEC)
+            try:
+                await self.shadow_step()
+            except Exception:  # the shadow bucket must never stop the scanner or the registered test
+                log.exception("shadow step failed")
+
+    async def shadow_step(self) -> bool:
+        """The shadow bucket's two NIFTY options experiments (paper only): the quotes due now, asked of the broker
+        off the event loop, then taken in. Returns whether anything changed. Never in practice: its prices are made
+        up."""
+        rt = self.runtime
+        if rt is None or rt.error is not None or rt.practice or rt.options is None:
+            return False
+        run, prices = self.strategies.shadow_run, rt.prices
+        job = run.due(rt.exchange_now(), lambda ts: prices.at(SHADOW_INDEX, ts, stale_min=0))
+        if job is None:
+            return False
+        watched = set(rt.scanner.symbols)
+        try:
+            got = await asyncio.to_thread(shadow_fetch, rt.options, job, watched, rt.exchange_now)
+        except Exception as exc:  # the network, the login, a contract list that would not load
+            got = exc
+        changed = run.done(job, got, rt.exchange_now())
+        if changed:
+            self.hub.broadcast(self.strategies_message())
+        return changed
 
     def _deliver_strategy(self, alert: dict[str, Any]) -> None:
         """To the phone and Telegram, beside the zone alerts' router: its caps and windows are for zone alerts."""

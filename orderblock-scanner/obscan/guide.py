@@ -138,8 +138,9 @@ SCREENS = (
      "bps a round trip, on ₹2,00,000 a trade. The registered forward test counts, from 29 Dec 2026, only paper "
      "trades made under the registered settings (each trade carries a fingerprint of them) on nights whose NSE "
      "filings the app read without a gap; trades under changed settings are listed apart. The shadow bucket below "
-     "it holds two NIFTY options experiments (the expiry-day wing ratio and the expiry-eve iron fly), kept apart "
-     "and never counted with it; their rules are pending. Paper only: the app places no order, and nothing here "
+     "it holds two NIFTY options paper experiments (the expiry-day wing ratio and the expiry-eve iron condor), "
+     "kept apart and never counted with it: each card shows its exact rules, any open paper position and its own "
+     "result in rupees after costs. Paper only: the app places no order, and nothing here "
      "changes a zone alert, a grade or the zone forward test."),
     ("flow", "Flow", "Where today's money is going: which sectors and stocks trade more than usual, and how the index "
      "options are positioned. It describes the day; nothing on it was tested as a reason to trade."),

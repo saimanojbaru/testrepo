@@ -450,6 +450,32 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Signals: the shadow bucket's two NIFTY options experiments get their rules (0.20.0)
+
+On 28 Dec 2026 the research thread sent the rules for the shadow bucket's two NIFTY options experiments. They are
+now paper-traded, apart from the registered test and never counted with it. The full rules, with every number, are
+in [`docs/signals-forward-test.md`](docs/signals-forward-test.md#the-shadow-bucket-0200).
+
+| Experiment | When | What it does (paper) |
+|---|---|---|
+| Expiry-day wing ratio (SHADOW_WING_RATIO) | NIFTY's expiry day, each 5-minute close 12:05-14:55 | z of ln(put 200 below / call 200 above) by hour; z >= +1.576 buys the call 100 in the money, z <= -1.703 the put; out 45 minutes later, 15:14 at the latest; Rs 25,000 of premium |
+| Expiry-eve iron condor (SHADOW_EVE_CONDOR) | 15:20 the session before expiry, when expiry is the next calendar day | sells the call and put 100 points out, buys them 500 out; closes the minute after NIFTY closes further from K than the 15:19 straddle, else 15:20 on expiry day; sized to 10% of Rs 10 lakh |
+
+* **Prices**: NIFTY's minute closes from the live feed; the option quotes (last, bid, ask, last-trade time) from the
+  broker's quote request at each decision, fill and exit, and again a minute later. They are not streamed, so the
+  live feed the registered test runs on is unchanged.
+* **Results**: in rupees after costs (Rs 20 an order, STT, exchange fee, GST, stamp duty, plus 0.5% of the premium
+  slippage per leg per fill) at last prices, and at the bid and ask, at the fill and a minute later.
+* **On the tab**: each card shows the exact rules, the next window, any open paper position, the last check, its
+  own tally, and days skipped or missed with the reason. Telegram's /strategies shows the same lines.
+* **First trades**: the condor today, Monday 28 Dec 2026, if 0.20.0 is running at 15:20 (else Monday 4 Jan 2027;
+  a miss on the day the rules came is not recorded); the wing ratio on Tuesday 29 Dec. The app must be running at
+  those times.
+* **Tested**: `tests/test_shadow.py` runs both experiments from entry to exit on made-up quotes: skips, misses,
+  restarts, failed requests, the costs and both results.
+
+Paper only: no order is placed, and no alert is sent. Not financial advice.
+
 ## Signals: the chosen rules, a registered forward test and a shadow bucket (0.19.0)
 
 On 28 Dec 2026 the Signals rules were settled from the research's proposal of 24 Dec, and amended the same day
@@ -491,9 +517,9 @@ experiments sit apart from it in a **shadow bucket**. The registration, with eve
   - the expiry-eve iron fly, at 15:20 the session before expiry.
 
   NIFTY expires on Tuesday. When that Tuesday is a fixed-date holiday, expiry moves to the session before: Republic
-  Day 2027 is one. Their exact rules are still to come from the research. Until then the tab shows each experiment's
-  next window and *rules pending*, and they trade nothing. With rules, their trades go to their own file and tally,
-  never into the registered test.
+  Day 2027 is one. In 0.19 their rules were still to come and they traded nothing; 0.20.0 (above) has the rules,
+  and the iron fly became an iron condor. Their trades go to their own file and tally, never into the registered
+  test.
 - **The exit: the 15:14 close** (0.19.1), the last traded price before 15:15. Brokers square off intraday (MIS)
   positions inside the VWAP window the rules were first tested with: their published times run from 15:15 to 15:26
   by broker and segment. The research's rerun put the 15:14 close within 2 bps a trade of the VWAP; this app has

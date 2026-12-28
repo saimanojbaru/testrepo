@@ -84,6 +84,7 @@ class Quote:
     ask: float | None
     oi: float = 0.0
     volume: float = 0.0
+    ltt: int | None = None  # the last trade's time, epoch seconds (None: the broker did not say)
 
     @property
     def mid(self) -> float:
@@ -354,7 +355,7 @@ def sim_quote(contract: Contract, spot: float, now: float, vol: float = 0.18) ->
     t = max(contract.expiry - now, MIN_T_SEC) / YEAR_SEC
     price = round(max(0.05, round(bs_price(spot, contract.strike, t, vol, contract.kind == "CE") / 0.05) * 0.05), 2)
     half = max(0.05, round(price * 0.004 / 0.05) * 0.05)
-    return Quote(price, round(price - half, 2), round(price + half, 2), sim_oi(contract, spot))
+    return Quote(price, round(price - half, 2), round(price + half, 2), sim_oi(contract, spot), ltt=int(now))
 
 
 SIM_OI = 2_000_000  # practice open interest at the money, in units
@@ -372,13 +373,27 @@ def sim_oi(contract: Contract, spot: float) -> float:
 
 
 # ----- broker access -------------------------------------------------------------------------------
+def trade_time(value: Any) -> int | None:
+    """A quote's last-trade time as epoch seconds: Upstox sends epoch milliseconds (as text), Kite the Indian time as
+    "YYYY-MM-DD HH:MM:SS". None when it is missing or unreadable."""
+    text = str(value or "").strip()
+    if text.isdigit():
+        number = int(text)
+        return number // 1000 if number > 10**11 else number
+    try:
+        local = datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return int(local.timestamp()) - IST_OFFSET_SEC
+
+
 def _depth_quote(row: dict[str, Any]) -> Quote:
     depth = row.get("depth") or {}
     buy = [d for d in depth.get("buy") or [] if d.get("price")]
     sell = [d for d in depth.get("sell") or [] if d.get("price")]
     return Quote(float(row.get("last_price") or 0), float(buy[0]["price"]) if buy else None,
                  float(sell[0]["price"]) if sell else None, float(row.get("oi") or 0),
-                 float(row.get("volume") or 0))
+                 float(row.get("volume") or 0), trade_time(row.get("last_trade_time")))
 
 
 def upstox_quotes(http: Http, token: str, keys: list[str]) -> dict[str, Quote]:
@@ -443,13 +458,15 @@ class OptionDesk:
             by_underlying.setdefault(c.underlying, []).append(c)
         return by_underlying
 
-    def quotes(self, contracts: list[Contract], spot: float) -> dict[str, Quote]:
+    def quotes(self, contracts: list[Contract], spot: float, live: bool = False) -> dict[str, Quote]:
+        """Quotes by contract key. Up to ``QUOTE_TTL_SEC`` old from the cache, or all asked of the broker now
+        (``live``: the shadow bucket's fills, which must be the quote at that moment)."""
         now = self.clock()
         if self.broker == "sim":
             return {c.key: sim_quote(c, spot, now) for c in contracts}
         fresh: dict[str, Quote] = {}
         for c in contracts:
-            hit = self._quotes.get(c.key)
+            hit = None if live else self._quotes.get(c.key)
             if hit is not None and now - hit[0] < QUOTE_TTL_SEC:
                 fresh[c.key] = hit[1]
         missing = [c.key for c in contracts if c.key not in fresh]
