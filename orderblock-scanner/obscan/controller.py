@@ -275,7 +275,7 @@ class Controller:
         return tuple(display_symbol(s) for s in self.settings().symbols)
 
     def news_export_file(self, name: str) -> Path | None:
-        """The Events tab's latest export of saved news, by its name (the desktop's download)."""
+        """A file of the Events tab's latest export (the saved news, its price record), by name: the download."""
         return news_export_path(self._news_books["live"], name)
 
     def news_message(self) -> dict[str, Any]:
@@ -656,8 +656,8 @@ class Controller:
         if route == "/api/restart":
             await self.restart()
             return {"ok": True}
-        if route == "/api/news/export":  # the Events tab's Share: the last 7 days of saved items, one CSV file
-            return await asyncio.to_thread(news_export, self._news_books["live"], int(time.time()))
+        if route == "/api/news/export":  # the Events tab's Share: the last 7 days of saved items and their prices
+            return await asyncio.to_thread(news_export, self._news_books["live"], int(time.time()), self._news_prices)
         store = self._store()
         if route == "/api/settings":
             updated = apply_update(store.load(), body)

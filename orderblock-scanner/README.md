@@ -450,6 +450,57 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## The price record as a second CSV (0.26.1)
+
+Asked for on 1 Jan 2027: Share 7 days also sends the price record the app saved around each news item, as a second
+file beside the news. Install before 09:00 IST or after 15:31 on a trading day, never in between. Nothing else
+changes: no zone alert, tier, grade, plan, cost, rule, count or fingerprint. The price record is made as before; the
+export only reads it.
+
+**Two files in one share.** On the phone both go to the share sheet together. On a computer, Download 7 days
+downloads one after the other; a browser may ask once to allow several downloads from the page.
+
+| File | Rows |
+|---|---|
+| `obscan-news-YYYY-MM-DD-to-YYYY-MM-DD.csv` | Each saved news item, as in 0.26.0, with one column added at the end: `item_id` |
+| `obscan-news-prices-YYYY-MM-DD-to-YYYY-MM-DD.csv` | One row per stock or index checked, for the items of the same 7 days, in the order the items came. Written only when those days hold a check; the message under the button says when there is none |
+
+`item_id` is `n` followed by the first 12 hex digits of the SHA-256 of the item's key. It is the same in both files
+and in every export, so each price row joins its item, and one week's files merge with the next: keep one row per
+`item_id` in the news, and one per `item_id` and `symbol` in the prices. The 0.26.0 columns keep their names and
+order.
+
+| Column | What it holds |
+|---|---|
+| `item_id` | The item the row belongs to, as in the news file |
+| `arrived_ist`, `arrived_epoch` | When this app recorded the item (t0): every price is measured from it |
+| `source`, `title` | The item's source and headline; the title is empty when the news file does not hold the item |
+| `symbol` | The stock or index checked; up to 3 per item |
+| `status` | `ok`, `closed`, `off feed` or `no price` (below) |
+| `price_before_2m`, `price_arrival_min`, `price_after_2m`, `price_after_5m`, `price_after_10m`, `price_after_30m` | The last trade the app saw in the minute 2 minutes before t0, in t0's minute, and 2, 5, 10 and 30 minutes after |
+| `move_before_bps` | From 2 minutes before to t0, in basis points (100 bps = 1%) |
+| `move_after_bps` | From t0 to 30 minutes after |
+| `left_after_2m_bps` | From 2 minutes after (about as soon as a person could trade) to 30 minutes after |
+| `move_total_bps` | From 2 minutes before to 30 minutes after |
+| `cost_bps` | A round trip at your trade value (Settings), charges and slippage: the app's cost model, an estimate |
+| `moved` | `yes` when the total move is 20 bps or more, either way |
+| `news_first` | `yes` when it moved and at least half of the move, the same way, came after t0 |
+| `beat_cost` | `yes` when the move left after 2 minutes was bigger than `cost_bps`: what a trade the right way would have kept. Hindsight: nothing in the file says which way anyone could have known |
+
+* **Statuses.** `ok`: priced. `closed`: the 32 minutes around the item were not all inside market hours (on a
+  weekday, t0 from 09:17 to 15:00), so no price is taken; most news outside the session reads this way. `off feed`:
+  the stock is not on the app's price feed (your watchlist and, with the index-members setting on, the members of
+  the indices on it). `no price`: a minute in the window had no fresh price, a gap in the feed or a holiday. Without
+  prices, every number and yes/no cell is empty: not known, rather than no.
+* **Which items have rows.** Live items that named a stock or index, came while the app was reading their source
+  (not backlog) and are not practice items. In market hours the check is made 31 to 55 minutes after the item, so
+  the app has to be running then; an item it missed has no row (the Events tab says missed).
+* Each price is the last trade the app saw in that minute, so a move in the same minute as the item counts as
+  before it: `news_first` can only understate how often the news came first.
+* The phone keeps the price record 7 days, like the news.
+
+Display only and market data only. Not financial advice.
+
 ## Bank Nifty, India VIX and the five-level book; the news as a CSV (0.26.0)
 
 Two changes asked for by the research-lab channel on 1 Jan 2027, so intraday news reactions can be studied against
@@ -492,9 +543,9 @@ per item in the order the items arrived. The next export replaces it.
 | `nse_file_time_ist` | NSE filings only: the time stamped in the filing's file name |
 
 * It holds the items as they were saved. Practice items are never saved. The May move sectors and the live tracker
-  are worked out for the screen. The price record around each item (for a stock or index on the app's feed, the
-  price from 2 minutes before to 30 minutes after) is saved in a separate folder on the phone. None of these are in
-  this file. News is saved only while the app reads it (Settings, Events), so a time the app was not running is a
+  are worked out for the screen, so they are not in this file. The price record around each item (for a stock or
+  index on the app's feed, the price from 2 minutes before to 30 minutes after) comes as a second file since 0.26.1
+  (above). News is saved only while the app reads it (Settings, Events), so a time the app was not running is a
   gap.
 * A cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet shows a headline instead of
   running it, and every item stays on one line.

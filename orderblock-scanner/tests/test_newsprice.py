@@ -3,6 +3,8 @@ item to 30 minutes after, per source how often the news came first, and the thre
 
 from __future__ import annotations
 
+import json
+from dataclasses import asdict
 from datetime import datetime
 
 import pytest
@@ -172,6 +174,27 @@ def test_checks_are_kept_for_a_week_on_disk_and_read_back(tmp_path):
     pruned = NewsPrices(tmp_path, lambda: None)
     pruned.load(DUE)
     assert not old.exists() and len(pruned.checks) == 1
+
+
+@pytest.mark.unit
+def test_saved_checks_are_read_back_by_days_in_arrival_order_each_stock_once(tmp_path):
+    """What the Events tab's export reads (0.26.1): the day files, not the checks in memory."""
+    def lines(*checks: PriceCheck) -> str:
+        return "".join(json.dumps(asdict(c)) + "\n" for c in checks)
+
+    later = PriceCheck("cnbc:2", "cnbc", "INFY", T0 + 60, CLOSED)
+    first = PriceCheck("cnbc:1", "cnbc", "TCS", T0, CLOSED)
+    again = PriceCheck("cnbc:1", "cnbc", "TCS", T0, NO_PRICE)  # the same stock written again: the later line counts
+    too_old = PriceCheck("cnbc:0", "cnbc", "SBIN", T0 - 3 * 86400, CLOSED)  # its item came before the 3 days
+    (tmp_path / "2026-12-21.jsonl").write_text(lines(too_old))
+    (tmp_path / "2026-12-23.jsonl").write_text(lines(later, first) + "not json\n" + lines(again))
+    (tmp_path / "2026-12-20.jsonl").write_text(lines(PriceCheck("cnbc:9", "cnbc", "ITC", T0 - 3 * 86400, OFF_FEED)))
+    rec = NewsPrices(tmp_path, lambda: None)
+    assert rec.saved(T0 + 3600, days=3) == [again, later]
+    assert rec.checks == {}  # read from the files: nothing loaded into the engine's own record
+    assert rec.saved(T0 + 3600, days=4)[0].symbol == "ITC" and NewsPrices(None, lambda: None).saved(T0) == []
+    (tmp_path / "2026-12-22.jsonl").mkdir()  # a day that cannot be read is skipped, the rest still come back
+    assert rec.saved(T0 + 3600, days=3) == [again, later]
 
 
 @pytest.mark.unit

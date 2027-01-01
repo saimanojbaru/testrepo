@@ -73,17 +73,19 @@ export function shareChainFile(name) {
 }
 
 /**
- * The Events tab's export of saved news, which the engine has just written: the Android share sheet in the app (the
- * app reads the file itself: a busy week is too big to pass as text), a download on the desktop.
- * @param {string} name  e.g. "obscan-news-2026-12-26-to-2027-01-01.csv"
+ * The Events tab's export, which the engine has just written: the saved news and, when those days hold a price check,
+ * their price record. In the app both go to the Android share sheet in one share (the app reads the files itself: a
+ * busy week is too big to pass as text); on the desktop each is downloaded.
+ * @param {string[]} names  e.g. ["obscan-news-2026-12-26-to-2027-01-01.csv",
+ *                                "obscan-news-prices-2026-12-26-to-2027-01-01.csv"]
  * @returns {"native"|"download"}
  */
-export function shareNewsFile(name) {
+export function shareNewsFiles(names) {
   if (bridge?.shareNews) {
-    bridge.shareNews(name);
+    bridge.shareNews(names.join("\n"));
     return "native";
   }
-  download(`/api/news/files/${encodeURIComponent(name)}`, name);
+  for (const name of names) download(`/api/news/files/${encodeURIComponent(name)}`, name);
   return "download";
 }
 

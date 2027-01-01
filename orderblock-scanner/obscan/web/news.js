@@ -10,7 +10,7 @@
 // names or may move, the move since the news, in the 15 minutes before it and today, with the path from 15 minutes
 // before to an hour after. The clocks tick here each second; the prices are fetched every few seconds.
 import { esc } from "./market.js";
-import { api, errorText, isNative, shareNewsFile } from "./transport.js";
+import { api, errorText, isNative, shareNewsFiles } from "./transport.js";
 
 const SHOWN = 150;            // rows kept, as many as the server sends
 const HOLD_MS = 4000;         // rows never move under a finger
@@ -504,9 +504,12 @@ export class NewsView {
       msg.textContent = "Nothing saved in the last 7 days yet. The app saves the live news it reads, not practice items.";
       return;
     }
-    const how = shareNewsFile(x.name);
-    msg.textContent = `${how === "native" ? "Sharing" : "Downloading"} ${x.rows.toLocaleString("en-IN")} saved item${
-      x.rows === 1 ? "" : "s"}, ${x.from} to ${x.to}…`;
+    const prices = x.prices?.name ? x.prices : null;  // the price record: only when those days hold a check
+    const how = shareNewsFiles(prices ? [x.name, prices.name] : [x.name]);
+    const count = (n, what) => `${n.toLocaleString("en-IN")} ${what}${n === 1 ? "" : "s"}`;
+    msg.textContent = `${how === "native" ? "Sharing" : "Downloading"} ${count(x.rows, "saved item")}${
+      prices ? ` and ${count(prices.rows, "price check")}` : ""}, ${x.from} to ${x.to}…${
+      prices ? "" : " No price check was made in these days, so there is no price file."}`;
   }
 
   set(key, html) {

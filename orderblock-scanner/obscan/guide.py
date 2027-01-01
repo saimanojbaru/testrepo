@@ -156,9 +156,10 @@ SCREENS = (
      "which way they usually go), and same-sector peers after results. These are textbook links, not tested by the "
      "app. Beside each stock the app prices you see its move today and since the news came, so you can see whether "
      "the market cares. Tap a sector at the top to see only its news. Share 7 days (Download on a computer) sends "
-     "the last 7 days of saved news as one CSV file, each item with the source's time and the time this app recorded "
-     "it. Public news is usually priced within minutes: it is context, and nothing on this tab changes an alert, a "
-     "grade or a plan."),
+     "the last 7 days of saved news as a CSV file, each item with the source's time and the time this app recorded "
+     "it, and a second file with the price of each stock it names from 2 minutes before to 30 minutes after, where "
+     "the app was running to check it. Public news is usually priced within minutes: it is context, and nothing on "
+     "this tab changes an alert, a grade or a plan."),
     ("market", "Market", "Your watchlist and the indices at a glance, first of the two screens under Market. On a "
      "phone it opens with the breadth: how many stocks are up today and how many down. Each stock shows its price, "
      "today's change and whether it sits in or near a zone. Tap one for its card: the plan in plain words, the levels, "

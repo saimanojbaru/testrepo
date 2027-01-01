@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         private const val PREFS = "ui"
         private const val ASKED_BATTERY = "asked_battery"
         private const val EXPORT_DIR = "exports"
+        private const val CSV = "text/csv"
         private const val CHAIN_DIR = "chain"  // the engine's option-chain recorder, beside settings.json
         private const val NEWS_EXPORT_DIR = "news/export"  // the engine's export of saved news (the Events tab)
         private const val MAX_EXPORT_CHARS = 8_000_000  // a year of trades is well under 1 MB
@@ -185,13 +186,13 @@ class MainActivity : ComponentActivity() {
             }
             pool.execute {
                 val uri = try {
-                    val file = File(exportDir(name), name).apply { writeText(text) }
+                    val file = File(exportDir(listOf(name)), name).apply { writeText(text) }
                     FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
                 } catch (e: Exception) {
                     Log.e(TAG, "export failed", e)
                     return@execute
                 }
-                main.post { sendCsv(uri, name) }
+                main.post { sendFiles(listOf(uri), CSV, name, name) }
             }
         }
 
@@ -201,13 +202,16 @@ class MainActivity : ComponentActivity() {
          */
         @JavascriptInterface
         fun shareChain(name: String) {
-            shareEngineFile(CHAIN_DIR, name, Exports.CHAIN_NAME)
+            shareEngineFiles(CHAIN_DIR, if (Exports.CHAIN_NAME.matches(name)) listOf(name) else emptyList())
         }
 
-        /** The Events tab's Share: the last 7 days of saved news, one CSV the engine has just written, read here. */
+        /**
+         * The Events tab's Share: the last 7 days of saved news and, when those days hold a price check, their price
+         * record: CSVs the engine has just written, one name a line, read here and sent in one share.
+         */
         @JavascriptInterface
-        fun shareNews(name: String) {
-            shareEngineFile(NEWS_EXPORT_DIR, name, Exports.NEWS_NAME)
+        fun shareNews(names: String) {
+            shareEngineFiles(NEWS_EXPORT_DIR, Exports.newsNames(names))
         }
 
         /**
@@ -223,63 +227,59 @@ class MainActivity : ComponentActivity() {
                 Log.w(TAG, "zip share refused: no saved zip among the links")
                 return
             }
-            main.post { sendZips(uris) }
+            val title = if (uris.size == 1) "Share expired option history" else "Share ${uris.size} zips"
+            main.post { sendFiles(uris, "application/zip", title) }
         }
     }
 
-    private fun sendZips(uris: List<Uri>) {
+    /** Files to the share sheet, one or several in one share, each readable by the chosen app and nothing else. */
+    private fun sendFiles(uris: List<Uri>, type: String, title: String, subject: String? = null) {
         val send = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         }
-        send.type = "application/zip"
+        send.type = type
+        if (subject != null) send.putExtra(Intent.EXTRA_SUBJECT, subject)
         // The read grant reaches the chosen app through the clip, for one file or many.
         send.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val title = if (uris.size == 1) "Share expired option history" else "Share ${uris.size} zips"
         runCatching { startActivity(Intent.createChooser(send, title)) }
     }
 
     /**
-     * A CSV the engine wrote in its [dir] (a recorder day, the news export) to the share sheet, if [pattern] allows
-     * its [name]: copied to the cache, whole lines only, and shared read-only. Nothing else of the app's storage.
+     * CSVs the engine wrote in its [dir] (a recorder day; the news export and its price record) to the share sheet,
+     * in one share: [names] are already checked against the names the app shares. Each is copied to the cache, whole
+     * lines only, and shared read-only. Nothing else of the app's storage.
      */
-    private fun shareEngineFile(dir: String, name: String, pattern: Regex) {
-        if (!pattern.matches(name)) {
+    private fun shareEngineFiles(dir: String, names: List<String>) {
+        if (names.isEmpty()) {
             Log.w(TAG, "share refused: not a file the app shares")
             return
         }
         pool.execute {
-            val uri = try {
-                val source = File(File(filesDir, dir), name)
-                if (!source.isFile) return@execute
-                val file = File(exportDir(name), name)
-                Exports.copyWholeLines(source, file)
-                FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
+            val uris = try {
+                val cache = exportDir(names)
+                names.map { File(File(filesDir, dir), it) }.filter { it.isFile }.map { source ->
+                    val file = File(cache, source.name)
+                    Exports.copyWholeLines(source, file)
+                    FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "share failed", e)
                 return@execute
             }
-            main.post { sendCsv(uri, name) }
+            if (uris.isEmpty()) return@execute
+            val title = if (uris.size == 1) names[0] else "Share ${uris.size} files"
+            main.post { sendFiles(uris, CSV, title, names[0]) }
         }
     }
 
     /** The cache's exports folder, emptied of every other file first: nothing piles up. */
-    private fun exportDir(keep: String): File {
+    private fun exportDir(keep: Collection<String>): File {
         val dir = File(cacheDir, EXPORT_DIR).apply { mkdirs() }
-        dir.listFiles()?.filter { it.name != keep }?.forEach { it.delete() }
+        dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
         return dir
-    }
-
-    private fun sendCsv(uri: Uri, name: String) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, name)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { startActivity(Intent.createChooser(send, name)) }
     }
 
     /** Settings, App updates (window.ObscanUpdater): [Updater] does the work and reports through __obscanUpdate. */

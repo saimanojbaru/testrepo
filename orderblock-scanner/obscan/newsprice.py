@@ -231,17 +231,45 @@ class NewsPrices:
             }
         return out
 
+    def saved(self, now: int, days: int = KEEP_DAYS) -> list[PriceCheck]:
+        """Every saved check of an item the app recorded in the last ``days`` Indian days, today's included, in the
+        order the items came, each item's stock once (a later line replaces an earlier one, as on loading). Read from
+        the day files, not from the checks held here, which the engine may be adding to while this runs (the Events
+        tab's export)."""
+        if self.folder is None:
+            return []
+        first, last = ist_day(now) - days + 1, ist_day(now)
+        found: dict[tuple[str, str], PriceCheck] = {}
+        for day in range(first, last + 1):  # a check is filed under the day it was made, never before its item
+            path = self.folder / _day_name(day)
+            if not path.exists():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:  # one unreadable day leaves the others, and the news export, as they are
+                log.exception("news prices: could not read %s", path.name)
+                continue
+            for line in text.splitlines():
+                check = _check_from(line)
+                if check is not None and first <= ist_day(check.t0) <= last:
+                    found[(check.key, check.symbol)] = check
+        return sorted(found.values(), key=lambda c: c.t0)
+
     def _save(self, made: list[PriceCheck], now: int) -> None:
         if self.folder is None or not made:
             return
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            name = (date(1970, 1, 1) + timedelta(days=ist_day(now))).isoformat() + ".jsonl"
-            with open(self.folder / name, "a", encoding="utf-8") as fh:
+            with open(self.folder / _day_name(ist_day(now)), "a", encoding="utf-8") as fh:
                 for check in made:
                     fh.write(json.dumps(asdict(check)) + "\n")
         except OSError:
             log.exception("news prices: could not save the checks")
+
+
+def _day_name(day: int) -> str:
+    """The file of one Indian day's checks."""
+    return (date(1970, 1, 1) + timedelta(days=day)).isoformat() + ".jsonl"
 
 
 def _check_from(line: str) -> PriceCheck | None:
