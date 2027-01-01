@@ -2,10 +2,11 @@
 nearest the money (50-point steps), every five seconds from 09:05 to 15:30 IST on trading days, to one CSV a day
 beside the settings (chain/nifty-chain-YYYY-MM-DD.csv).
 
-Each snapshot asks for all its contracts at once, with NIFTY itself, of the broker the app is logged in with: from
-the option stream while it is live (0.24.0: 09:15-15:10, on a connection of its own, ``feeds/optionstream.py``) and
-in one full-quote request otherwise, contract by contract; the ``source`` column says which (a day's file begun by an
-older version keeps its columns). It is market data only and places no orders. The shadow bucket's fills come from
+Each snapshot asks for all its contracts at once, with NIFTY itself and (0.26.0) Bank Nifty and India VIX, whose
+levels are written beside NIFTY on every row, of the broker the app is logged in with: from the option stream while
+it is live (0.24.0: 09:15-15:10, on a connection of its own, ``feeds/optionstream.py``) and in one full-quote request
+otherwise, contract by contract; the ``source`` column says which (a day's file begun by an older version keeps its
+columns). It is market data only and places no orders. The shadow bucket's fills come from
 the same snapshots (the controller adds their legs to the request, and they are written too), so the file holds every
 quote those fills were priced at. The phone keeps the newest ``KEEP_FILES`` days; the Signals tab shares a day's
 file."""
@@ -37,7 +38,7 @@ TO_MIN = 15 * 60 + 30       # 15:30, the close: the snapshot at 15:30:00 is the 
 FRESH_SEC = 15              # a snapshot newer than this means it is recording
 PAUSE_AFTER = 3             # failures in a row before it waits longer between tries (a list that will not load)
 PAUSE_SEC = 30
-KEEP_FILES = 10             # days kept on the phone, newest first: about 25 MB a day
+KEEP_FILES = 10             # days kept on the phone, newest first: about 34 MB a day (estimated from a typical row)
 FOLDER = "chain"
 NAME = re.compile(r"^nifty-chain-(\d{4}-\d{2}-\d{2})\.csv$")
 COLUMNS = ("time", "epoch", "spot", "expiry", "strike", "type", "ltp", "bid", "bid_qty", "ask", "ask_qty", "oi",

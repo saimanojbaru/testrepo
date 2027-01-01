@@ -18,10 +18,11 @@ from typing import Any
 
 import pytest
 
-from obscan.chainrec import COLUMNS, OLD_COLUMNS, ChainRecorder, Snapshot
+from obscan.chainrec import COLUMNS, CONTEXT, OLD_COLUMNS, SOURCE_COLUMNS, ChainRecorder, Snapshot, index_contract
 from obscan.controller import Controller
 from obscan.feeds import optionstream as os_
 from obscan.feeds import protowire as pw
+from obscan.feeds.kite import DEPTH_OFFSET
 from obscan.feeds.optionstream import (
     KiteLink,
     OptionStream,
@@ -92,7 +93,7 @@ def test_upstox_frames_give_the_book_with_its_quantities_and_the_index_its_last_
     sent, full, partial = upstox_quotes(frame)
     assert sent == t + 0.25
     assert full == {OPT: Quote(112.5, 112.4, 112.6, 1.25e6, 6_500_000.0, t, bid_qty=650.0, ask_qty=975.0,
-                               src="stream")}
+                               src="stream", bid_qty5=655.0, ask_qty5=980.0)}  # its two levels (650 and 5), summed
     assert partial[IDX] == Quote(26012.35, None, None, ltt=t, src="stream") and partial["NSE_FO|9"].ltp == 3.5
     assert upstox_quotes(entry(OPT, pw.enc_bytes(2, pw.enc_bytes(1, b"")))) == (None, {}, {})  # nothing priced
     with pytest.raises(ValueError):
@@ -107,9 +108,25 @@ def test_kite_frames_read_the_book_quantities_from_the_depth_and_the_exchange_ti
     newest, full, partial = kite_quotes(frame, keys)
     assert newest == t + 2  # the newest exchange time in the frame, a contract it does not hold included
     assert full == {"NFO:NIFTY26D2926000CE": Quote(112.5, 112.4, 112.6, 1_250_000.0, 6_500_000.0, t - 1,
-                                                   bid_qty=10.0, ask_qty=10.0, src="stream")}
+                                                   bid_qty=10.0, ask_qty=10.0, src="stream", bid_qty5=50.0,
+                                                   ask_qty5=50.0)}  # five levels of 10 a side
     assert partial == {"NSE:NIFTY 50": Quote(26012.35, None, None, src="stream")}
     assert kite_quotes(b"\x00", keys) == (None, {}, {})  # the idle heartbeat
+
+
+def test_the_five_level_quantities_sum_each_side_of_the_book_and_no_more() -> None:
+    t = at(10, 0, TUE)
+    bids, asks = (10, 20, 30, 40, 50), (11, 12, 13, 14, 15)
+    depth = b"".join(struct.pack(">IIHH", q, 11240 - i, 1, 0) for i, q in enumerate(bids))
+    depth += b"".join(struct.pack(">IIHH", q, 11260 + i, 1, 0) for i, q in enumerate(asks))
+    packet = kite_full_packet(1234, 11250, 6_500_000, 11240, 11260, t)[:DEPTH_OFFSET] + depth
+    q = kite_quotes(kite_frame(packet), {1234: "NFO:X"})[1]["NFO:X"]
+    assert (q.bid_qty, q.bid_qty5, q.ask_qty, q.ask_qty5) == (10.0, 150.0, 11.0, 65.0)  # bids then offers, by offset
+    levels = b"".join(pw.enc_bytes(1, pw.enc_varint(1, 100 * (i + 1)) + pw.enc_double(2, 112.4 - i)
+                                   + pw.enc_varint(3, 10 * (i + 1)) + pw.enc_double(4, 112.6 + i)) for i in range(6))
+    market = pw.enc_bytes(1, ltpc(112.5, t * 1000)) + pw.enc_bytes(2, levels) + pw.enc_double(7, 1.0)
+    q = upstox_quotes(upstox_frame(t, entry(OPT, pw.enc_bytes(2, pw.enc_bytes(1, market)))))[1][OPT]
+    assert (q.bid_qty, q.bid_qty5, q.ask_qty, q.ask_qty5) == (100.0, 1500.0, 10.0, 150.0)  # a deeper book: best five
 
 
 def test_a_last_price_alone_refreshes_the_quote_held_and_keeps_its_book() -> None:
@@ -203,6 +220,22 @@ def test_kite_subscribes_by_token_in_full_mode_and_skips_a_contract_without_one(
                                                     {"a": "mode", "v": ["full", [11, 256265]]}]
     assert link.subscribe(sock, ["NFO:B"]) == [] and len(sock.sent) == 2  # nothing to send
     assert link.decode(kite_frame(kite_full_packet(11, 500, 1, 490, 510, at(10, 0, TUE))))[1]["NFO:A"].bid == 4.9
+
+
+def test_kite_streams_bank_nifty_and_india_vix_by_their_index_tokens() -> None:
+    link = KiteLink("KEY", "TOK", {"NFO:A": 11}.get)
+    sock = Sock("u", {}, *(lambda *a: None,) * 4)
+    assert link.subscribe(sock, ["NSE:NIFTY 50", "NSE:NIFTY BANK", "NSE:INDIA VIX"]) == [
+        "NSE:NIFTY 50", "NSE:NIFTY BANK", "NSE:INDIA VIX"]  # a snapshot's three indices: none falls back to a request
+    assert json.loads(sock.sent[0][0]) == {"a": "subscribe", "v": [256265, 260105, 264969]}
+    t = at(10, 0, TUE)
+    frame = kite_frame(struct.pack(">8I", 260105, 5932160, 0, 0, 0, 0, 0, t),
+                       struct.pack(">8I", 264969, 1342, 0, 0, 0, 0, 0, t))
+    partial = link.decode(frame)[2]
+    assert (partial["NSE:NIFTY BANK"].ltp, partial["NSE:INDIA VIX"].ltp) == (59321.6, 13.42)
+    asked = {index_contract("kite", s).key for s in ("NIFTY", *CONTEXT)}  # type: ignore[union-attr]
+    assert set(os_.KITE_INDEX_TOKENS) == asked  # every index a Kite snapshot asks has its token, and no other
+    assert all(t % 256 == 9 for t in os_.KITE_INDEX_TOKENS.values())  # exchange token * 256 + 9: NSE indices
 
 
 def test_the_window_is_0915_to_1510_on_trading_days() -> None:
@@ -513,7 +546,9 @@ def test_the_recorder_says_where_each_price_came_from_and_keeps_an_old_files_col
     assert rec.write(snapshot) == 2
     text = (tmp_path / "chain" / "nifty-chain-2026-12-29.csv").read_text(encoding="utf-8").splitlines()
     assert text[0] == ",".join(COLUMNS) and "source" in COLUMNS and COLUMNS[-2:] == ("bid_qty5", "ask_qty5")
-    assert text[1].endswith(",stream") and text[2].endswith(",request")
+    src = COLUMNS.index("source")
+    assert text[1].split(",")[src] == "stream" and text[2].split(",")[src] == "request"
+    assert all(len(r.split(",")) == len(COLUMNS) for r in text)
     old = tmp_path / "old"
     old.mkdir()
     (old / "nifty-chain-2026-12-29.csv").write_text(",".join(OLD_COLUMNS) + "\n", encoding="utf-8")
@@ -522,6 +557,13 @@ def test_the_recorder_says_where_each_price_came_from_and_keeps_an_old_files_col
     rec.write(snapshot)
     rows = (old / "nifty-chain-2026-12-29.csv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 5 and all(len(r.split(",")) == len(OLD_COLUMNS) for r in rows)  # begun by 0.23: as it was
+    mid = tmp_path / "mid"
+    mid.mkdir()
+    (mid / "nifty-chain-2026-12-29.csv").write_text(",".join(SOURCE_COLUMNS) + "\n", encoding="utf-8")
+    ChainRecorder(mid).write(snapshot)
+    rows = (mid / "nifty-chain-2026-12-29.csv").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 3 and all(len(r.split(",")) == len(SOURCE_COLUMNS) for r in rows)  # begun by 0.24-0.25
+    assert rows[1].endswith(",stream")
 
 
 def test_each_kept_shadow_quote_says_where_it_came_from() -> None:

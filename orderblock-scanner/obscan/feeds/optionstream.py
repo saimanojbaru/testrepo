@@ -50,7 +50,10 @@ MAX_CONNECTS = 3             # connections in a day, the first included
 RETRY_SEC = (30.0, 60.0)     # the wait before the second and the third
 MAX_KEYS = 300               # contracts subscribed in a day: the band follows NIFTY, so new strikes join
 HALT_WAIT_SEC = 4.0          # how long a stop waits for the connection to close
-KITE_INDEX_TOKENS = {"NSE:NIFTY 50": 256265}  # NIFTY's own instrument token on Kite
+# Kite's instrument tokens of the indices a snapshot asks with the options (an index's is its exchange token * 256 + 9,
+# the NSE index segment): NIFTY, whose price centres the strikes, and Bank Nifty and India VIX, written beside it. The
+# keys are ``indices``' Kite keys (a test holds them equal; this module stays off the rest of the app).
+KITE_INDEX_TOKENS = {"NSE:NIFTY 50": 256265, "NSE:NIFTY BANK": 260105, "NSE:INDIA VIX": 264969}
 KITE_FULL_BYTES = DEPTH_OFFSET + 2 * DEPTH_SIDE * DEPTH_ENTRY  # 184: a full-mode packet, with the book
 
 # A decoded frame: the broker's time of it (seconds; None: it did not say), the quotes with their book, and those with
@@ -237,10 +240,11 @@ def _close_quietly(ws: Any) -> None:
 
 # ----- the stream -------------------------------------------------------------------------------------------------
 class OptionStream:
-    """One broker connection for NIFTY's option quotes: what it subscribes, the latest quote of each, and whether it is
-    live enough to price from. The controller's ``step`` (twice a second) starts and stops it and its ``halt`` closes
-    it on a restart; the option snapshot's ``want`` and ``quotes`` (off the event loop) use it; its socket callbacks
-    run on its own thread. It outlives a restart with the same login, so the day's connections are counted once."""
+    """One broker connection for NIFTY's option quotes (and NIFTY, Bank Nifty and India VIX themselves): what it
+    subscribes, the latest quote of each, and whether it is live enough to price from. The controller's ``step``
+    (twice a second) starts and stops it and its ``halt`` closes it on a restart; the option snapshot's ``want`` and
+    ``quotes`` (off the event loop) use it; its socket callbacks run on its own thread. It outlives a restart with the
+    same login, so the day's connections are counted once."""
 
     def __init__(self, link: Link, ws_factory: WsFactory = default_ws_factory,
                  clock: Callable[[], float] = time.time) -> None:

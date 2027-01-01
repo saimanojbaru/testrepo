@@ -837,12 +837,14 @@ expiry-day studies have their own data. From 0.21.0 the app saves it on the phon
 [`docs/option-chain-recorder.md`](docs/option-chain-recorder.md).
 
 * **What**: NIFTY calls and puts of the current weekly expiry and the next, at the 13 strikes nearest the money
-  (50-point steps). That is 52 contracts, plus NIFTY itself, in one quote request.
+  (50-point steps). That is 52 contracts, plus NIFTY itself (and from 0.26.0 Bank Nifty and India VIX), in one
+  quote request.
 * **When**: every 5 seconds from 09:05:00 to 15:30:00 IST on trading days.
 * **Columns**: `time, epoch, spot, expiry, strike, type, ltp, bid, bid_qty, ask, ask_qty, oi, volume,
-  last_trade_epoch` (and from 0.24.0 `source`: `stream` or `request`). Quantities are in units, times are IST,
-  and epochs are Unix seconds.
-* **Files**: one CSV a day, `nifty-chain-YYYY-MM-DD.csv`, about 25 MB. The phone keeps the newest 10 days.
+  last_trade_epoch` (and from 0.24.0 `source`: `stream` or `request`; from 0.26.0 `banknifty, vix, bid_qty5,
+  ask_qty5`). Quantities are in units, times are IST, and epochs are Unix seconds.
+* **Files**: one CSV a day, `nifty-chain-YYYY-MM-DD.csv`, about 34 MB from 0.26.0 (an estimate). The phone keeps
+  the newest 10 days.
 * **Share**: on the Signals tab, *Option-chain recorder* lists each day with a Share button that opens the Android
   share sheet. On the desktop the button is Download.
 * **Shadow fills**: when the shadow bucket needs quotes, its legs join that moment's snapshot. One request serves
@@ -850,7 +852,7 @@ expiry-day studies have their own data. From 0.21.0 the app saves it on the phon
 * **Read-only**: quote requests only. A test fails if any engine file names a broker order endpoint.
 * **Off when**: the feed is the practice feed, or the feed is not running (not logged in). It runs whether Signals is
   on or off.
-* **Costs**: about 45-50 MB of mobile data a day (an estimate) and up to about 250 MB of storage. That is 360 of
+* **Costs**: about 45-50 MB of mobile data a day (an estimate) and up to about 340 MB of storage. That is 360 of
   Upstox's 2,000 quote requests allowed per 30 minutes.
 
 For a full day, the app must be open and logged in to the broker from 09:05. The broker's login lasts one day.

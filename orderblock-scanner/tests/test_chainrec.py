@@ -12,8 +12,19 @@ from datetime import date
 from pathlib import Path
 
 from obscan import chainrec
-from obscan.chainrec import (COLUMNS, KEEP_FILES, OLD_COLUMNS, SOURCE_COLUMNS, ChainRecorder, Snapshot, band, file_name,
-                             lines, next_start, take)
+from obscan.chainrec import (
+    COLUMNS,
+    KEEP_FILES,
+    OLD_COLUMNS,
+    SOURCE_COLUMNS,
+    ChainRecorder,
+    Snapshot,
+    band,
+    file_name,
+    lines,
+    next_start,
+    take,
+)
 from obscan.controller import Controller
 from obscan.drivers import PriceBook
 from obscan.feeds.base import Tick
@@ -40,11 +51,13 @@ def close_of(day: int) -> int:
 MON, TUE, NEXT, FAR = day_of(2026, 12, 28), day_of(2026, 12, 29), day_of(2027, 1, 5), day_of(2027, 1, 12)
 EVE, EXP = day_of(2027, 1, 4), day_of(2027, 1, 5)
 SPOT = 26012.35
+BANK_LEVEL, VIX_LEVEL = 59321.6, 13.42
 
 
 class Desk:
     """Made-up NIFTY contracts and quotes: calls and puts at 25,000 to 27,000, priced from ``book`` ((kind, strike) ->
-    (last, bid, ask)) or else from the distance to the money, the index at ``index``. Records each request's labels."""
+    (last, bid, ask)) or else from the distance to the money, NIFTY at ``index``, Bank Nifty at ``bank`` and India VIX
+    at ``vix`` (None: the broker did not price it). Records each request's labels."""
 
     broker = "upstox"
 
@@ -54,6 +67,8 @@ class Desk:
         self.listed = 0
         self.fail = False
         self.index: float | None = SPOT
+        self.bank: float | None = BANK_LEVEL
+        self.vix: float | None = VIX_LEVEL
         self.now = 0
         self.unpriced: set[str] = set()
         self.book: dict[tuple[str, float], tuple[float, float, float]] = {}
@@ -72,8 +87,9 @@ class Desk:
         out = {}
         for c in contracts:
             if c.kind == "IDX":
-                if self.index is not None:
-                    out[c.key] = Quote(self.index, None, None)
+                level = {"Nifty 50": self.index, "Nifty Bank": self.bank, "India VIX": self.vix}[c.label]
+                if level is not None:
+                    out[c.key] = Quote(level, None, None)
                 continue
             if c.label in self.unpriced:
                 continue
@@ -81,7 +97,7 @@ class Desk:
             price = round(max(inner, 0.0) + 40.0, 2)
             last, bid, ask = self.book.get((c.kind, c.strike), (price, round(price - 0.1, 2), round(price + 0.1, 2)))
             out[c.key] = Quote(last, bid, ask, oi=1_250_000.0, volume=6_500_000.0, ltt=self.now - 2, bid_qty=650.0,
-                               ask_qty=975.0)
+                               ask_qty=975.0, bid_qty5=3_900.0, ask_qty5=4_550.0)
         return out
 
 
@@ -118,8 +134,10 @@ def test_a_snapshot_is_one_request_with_nifty_and_becomes_one_row_per_priced_con
     desk = Desk(TUE, NEXT)
     desk.now = at(9, 15, TUE, 5)
     snap = take(desk, 26_010.0, [], True, set(), lambda: desk.now)
-    assert len(desk.asked) == 1 and desk.asked[0][-1] == "Nifty 50" and len(desk.asked[0]) == 53
-    assert snap.spot == SPOT and len(snap.quotes) == 52  # the index's own quote is the spot, not a row
+    assert len(desk.asked) == 1 and len(desk.asked[0]) == 55  # the 52 options and three indices, in one request
+    assert desk.asked[0][-3:] == ["Nifty 50", "Nifty Bank", "India VIX"]
+    assert snap.spot == SPOT and len(snap.quotes) == 52  # the indices' own quotes are levels, not rows
+    assert snap.levels == {"BANKNIFTY": BANK_LEVEL, "INDIAVIX": VIX_LEVEL}
     rec = ChainRecorder(tmp_path / "chain")
     assert rec.write(snap) == 52
     path = tmp_path / "chain" / "nifty-chain-2026-12-29.csv"
@@ -129,10 +147,15 @@ def test_a_snapshot_is_one_request_with_nifty_and_becomes_one_row_per_priced_con
     assert row == {"time": "09:15:05", "epoch": str(desk.now), "spot": "26012.35", "expiry": "2026-12-29",
                    "strike": "25700", "type": "CE", "ltp": "352.35", "bid": "352.25", "bid_qty": "650",
                    "ask": "352.45", "ask_qty": "975", "oi": "1250000", "volume": "6500000",
-                   "last_trade_epoch": str(desk.now - 2), "source": "request"}
+                   "last_trade_epoch": str(desk.now - 2), "source": "request", "banknifty": "59321.6",
+                   "vix": "13.42", "bid_qty5": "3900", "ask_qty5": "4550"}
     desk.unpriced = {f"NIFTY 26000 PE {TUE}"}  # a contract the broker did not price is left out, not made up
     assert rec.write(take(desk, 26_010.0, [], True, set(), lambda: desk.now + 5)) == 51
     assert len(rows_of(path)) == 103 and path.read_text(encoding="utf-8").count("time,epoch") == 1
+    desk.bank = None  # an index the broker did not price is left blank, never carried over from the last snapshot
+    assert rec.write(take(desk, 26_010.0, [], True, set(), lambda: desk.now + 10)) == 51
+    last = rows_of(path)[-1]
+    assert (last["banknifty"], last["vix"], last["spot"]) == ("", "13.42", "26012.35")
 
 
 def test_without_a_feed_price_the_broker_gives_nifty_first() -> None:
@@ -204,15 +227,22 @@ def test_numbers_read_short_and_missing_ones_stay_empty() -> None:
     assert chainrec._num(112.4) == "112.4" and chainrec._num(112.45) == "112.45" and chainrec._num(None) == ""
 
 
-def test_quotes_carry_the_best_bid_and_ask_quantities() -> None:
+def test_quotes_carry_the_best_bid_and_ask_quantities_and_the_best_five_levels_summed() -> None:
     upstox = {"last_price": 112.5, "oi": 10, "volume": 20, "last_trade_time": "1767000000000",
               "depth": {"buy": [{"price": 112.4, "quantity": 650, "orders": 3}, {"price": 0, "quantity": 0}],
                         "sell": [{"price": 0, "quantity": 0}, {"price": 112.6, "quantity": 975, "orders": 2}]}}
     q = _depth_quote(upstox)
     assert (q.bid, q.bid_qty, q.ask, q.ask_qty, q.ltt) == (112.4, 650.0, 112.6, 975.0, 1767000000)
+    assert (q.bid_qty5, q.ask_qty5) == (650.0, 975.0)  # one priced level each side
     kite = {"last_price": 3.0, "depth": {"buy": [{"price": 0, "quantity": 0}], "sell": []}}
     q = _depth_quote(kite)
-    assert (q.bid, q.bid_qty, q.ask, q.ask_qty) == (None, 0.0, None, 0.0)
+    assert (q.bid, q.bid_qty, q.ask, q.ask_qty, q.bid_qty5, q.ask_qty5) == (None, 0.0, None, 0.0, 0.0, 0.0)
+    offers = [{"price": 112.6 + i / 10, "quantity": 10 * (i + 1)} for i in range(6)]
+    deep = {"last_price": 112.5, "depth": {
+        "buy": [{"price": 112.4 - i / 10, "quantity": 100 * (i + 1)} for i in range(6)],
+        "sell": [{"price": 0, "quantity": 7}, *offers]}}
+    q = _depth_quote(deep)  # six levels a side and an empty one: the best five priced levels, summed
+    assert (q.bid_qty, q.bid_qty5, q.ask_qty, q.ask_qty5) == (100.0, 1500.0, 10.0, 150.0)
 
 
 def runtime(desk: Desk, prices: PriceBook, now: list[int]) -> object:
@@ -237,13 +267,13 @@ def test_the_shadow_fills_come_from_the_recorded_snapshot(tmp_path: Path) -> Non
     controller.hub.broadcast = lambda msg: None  # type: ignore[method-assign]
     controller.strategies_message = lambda: {"type": "strategies"}  # type: ignore[method-assign]
     assert asyncio.run(controller.option_step()) is False  # the recorder's 15:19:05 snapshot: nothing for the shadow
-    assert len(desk.asked) == 1 and len(desk.asked[0]) == 53
+    assert len(desk.asked) == 1 and len(desk.asked[0]) == 55
     now[0] = desk.now = at(15, 20, EVE)
     assert asyncio.run(controller.option_step()) is True  # the condor's decision: one request serves both
     assert len(desk.asked) == 2
     asked = desk.asked[1]
     assert f"NIFTY 26500 CE {EXP}" in asked and f"NIFTY 25500 PE {EXP}" in asked  # the wings, beyond the 13 strikes
-    assert len(asked) == len(set(asked)) == 53 + 2  # the band, NIFTY and the two wings; the shorts were in the band
+    assert len(asked) == len(set(asked)) == 55 + 2  # the band, 3 indices, the two wings; the shorts were in the band
     pos = controller.strategies.shadow_run.positions[0]
     assert pos["decision"]["k"] == 26000.0 and pos["in_at"] == at(15, 20, EVE)
     rows = rows_of(tmp_path / "chain" / file_name(EVE))

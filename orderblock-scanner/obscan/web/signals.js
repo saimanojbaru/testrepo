@@ -247,7 +247,7 @@ function chainHtml(c) {
     <small>${esc(c.what)}</small>
     ${files ? `<ul class="sg-shadow-list">${files}</ul>` : '<div class="empty small">No day recorded yet.</div>'}
     <small class="msg" data-k="chainmsg"></small>
-    <small class="note">The phone keeps the last ${c.keep} days, about 25 MB each: share a day's file (Drive, mail)
+    <small class="note">The phone keeps the last ${c.keep} days, about 34 MB each: share a day's file (Drive, mail)
       to keep it. Columns: ${esc((c.columns || []).join(", "))}. Quantities are in units; times are IST; the epochs are
       seconds.</small>
   </div>`;

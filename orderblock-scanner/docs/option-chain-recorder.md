@@ -41,8 +41,9 @@ Not financial advice.
 
 * **One CSV a day**, named `nifty-chain-YYYY-MM-DD.csv`. It is kept in the app's own storage (`chain/` beside
   `settings.json`). The header is the first line, and rows are added as the day goes on.
-* **Size**: about 240,000 rows and 25 MB a day. The phone keeps the newest 10 days and deletes older ones when a new
-  day starts, so the files can use up to about 250 MB.
+* **Size**: about 240,000 rows a day; about 34 MB a day from 0.26.0, about 27 MB before (estimated from a typical
+  row, not measured on a phone). The phone keeps the newest 10 days and deletes older ones when a new day starts, so
+  the files can use up to about 340 MB.
 * **Sharing**: Trading ideas tab, *Option-chain recorder*. Each day is listed with its size and a **Share** button. Share
   opens the Android share sheet (Drive, Gmail, Files and so on). On the desktop the button is **Download**. Today's
   file can be shared while it is still being written: the copy ends at the last complete row.
@@ -67,14 +68,19 @@ Not financial advice.
 | `volume` | Volume traded today, in units, as reported |
 | `last_trade_epoch` | Time of the last trade, Unix seconds; empty when the broker sends none |
 | `source` | `stream` or `request`: where this row's price came from (0.24.0) |
+| `banknifty` | Bank Nifty's index level at the snapshot, from the same request or the stream; empty when not priced (0.26.0) |
+| `vix` | India VIX at the snapshot, the same way; empty when not priced (0.26.0) |
+| `bid_qty5` | Quantity on the best five bids, summed, in units; empty when the broker sent no book or no bids (0.26.0) |
+| `ask_qty5` | Quantity on the best five offers, summed, in units; empty when the broker sent no book or no offers (0.26.0) |
 
 If the broker does not price a contract in a snapshot, that contract has no row for it. Nothing is filled in. A day's
-file begun by 0.23.0 or earlier keeps its 14 columns, without `source`, to the end of that day. The next day's file
-has 15.
+file begun by 0.23.0 or earlier keeps its 14 columns, without `source`, to the end of that day, and one begun by
+0.24 or 0.25 keeps its 15, without the last four. The next day's file has 19.
 
 ## The option stream (0.24.0)
 
-* **What**: a live market-data stream for the snapshot's contracts, NIFTY and any shadow legs, in the broker's full
+* **What**: a live market-data stream for the snapshot's contracts, NIFTY (from 0.26.0 also Bank Nifty and India
+  VIX) and any shadow legs, in the broker's full
   mode (last price, best bid and ask with their quantities, volume, open interest and last trade time). Upstox: its
   V3 market-data feed. Kite: its ticker, in full mode, by instrument token. Market data only.
 * **When**: 09:15 to 15:10 IST on trading days. It connects only after the stock feed has been connected for a
@@ -118,20 +124,21 @@ snapshot can fall within the same 5 seconds as the regular one.
   afterwards.
 * **Spacing**: snapshots are about 5 seconds apart, not exactly. Each row's time is when its reply came.
 
-## Draft: Bank Nifty, India VIX and the five-level book (not released)
+## Bank Nifty, India VIX and the five-level book (0.26.0)
 
-Asked by the research-lab channel on 1 Jan 2027 so intraday news reactions can be studied against the book, not
-only the last trade. Four columns are added at the end of each row; a day's file begun by an older version keeps
-its layout to the end of the day (14 columns from 0.21-0.23, 15 from 0.24-0.25, 19 from this change).
+Asked by the research-lab channel on 1 Jan 2027, so intraday news reactions can be studied against the book, not
+only the last trade. The four columns at the end of each row (see *Columns*) are new; a day's file begun by an older
+version keeps its layout to the end of the day (14 columns from 0.21-0.23, 15 from 0.24-0.25, 19 from 0.26.0).
 
-| Column | What it holds |
-|---|---|
-| `banknifty` | Nifty Bank's level at the snapshot, asked in the same broker request as NIFTY and the options |
-| `vix` | India VIX at the snapshot, same request |
-| `bid_qty5` | quantity on the best five bids, summed; blank when the broker sent no book |
-| `ask_qty5` | quantity on the best five offers, summed; blank when the broker sent no book |
-
-Both the stream (Upstox full mode and Kite full mode send five levels) and the quote request (the `depth` lists)
-fill the book columns. Two more index quotes ride in each snapshot's request; the stream's subscriptions do not
-change. Files grow by about a fifth (roughly 30 MB a day). Market data only: no orders. Nothing else changes: no
-rule, count, fingerprint, stream setting or stock-feed subscription.
+* **Bank Nifty and India VIX are index levels, not options.** No Bank Nifty option is recorded, so Bank Nifty
+  options still have no recorded bid or ask. The two levels ride with NIFTY: in the snapshot's request, and on the
+  option stream while it is live, which subscribes them as it does NIFTY (2 of its 300 keys a day). On Kite it
+  subscribes them by their index tokens, 260105 and 264969, beside NIFTY's 256265, so while the stream prices
+  everything a snapshot still asks for nothing. An index the broker does not price in a snapshot is left empty there,
+  never carried over from an earlier one.
+* **The five-level quantities are for the NIFTY options already recorded**: the quantity on the best five bids and
+  on the best five offers, each summed. The stream fills them (Upstox and Kite full mode both send five levels; a
+  deeper book counts its best five) and so does the request (the `depth` lists, empty levels skipped).
+* **Size**: about 34 MB a day instead of about 27, roughly a fifth more (estimated from a typical row).
+* Market data only: no orders. Nothing else changes: no rule, count, fingerprint, stream setting or stock-feed
+  subscription.
