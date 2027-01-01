@@ -491,9 +491,11 @@ per item in the order the items arrived. The next export replaces it.
 | `stocks`, `link` | The stocks tagged when it was saved, separated by spaces; the link to the filing or article |
 | `nse_file_time_ist` | NSE filings only: the time stamped in the filing's file name |
 
-* It holds what was saved, as it was saved. Practice items are never saved, and the May move sectors, the trackers
-  and the price lines are worked out for the screen, so none of them are in it. News is saved only while the app
-  reads it (Settings, Events), so a time the app was not running is a gap.
+* It holds the items as they were saved. Practice items are never saved. The May move sectors and the live tracker
+  are worked out for the screen. The price record around each item (for a stock or index on the app's feed, the
+  price from 2 minutes before to 30 minutes after) is saved in a separate folder on the phone. None of these are in
+  this file. News is saved only while the app reads it (Settings, Events), so a time the app was not running is a
+  gap.
 * A cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet shows a headline instead of
   running it, and every item stays on one line.
 * The phone writes the file and then opens the share sheet. On a busy week this can take a few seconds.

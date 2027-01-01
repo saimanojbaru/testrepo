@@ -3,8 +3,9 @@ the moment this app recorded it, as the News engine saved them (``NewsBook.saved
 news folder, and the next export replaces it. The phone shares that file and a computer downloads it.
 
 Display only, like the rest of the News tab: it reads the saved items and nothing else, and it feeds no alert, grade,
-plan, cost or forward test. The sectors, trackers and price lines on a row are worked out for the screen, so the file
-does not hold them: it holds what was saved, as it was saved.
+plan, cost or forward test. It holds the items as they were saved. A row's May move sectors and live tracker are
+worked out for the screen, and the price record around each item is saved apart (``obscan.newsprice``), so the file
+holds none of them.
 """
 
 from __future__ import annotations
