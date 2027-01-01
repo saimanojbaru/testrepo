@@ -12,7 +12,8 @@ from datetime import date
 from pathlib import Path
 
 from obscan import chainrec
-from obscan.chainrec import COLUMNS, KEEP_FILES, ChainRecorder, Snapshot, band, file_name, lines, next_start, take
+from obscan.chainrec import (COLUMNS, KEEP_FILES, OLD_COLUMNS, SOURCE_COLUMNS, ChainRecorder, Snapshot, band, file_name,
+                             lines, next_start, take)
 from obscan.controller import Controller
 from obscan.drivers import PriceBook
 from obscan.feeds.base import Tick
@@ -196,8 +197,10 @@ def test_after_three_failures_in_a_row_it_tries_every_30_seconds(tmp_path: Path)
 def test_numbers_read_short_and_missing_ones_stay_empty() -> None:
     contract = Contract("k", "NIFTY", "PE", 26_000.0, close_of(TUE), 65, "x")
     snap = Snapshot(at(12, 0, TUE), 26_000.0, [contract], {"k": Quote(0.05, None, 0.1, ltt=None)})
-    assert lines(snap) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,,request\n"]
-    assert lines(snap, source=False) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,\n"]
+    assert lines(snap) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,,request,,,,\n"]
+    assert lines(snap, SOURCE_COLUMNS) == [
+        f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,,request\n"]
+    assert lines(snap, OLD_COLUMNS) == [f"12:00:00,{at(12, 0, TUE)},26000,2026-12-29,26000,PE,0.05,,0,0.1,0,0,0,\n"]
     assert chainrec._num(112.4) == "112.4" and chainrec._num(112.45) == "112.45" and chainrec._num(None) == ""
 
 

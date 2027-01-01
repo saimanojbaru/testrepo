@@ -90,6 +90,8 @@ class Quote:
     bid_qty: float = 0.0    # quantity at the best bid and the best ask, in units, as the broker reports them
     ask_qty: float = 0.0
     src: str = "request"    # where it came from: "request" (a quote request) or "stream" (the option stream)
+    bid_qty5: float = 0.0   # quantity on the best five bids and the best five offers, summed (0: the broker sent
+    ask_qty5: float = 0.0   # no book); the recorder writes them so the book's lean can be studied later
 
     @property
     def mid(self) -> float:
@@ -406,7 +408,9 @@ def _depth_quote(row: dict[str, Any]) -> Quote:
                  float(sell[0]["price"]) if sell else None, float(row.get("oi") or 0),
                  float(row.get("volume") or 0), trade_time(row.get("last_trade_time")),
                  bid_qty=float(buy[0].get("quantity") or 0) if buy else 0.0,
-                 ask_qty=float(sell[0].get("quantity") or 0) if sell else 0.0)
+                 ask_qty=float(sell[0].get("quantity") or 0) if sell else 0.0,
+                 bid_qty5=sum(float(d.get("quantity") or 0) for d in buy[:5]),
+                 ask_qty5=sum(float(d.get("quantity") or 0) for d in sell[:5]))
 
 
 def upstox_quotes(http: Http, token: str, keys: list[str]) -> dict[str, Quote]:

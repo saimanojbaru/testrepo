@@ -117,3 +117,21 @@ snapshot can fall within the same 5 seconds as the regular one.
 * **Gaps stay gaps.** If the phone has no network, the snapshots for that time are missing. Nothing is filled in
   afterwards.
 * **Spacing**: snapshots are about 5 seconds apart, not exactly. Each row's time is when its reply came.
+
+## Draft: Bank Nifty, India VIX and the five-level book (not released)
+
+Asked by the research-lab channel on 1 Jan 2027 so intraday news reactions can be studied against the book, not
+only the last trade. Four columns are added at the end of each row; a day's file begun by an older version keeps
+its layout to the end of the day (14 columns from 0.21-0.23, 15 from 0.24-0.25, 19 from this change).
+
+| Column | What it holds |
+|---|---|
+| `banknifty` | Nifty Bank's level at the snapshot, asked in the same broker request as NIFTY and the options |
+| `vix` | India VIX at the snapshot, same request |
+| `bid_qty5` | quantity on the best five bids, summed; blank when the broker sent no book |
+| `ask_qty5` | quantity on the best five offers, summed; blank when the broker sent no book |
+
+Both the stream (Upstox full mode and Kite full mode send five levels) and the quote request (the `depth` lists)
+fill the book columns. Two more index quotes ride in each snapshot's request; the stream's subscriptions do not
+change. Files grow by about a fifth (roughly 30 MB a day). Market data only: no orders. Nothing else changes: no
+rule, count, fingerprint, stream setting or stock-feed subscription.

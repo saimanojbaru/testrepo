@@ -512,7 +512,7 @@ def test_the_recorder_says_where_each_price_came_from_and_keeps_an_old_files_col
     rec = ChainRecorder(tmp_path / "chain")
     assert rec.write(snapshot) == 2
     text = (tmp_path / "chain" / "nifty-chain-2026-12-29.csv").read_text(encoding="utf-8").splitlines()
-    assert text[0] == ",".join(COLUMNS) and COLUMNS[-1] == "source"
+    assert text[0] == ",".join(COLUMNS) and "source" in COLUMNS and COLUMNS[-2:] == ("bid_qty5", "ask_qty5")
     assert text[1].endswith(",stream") and text[2].endswith(",request")
     old = tmp_path / "old"
     old.mkdir()

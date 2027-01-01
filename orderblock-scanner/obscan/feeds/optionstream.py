@@ -96,19 +96,26 @@ def _upstox_quote(feed: pw.Fields) -> tuple[Quote, bool] | None:
     ltp = (pw.double(ltpc, 1) or 0.0) if ltpc is not None else 0.0
     ltt_ms = pw.int64(ltpc, 2) if ltpc is not None else None
     bid = ask = None
-    bid_qty = ask_qty = oi = volume = 0.0
+    bid_qty = ask_qty = bid_qty5 = ask_qty5 = oi = volume = 0.0
     if market is not None:
         level = pw.message(market, 2)
-        best = level.get(1, []) if level else []
-        if best and isinstance(best[0], bytes):
-            q = pw.parse(best[0])
+        book = [pw.parse(raw) for raw in (level.get(1, []) if level else [])[:5] if isinstance(raw, bytes)]
+        if book:
+            q = book[0]
             bid, ask = pw.double(q, 2) or None, pw.double(q, 4) or None
             bid_qty, ask_qty = float(pw.int64(q, 1) or 0), float(pw.int64(q, 3) or 0)
+            bid_qty5 = sum(float(pw.int64(e, 1) or 0) for e in book)  # full mode sends five levels
+            ask_qty5 = sum(float(pw.int64(e, 3) or 0) for e in book)
         oi, volume = pw.double(market, 7) or 0.0, float(pw.int64(market, 6) or 0)
     if not ltp and bid is None and ask is None:
         return None
     return Quote(ltp, bid, ask, oi, volume, int(ltt_ms // 1000) if ltt_ms else None, bid_qty=bid_qty,
-                 ask_qty=ask_qty, src=SOURCE), market is not None
+                 ask_qty=ask_qty, src=SOURCE, bid_qty5=bid_qty5, ask_qty5=ask_qty5), market is not None
+
+
+def _qty(packet: bytes, at: int) -> float:
+    """The quantity of one Kite depth entry {quantity, price, orders} starting at byte ``at``."""
+    return float(struct.unpack_from(">I", packet, at)[0])
 
 
 def kite_quotes(frame: bytes, keys: dict[int, str]) -> Decoded:
@@ -128,12 +135,14 @@ def kite_quotes(frame: bytes, keys: dict[int, str]) -> Decoded:
         if key is None:
             continue
         book = len(packet) == KITE_FULL_BYTES
-        bid_qty = float(struct.unpack_from(">I", packet, DEPTH_OFFSET)[0]) if book else 0.0
-        ask_qty = float(struct.unpack_from(">I", packet, DEPTH_OFFSET + DEPTH_SIDE * DEPTH_ENTRY)[0]) if book else 0.0
+        sell_at = DEPTH_OFFSET + DEPTH_SIDE * DEPTH_ENTRY
+        bids = [_qty(packet, DEPTH_OFFSET + i * DEPTH_ENTRY) for i in range(DEPTH_SIDE)] if book else []
+        asks = [_qty(packet, sell_at + i * DEPTH_ENTRY) for i in range(DEPTH_SIDE)] if book else []
+        bid_qty, ask_qty = (bids[0] if bids else 0.0), (asks[0] if asks else 0.0)
         (full if book else partial)[key] = Quote(
             raw["ltp"], raw.get("bid") or None, raw.get("ask") or None, float(raw.get("oi") or 0),
             float(raw.get("volume") or 0), raw.get("last_trade_time") or None, bid_qty=bid_qty, ask_qty=ask_qty,
-            src=SOURCE)
+            src=SOURCE, bid_qty5=sum(bids), ask_qty5=sum(asks))
     return newest, full, partial
 
 

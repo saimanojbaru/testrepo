@@ -15,13 +15,13 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from .calendar import is_session
-from .indices import BY_SYMBOL
+from .indices import BY_SYMBOL, VIX
 from .options import Contract, OptionDesk, Quote
 from .timeutil import day_start_utc, ist_day, ist_seconds_of_day
 
@@ -41,14 +41,17 @@ KEEP_FILES = 10             # days kept on the phone, newest first: about 25 MB 
 FOLDER = "chain"
 NAME = re.compile(r"^nifty-chain-(\d{4}-\d{2}-\d{2})\.csv$")
 COLUMNS = ("time", "epoch", "spot", "expiry", "strike", "type", "ltp", "bid", "bid_qty", "ask", "ask_qty", "oi",
-           "volume", "last_trade_epoch", "source")
-OLD_COLUMNS = COLUMNS[:-1]  # 0.21 to 0.23: no source column (every price was a request's)
+           "volume", "last_trade_epoch", "source", "banknifty", "vix", "bid_qty5", "ask_qty5")
+SOURCE_COLUMNS = COLUMNS[:15]  # 0.24 to 0.25: no Bank Nifty, VIX or five-level book
+OLD_COLUMNS = COLUMNS[:14]     # 0.21 to 0.23: no source column (every price was a request's)
+CONTEXT = ("BANKNIFTY", VIX.symbol)  # index levels written beside NIFTY on every row, asked in the same request
 HEADER = ",".join(COLUMNS) + "\n"
 EPOCH_DAY = date(1970, 1, 1)
 WHAT = (f"NIFTY options, current and next weekly, the {2 * SIDE_STRIKES + 1} strikes nearest the money "
         f"({STRIKE_STEP}-point steps), every {EVERY_SEC} s from 09:05 to 15:30: last price, bid and ask with their "
-        "quantities, OI, volume and last trade time, plus NIFTY, and where each price came from (stream or "
-        "request). One CSV a day. Market data only: no orders.")
+        "quantities, the quantity on the best five bids and offers, OI, volume and last trade time, plus NIFTY, "
+        "Bank Nifty and India VIX, and where each price came from (stream or request). One CSV a day. Market data "
+        "only: no orders.")
 
 
 @dataclass
@@ -57,14 +60,15 @@ class Snapshot:
     spot: float | None               # NIFTY then: the exchange's quote, else the feed's last price
     contracts: list[Contract]        # every option asked: the band and any shadow legs
     quotes: dict[str, Quote]         # by contract key; a contract the broker did not price is absent
+    levels: dict[str, float] = field(default_factory=dict)  # Bank Nifty and India VIX then, by symbol, when priced
 
 
-def index_contract(broker: str) -> Contract | None:
-    """NIFTY itself, asked in the same request as the options, so each snapshot's spot is the exchange's at that
-    moment. None for the practice desk, which has no index quotes."""
-    spec = BY_SYMBOL[UNDERLYING]
+def index_contract(broker: str, symbol: str = UNDERLYING) -> Contract | None:
+    """An index (NIFTY by default), asked in the same request as the options, so each snapshot's levels are the
+    exchange's at that moment. None for the practice desk, which has no index quotes."""
+    spec = VIX if symbol == VIX.symbol else BY_SYMBOL[symbol]
     key = {"upstox": spec.upstox, "kite": spec.kite}.get(broker, "")
-    return Contract(key, UNDERLYING, "IDX", 0.0, 0, 0, spec.name) if key else None
+    return Contract(key, symbol, "IDX", 0.0, 0, 0, spec.name) if key else None
 
 
 def band(listed: Iterable[Contract], spot: float, now: int) -> list[Contract]:
@@ -90,25 +94,34 @@ def take(desk: OptionDesk, spot: float | None, extra: Sequence[Contract], record
     if record and spot:
         for c in band(desk.contracts(UNDERLYING, spot, watched), spot, int(clock())):
             contracts.setdefault(c.key, c)
-    asked = [*contracts.values(), *([index] if index is not None else [])]
+    context = [c for c in (index_contract(desk.broker, s) for s in CONTEXT) if c is not None] if record else []
+    asked = [*contracts.values(), *([index] if index is not None else []), *context]
     quotes = desk.quotes(asked, spot or 0.0, live=True) if asked else {}
     level = quotes.pop(index.key, None) if index is not None else None
+    levels = {}
+    for c in context:
+        got = quotes.pop(c.key, None)
+        if got is not None and got.ltp > 0:
+            levels[c.underlying] = got.ltp
     return Snapshot(int(clock()), level.ltp if level is not None and level.ltp > 0 else spot,
-                    list(contracts.values()), quotes)
+                    list(contracts.values()), quotes, levels)
 
 
-def lines(snap: Snapshot, source: bool = True) -> list[str]:
-    """A snapshot as CSV rows, one per contract the broker priced, in ``COLUMNS`` order (``OLD_COLUMNS`` without
-    ``source``: a day's file begun without the column)."""
+def lines(snap: Snapshot, columns: Sequence[str] = COLUMNS) -> list[str]:
+    """A snapshot as CSV rows, one per contract the broker priced, in the order of ``columns``: ``COLUMNS`` for a
+    new day's file, or the shorter layout a day's file begun by an older version has (it keeps it to the end of the
+    day). The five-level quantities are blank when the broker sent no book."""
     when, spot = hms(snap.at), _num(snap.spot)
+    bank, vix = _num(snap.levels.get("BANKNIFTY")), _num(snap.levels.get(VIX.symbol))
     out = []
     for c in snap.contracts:
         q = snap.quotes.get(c.key)
         if q is None:
             continue
-        out.append(",".join((when, str(snap.at), spot, day_text(ist_day(c.expiry)), _num(c.strike), c.kind,
-                             _num(q.ltp), _num(q.bid), _num(q.bid_qty), _num(q.ask), _num(q.ask_qty), _num(q.oi),
-                             _num(q.volume), str(q.ltt) if q.ltt else "", *((q.src,) if source else ()))) + "\n")
+        row = (when, str(snap.at), spot, day_text(ist_day(c.expiry)), _num(c.strike), c.kind, _num(q.ltp),
+               _num(q.bid), _num(q.bid_qty), _num(q.ask), _num(q.ask_qty), _num(q.oi), _num(q.volume),
+               str(q.ltt) if q.ltt else "", q.src, bank, vix, _num(q.bid_qty5 or None), _num(q.ask_qty5 or None))
+        out.append(",".join(row[:len(columns)]) + "\n")
     return out
 
 
@@ -124,7 +137,7 @@ class ChainRecorder:
         self._day = -1
         self.error: tuple[int, str] | None = None
         self.fails = 0                  # failed snapshots in a row
-        self._layout: tuple[Path, bool] | None = None  # a day's file and whether it has the source column
+        self._layout: tuple[Path, tuple[str, ...]] | None = None  # a day's file and the columns it began with
 
     @staticmethod
     def in_window(now: int) -> bool:
@@ -154,7 +167,7 @@ class ChainRecorder:
         day = ist_day(snap.at)
         path = self.folder / file_name(day)
         new = not path.is_file() or path.stat().st_size == 0
-        rows = lines(snap, source=new or self._has_source(path))
+        rows = lines(snap, COLUMNS if new else self._columns(path))
         if not rows:
             self.error = (snap.at, "no NIFTY price to pick the strikes from" if snap.spot is None
                           else "the broker sent no quotes for the NIFTY options")
@@ -163,7 +176,7 @@ class ChainRecorder:
         with path.open("a", encoding="utf-8", newline="") as fh:
             fh.write((HEADER if new else "") + "".join(rows))
         if new:
-            self._layout = (path, True)
+            self._layout = (path, COLUMNS)
             self._prune()
         if day != self._day:
             self._day, self.snapshots = day, 0
@@ -171,16 +184,16 @@ class ChainRecorder:
         self.last_at, self.last_rows, self.error, self.fails = snap.at, len(rows), None, 0
         return len(rows)
 
-    def _has_source(self, path: Path) -> bool:
-        """Whether a day's file has the source column: read from its header once, so a file begun by 0.23 keeps
-        its 14 columns to the end of the day."""
+    def _columns(self, path: Path) -> tuple[str, ...]:
+        """The columns a day's file began with, read from its header once, so a file begun by an older version keeps
+        its layout to the end of the day (14 columns from 0.21-0.23, 15 from 0.24-0.25)."""
         if self._layout is None or self._layout[0] != path:
             try:
                 with path.open(encoding="utf-8") as fh:
-                    head = fh.readline().strip()
+                    head = tuple(fh.readline().strip().split(","))
             except OSError:
-                head = ",".join(COLUMNS)
-            self._layout = (path, head.split(",") != list(OLD_COLUMNS))
+                head = COLUMNS
+            self._layout = (path, next((c for c in (OLD_COLUMNS, SOURCE_COLUMNS) if head == c), COLUMNS))
         return self._layout[1]
 
     def failed(self, now: int, exc: BaseException) -> None:
