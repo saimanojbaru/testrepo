@@ -100,6 +100,14 @@ def create_app(
             return JSONResponse({"detail": "no such file"}, status_code=404)
         return FileResponse(path, media_type="text/csv", filename=name)
 
+    @app.get("/api/news/files/{name}", response_model=None)
+    async def news_file(name: str) -> Response:
+        """The Events tab's latest export of saved news, as a download (the phone shares it through the share sheet)."""
+        path = controller.news_export_file(name)
+        if path is None:
+            return JSONResponse({"detail": "no such file"}, status_code=404)
+        return FileResponse(path, media_type="text/csv", filename=name)
+
     @app.get("/api/{rest:path}")
     async def api_get(request: Request) -> JSONResponse:
         return await answer("GET", request)

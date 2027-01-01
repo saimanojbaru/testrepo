@@ -450,6 +450,56 @@ the path to `docs/forward-test-protocol.md`, which a phone cannot open.
 The configuration hash is written into the journal but trades are not separated by it. 0.12.0 warns before a tested
 rule changes. It does not change the counting, because that would change the registered test.
 
+## Bank Nifty, India VIX and the five-level book; the news as a CSV (0.26.0)
+
+Two changes asked for by the research-lab channel on 1 Jan 2027, so intraday news reactions can be studied against
+the order book and not only the last trade. Install before 09:00 IST or after 15:31 on a trading day, never in
+between. Nothing else changes: no zone alert, tier, grade, plan, cost, rule, count, fingerprint, stream setting or
+stock-feed subscription.
+
+**The option-chain recorder gains four columns** at the end of each row (details in
+[`docs/option-chain-recorder.md`](docs/option-chain-recorder.md)):
+
+| Column | What it holds |
+|---|---|
+| `banknifty` | Bank Nifty's index level at the snapshot; empty when the broker did not price it |
+| `vix` | India VIX at the snapshot, the same way |
+| `bid_qty5` | Quantity on the best five bids of that NIFTY option, summed, in units; empty without a book or bids |
+| `ask_qty5` | Quantity on the best five offers, summed; empty without a book or offers |
+
+* **Index levels, not Bank Nifty options.** No Bank Nifty option is recorded, so their bid and ask are still not on
+  the phone. The two levels ride in each snapshot with NIFTY: in the quote request, and on the option stream while
+  it is live (2 of its 300 keys a day). On Kite the stream subscribes them by their index tokens, 260105 and 264969;
+  the draft had left these out, so every streamed snapshot would have sent a quote request for the two.
+* **Five levels** come from both brokers' streams (full mode sends five) and from the quote request (empty levels
+  skipped; a deeper book counts its best five).
+* A day's file begun by an older version keeps its columns to the end of that day. Files grow to about 34 MB a day,
+  from about 27 (estimated from a typical row, not measured on a phone), so the 10 days kept can use about 340 MB.
+
+**Events: Share 7 days** (Download 7 days on a computer) sends every news item the phone saved in the last 7 Indian
+days, today's included (all the phone keeps), as one CSV file: `obscan-news-YYYY-MM-DD-to-YYYY-MM-DD.csv`, one row
+per item in the order the items arrived. The next export replaces it.
+
+| Column | What it holds |
+|---|---|
+| `arrived_ist`, `arrived_epoch` | When this app recorded the item: Indian time to the second, and Unix seconds (the phone's clock) |
+| `source_time_ist`, `source_time_epoch` | The source's own time; empty when the source gives none |
+| `gap_sec` | Arrival minus source time, in seconds; empty without a source time; below zero if the phone's clock is slow |
+| `backlog` | `yes` when the item was already out before the app began reading that source: its gap is time the app was not reading, not the source's delay |
+| `source`, `source_time_is` | The source, and what its time means (`NSE published`, `Published`, `GDELT saw`, `Released`) |
+| `kind`, `title`, `detail` | `filing` or `headline`; the headline, or the company for a filing; a filing's subject, or a GDELT story's outlet |
+| `stocks`, `link` | The stocks tagged when it was saved, separated by spaces; the link to the filing or article |
+| `nse_file_time_ist` | NSE filings only: the time stamped in the filing's file name |
+
+* It holds what was saved, as it was saved. Practice items are never saved, and the May move sectors, the trackers
+  and the price lines are worked out for the screen, so none of them are in it. News is saved only while the app
+  reads it (Settings, Events), so a time the app was not running is a gap.
+* A cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet shows a headline instead of
+  running it, and every item stays on one line.
+* The phone writes the file and then opens the share sheet. On a busy week this can take a few seconds.
+
+Display only and market data only. Not financial advice.
+
 ## Expired option history from Upstox (0.25.1)
 
 *Settings, Tools, Fetch expired option history* downloads the 1-minute prices of expired NIFTY and Bank Nifty

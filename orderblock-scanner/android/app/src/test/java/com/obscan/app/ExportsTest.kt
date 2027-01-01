@@ -42,4 +42,16 @@ class ExportsTest {
         assertFalse(Exports.CHAIN_NAME.matches("nifty-chain-2026-12-29.csv/../../settings.json"))
         assertFalse(Exports.CHAIN_NAME.matches("nifty-chain-2026-12-29.csv\n"))
     }
+
+    @Test
+    fun onlyTheNewsExportCanBeSharedFromTheNewsFolder() {
+        assertTrue(Exports.NEWS_NAME.matches("obscan-news-2026-12-26-to-2027-01-01.csv"))
+        assertFalse(Exports.NEWS_NAME.matches("2027-01-01.jsonl"))  // the saved day files themselves: no
+        assertFalse(Exports.NEWS_NAME.matches("coverage.json"))
+        assertFalse(Exports.NEWS_NAME.matches("../../settings.json"))
+        assertFalse(Exports.NEWS_NAME.matches("obscan-news-2026-12-26-to-2027-01-01.csv.part"))  // still being written
+        assertFalse(Exports.NEWS_NAME.matches("obscan-news-2026-12-26-to-2027-01-01.csv/../../settings.json"))
+        assertFalse(Exports.NEWS_NAME.matches("obscan-news-2026-12-26-to-2027-01-01.csv\n"))
+        assertFalse(Exports.CHAIN_NAME.matches("obscan-news-2026-12-26-to-2027-01-01.csv"))  // each folder its own
+    }
 }

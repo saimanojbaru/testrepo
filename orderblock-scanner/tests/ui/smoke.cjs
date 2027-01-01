@@ -18,6 +18,24 @@ const START_TIMEOUT_MS = 60_000;
 const WARM_TIMEOUT_MS = 45_000;
 const CHAIN_DAY = "nifty-chain-2026-12-29.csv";  // a recorded day placed in the server's folder, to share
 const CHAIN_TEXT = "time,epoch,spot\n09:05:00,1767000000,26012.35\n";
+// Two saved live news items (0.26.0), placed in the server's news folder for the Events tab's export: one headline
+// whose text a spreadsheet would run as a formula, one NSE filing. The screen shows practice items, never these.
+const NEWS_HEADER = "arrived_ist,arrived_epoch,source_time_ist,source_time_epoch,gap_sec,backlog,source,source_time_is,"
+  + "kind,title,detail,stocks,link,nse_file_time_ist";
+function seedNews(home) {
+  const now = Math.floor(Date.now() / 1000);
+  const day = new Date((now + 19_800) * 1000).toISOString().slice(0, 10);  // today, Indian time
+  const items = [
+    { key: "smoke-1", source: "et", kind: "headline", title: "=1+1 Smoke headline, with a comma", text: "",
+      link: "https://example.in/smoke-1", published: now - 75, filed: null, symbols: ["INFY"], recorded: now - 60,
+      backlog: false },
+    { key: "smoke-2", source: "nse", kind: "filing", title: "Smoke Test Limited", text: "Outcome of Board Meeting",
+      link: "https://example.in/smoke-2.pdf", published: now - 40, filed: now - 50, symbols: [], recorded: now - 30,
+      backlog: false },
+  ];
+  fs.mkdirSync(path.join(home, "news"), { recursive: true });
+  fs.writeFileSync(path.join(home, "news", `${day}.jsonl`), items.map((i) => JSON.stringify(i)).join("\n") + "\n");
+}
 
 function startServer() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "obscan-smoke-"));
@@ -238,10 +256,30 @@ async function checkNews(page, name) {
   }
   const buttons = await page.$$eval("#news button", (b) => b.map((x) => x.textContent).join(" "));
   check(!/\b(buy|sell)\b/i.test(buttons), `${name}: the News tab has a buy or sell button`);
+  await checkNewsShare(page, name);
   check(/Practice samples[\s\S]*Reading/.test(await page.textContent("#news .nw-sources")),
     `${name}: the News tab does not show its source reading`);
   await openTab(page, name, "market");
   await page.waitForSelector("#news", { state: "hidden", timeout: 5_000 });
+}
+
+// The Events tab's Share (0.26.0; Download on a computer): the last 7 days of saved items as one CSV, with each
+// item's source time and arrival time, outside text made safe for a spreadsheet.
+async function checkNewsShare(page, name) {
+  const button = await page.$("#news [data-nshare]");
+  check(button && (await button.textContent()) === "Download 7 days" && (await button.boundingBox()).height >= 44,
+    `${name}: the Events tab has no Download 7 days button a thumb can hit`);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15_000 }), button.click()]);
+  const file = download.suggestedFilename();
+  const text = fs.readFileSync(await download.path(), "utf8");
+  const lines = text.trim().split("\n");
+  check(/^obscan-news-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/.test(file) && lines.length === 3
+    && lines[0] === NEWS_HEADER && lines[1].includes('"\'=1+1 Smoke headline, with a comma"')
+    && lines[2].includes(",NSE filings,NSE published,filing,Smoke Test Limited,Outcome of Board Meeting,"),
+    `${name}: the news export ${file} is not the two saved items with their times:\n${text}`);
+  const msg = await page.textContent('#news [data-k="sharemsg"]');
+  check(/^Downloading 2 saved items, \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}…$/.test(msg),
+    `${name}: the Events tab's share message reads "${msg}"`);
 }
 
 async function checkBoard(page, name) {
@@ -700,6 +738,7 @@ async function run(browser, name, options) {
     await waitForServer();
     fs.mkdirSync(path.join(home, "chain"), { recursive: true });
     fs.writeFileSync(path.join(home, "chain", CHAIN_DAY), CHAIN_TEXT);
+    seedNews(home);
     const browser = await chromium.launch();
     try {
       await run(browser, "desktop", { viewport: { width: 1366, height: 860 } });

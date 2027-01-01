@@ -68,13 +68,33 @@ export function shareChainFile(name) {
     bridge.shareChain(name);
     return "native";
   }
+  download(`/api/chain/files/${encodeURIComponent(name)}`, name);
+  return "download";
+}
+
+/**
+ * The Events tab's export of saved news, which the engine has just written: the Android share sheet in the app (the
+ * app reads the file itself: a busy week is too big to pass as text), a download on the desktop.
+ * @param {string} name  e.g. "obscan-news-2026-12-26-to-2027-01-01.csv"
+ * @returns {"native"|"download"}
+ */
+export function shareNewsFile(name) {
+  if (bridge?.shareNews) {
+    bridge.shareNews(name);
+    return "native";
+  }
+  download(`/api/news/files/${encodeURIComponent(name)}`, name);
+  return "download";
+}
+
+/** A file the engine serves, downloaded by the browser. */
+function download(href, name) {
   const a = document.createElement("a");
-  a.href = `/api/chain/files/${encodeURIComponent(name)}`;
+  a.href = href;
   a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
-  return "download";
 }
 
 /**

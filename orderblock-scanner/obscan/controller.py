@@ -39,6 +39,8 @@ from .live import complete_login, login_url, make_feed, scanner_config
 from .net import BrokerError, Http, UrllibHttp
 from .news import ALL_SOURCES, FILING, LIVE_SOURCES, SAMPLE
 from .newsdesk import NewsBook, NewsDesk, SourceState, off_message
+from .newsexport import export as news_export
+from .newsexport import path as news_export_path
 from .newsimpact import event_kind
 from .newsprice import NewsPrices
 from .newstrack import NewsTracker
@@ -271,6 +273,10 @@ class Controller:
         if self.runtime is not None:
             return tuple(self.runtime.scanner.symbols)
         return tuple(display_symbol(s) for s in self.settings().symbols)
+
+    def news_export_file(self, name: str) -> Path | None:
+        """The Events tab's latest export of saved news, by its name (the desktop's download)."""
+        return news_export_path(self._news_books["live"], name)
 
     def news_message(self) -> dict[str, Any]:
         """The News tab's list, newest first (display only: it feeds no alert, grade or plan)."""
@@ -650,6 +656,8 @@ class Controller:
         if route == "/api/restart":
             await self.restart()
             return {"ok": True}
+        if route == "/api/news/export":  # the Events tab's Share: the last 7 days of saved items, one CSV file
+            return await asyncio.to_thread(news_export, self._news_books["live"], int(time.time()))
         store = self._store()
         if route == "/api/settings":
             updated = apply_update(store.load(), body)

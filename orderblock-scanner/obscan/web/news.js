@@ -10,7 +10,7 @@
 // names or may move, the move since the news, in the 15 minutes before it and today, with the path from 15 minutes
 // before to an hour after. The clocks tick here each second; the prices are fetched every few seconds.
 import { esc } from "./market.js";
-import { api, errorText } from "./transport.js";
+import { api, errorText, isNative, shareNewsFile } from "./transport.js";
 
 const SHOWN = 150;            // rows kept, as many as the server sends
 const HOLD_MS = 4000;         // rows never move under a finger
@@ -482,11 +482,31 @@ export class NewsView {
     if (filter) { this.filter = filter; this.paint(true); return; }
     const sector = e.target.closest("[data-nsector]");
     if (sector) { this.sector = sector.dataset.nsector || null; this.paint(true); return; }
+    if (e.target.closest("[data-nshare]")) { this.share(); return; }
     if (e.target.closest("[data-k=pill]")) {
       this.unseen = 0;
       this.paintPill();
       this.host.scrollTo({ top: 0, behavior: "smooth" });
     }
+  }
+
+  /** Share (Download on a computer): the last 7 days of saved items, as one CSV the engine writes first. */
+  async share() {
+    const button = this.host.querySelector("[data-nshare]");
+    const msg = this.host.querySelector('[data-k="sharemsg"]');
+    button.disabled = true;
+    msg.textContent = "Preparing the last 7 days…";
+    const res = await api("POST", "/api/news/export", {});
+    button.disabled = false;
+    const x = res.ok ? res.body : null;
+    if (!x || x.error) { msg.textContent = x ? x.error : errorText(res); return; }
+    if (!x.name) {
+      msg.textContent = "Nothing saved in the last 7 days yet. The app saves the live news it reads, not practice items.";
+      return;
+    }
+    const how = shareNewsFile(x.name);
+    msg.textContent = `${how === "native" ? "Sharing" : "Downloading"} ${x.rows.toLocaleString("en-IN")} saved item${
+      x.rows === 1 ? "" : "s"}, ${x.from} to ${x.to}…`;
   }
 
   set(key, html) {
@@ -599,7 +619,9 @@ function sourceGroups(sources) {
 }
 
 const SHELL = `
-  <div class="flow-head"><h2>Events</h2><small data-k="sub"></small></div>
+  <div class="flow-head nw-head"><h2>Events</h2><small data-k="sub"></small>
+    <button type="button" class="nw-share" data-nshare>${isNative ? "Share" : "Download"} 7 days</button>
+    <small class="nw-share-msg" data-k="sharemsg" role="status"></small></div>
   <div class="nw-banner" data-k="banner"></div>
   <div class="seg nw-filter" data-k="filter" aria-label="show"></div>
   <div class="nw-strip" data-k="sectors" role="group" aria-label="sector"></div>

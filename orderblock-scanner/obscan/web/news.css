@@ -10,6 +10,10 @@
   .news { grid-row: 1 / span 2; }
 }
 
+.nw-head { align-items: center; flex-shrink: 0; }
+.nw-share { margin-left: auto; height: 44px; min-width: 88px; padding: 0 14px; }  /* 44px: a thumb's target */
+.nw-share-msg { flex-basis: 100%; font-size: 12px; color: var(--ink-2); }
+.nw-share-msg:empty { display: none; }
 .nw-banner { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .nw-banner .notice { font-size: 12px; }
 .nw-filter { align-self: flex-start; flex-shrink: 0; flex-wrap: wrap; }

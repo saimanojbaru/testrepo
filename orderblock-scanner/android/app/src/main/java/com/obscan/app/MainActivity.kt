@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         private const val ASKED_BATTERY = "asked_battery"
         private const val EXPORT_DIR = "exports"
         private const val CHAIN_DIR = "chain"  // the engine's option-chain recorder, beside settings.json
+        private const val NEWS_EXPORT_DIR = "news/export"  // the engine's export of saved news (the Events tab)
         private const val MAX_EXPORT_CHARS = 8_000_000  // a year of trades is well under 1 MB
         private val EXPORT_NAME = Regex("^[A-Za-z0-9._-]{1,80}\\.csv$")
     }
@@ -200,23 +201,13 @@ class MainActivity : ComponentActivity() {
          */
         @JavascriptInterface
         fun shareChain(name: String) {
-            if (!Exports.CHAIN_NAME.matches(name)) {
-                Log.w(TAG, "chain share refused: not a recorder file name")
-                return
-            }
-            pool.execute {
-                val uri = try {
-                    val source = File(File(filesDir, CHAIN_DIR), name)
-                    if (!source.isFile) return@execute
-                    val file = File(exportDir(name), name)
-                    Exports.copyWholeLines(source, file)
-                    FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
-                } catch (e: Exception) {
-                    Log.e(TAG, "chain share failed", e)
-                    return@execute
-                }
-                main.post { sendCsv(uri, name) }
-            }
+            shareEngineFile(CHAIN_DIR, name, Exports.CHAIN_NAME)
+        }
+
+        /** The Events tab's Share: the last 7 days of saved news, one CSV the engine has just written, read here. */
+        @JavascriptInterface
+        fun shareNews(name: String) {
+            shareEngineFile(NEWS_EXPORT_DIR, name, Exports.NEWS_NAME)
         }
 
         /**
@@ -248,6 +239,30 @@ class MainActivity : ComponentActivity() {
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val title = if (uris.size == 1) "Share expired option history" else "Share ${uris.size} zips"
         runCatching { startActivity(Intent.createChooser(send, title)) }
+    }
+
+    /**
+     * A CSV the engine wrote in its [dir] (a recorder day, the news export) to the share sheet, if [pattern] allows
+     * its [name]: copied to the cache, whole lines only, and shared read-only. Nothing else of the app's storage.
+     */
+    private fun shareEngineFile(dir: String, name: String, pattern: Regex) {
+        if (!pattern.matches(name)) {
+            Log.w(TAG, "share refused: not a file the app shares")
+            return
+        }
+        pool.execute {
+            val uri = try {
+                val source = File(File(filesDir, dir), name)
+                if (!source.isFile) return@execute
+                val file = File(exportDir(name), name)
+                Exports.copyWholeLines(source, file)
+                FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
+            } catch (e: Exception) {
+                Log.e(TAG, "share failed", e)
+                return@execute
+            }
+            main.post { sendCsv(uri, name) }
+        }
     }
 
     /** The cache's exports folder, emptied of every other file first: nothing piles up. */

@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -214,6 +214,19 @@ class NewsBook:
             if start <= at < end:
                 found.setdefault(item.key, item)
         return sorted(found.values(), key=lambda i: (i.published if i.published is not None else i.recorded))
+
+    def saved(self, now: int, days: int = KEEP_DAYS) -> Iterator[NewsItem]:
+        """Every item saved in the last ``days`` Indian days, today's included, in the order it arrived, each once
+        (an item recorded again after a restart keeps its first arrival). Read from the day files a day at a time,
+        not cached: the screens' cut (``MAX_ITEMS``) leaves none out, and a week's items are not all held at once."""
+        if self.folder is None:
+            return
+        seen: set[str] = set()
+        for day in range(ist_day(now) - days + 1, ist_day(now) + 1):
+            for item in sorted(_read_day(self.folder / _day_file(day)), key=lambda i: i.recorded):
+                if item.key not in seen:
+                    seen.add(item.key)
+                    yield item
 
     def _day_items(self, day: int) -> list[NewsItem]:
         assert self.folder is not None

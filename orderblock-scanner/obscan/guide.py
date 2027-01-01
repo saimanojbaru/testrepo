@@ -144,7 +144,8 @@ SCREENS = (
      "backtest-equivalent fill (t+60s, a minute after the decision, where the research's backtest fills) and then at a "
      "faster fill (t+0). Below them, the option-chain recorder saves NIFTY's options (the current and next weekly, the "
      "13 strikes nearest the money) every 5 seconds from 09:05 to 15:30 into one CSV file a day on the phone, with "
-     "your broker login; Share sends a day's file, and the phone keeps the last 10 days. Paper and market data only: "
+     "Bank Nifty's and India VIX's levels and the best five bids and offers summed beside each row, using your broker "
+     "login; Share sends a day's file, and the phone keeps the last 10 days. Paper and market data only: "
      "the app places no order, and nothing here changes a zone alert, a grade or the zone forward test."),
     ("news", "Events", "Live news from every source, day and night: NSE filings; market, economy and company news "
      "from the business outlets; the RBI; and, from abroad, the US Fed, BBC Business and crude-oil news. Each row "
@@ -154,8 +155,10 @@ SCREENS = (
      "clear), groups that depend on what it is about (crude, the rupee, rates, the monsoon, metals and more, with "
      "which way they usually go), and same-sector peers after results. These are textbook links, not tested by the "
      "app. Beside each stock the app prices you see its move today and since the news came, so you can see whether "
-     "the market cares. Tap a sector at the top to see only its news. Public news is usually priced within "
-     "minutes: it is context, and nothing on this tab changes an alert, a grade or a plan."),
+     "the market cares. Tap a sector at the top to see only its news. Share 7 days (Download on a computer) sends "
+     "the last 7 days of saved news as one CSV file, each item with the source's time and the time this app recorded "
+     "it. Public news is usually priced within minutes: it is context, and nothing on this tab changes an alert, a "
+     "grade or a plan."),
     ("market", "Market", "Your watchlist and the indices at a glance, first of the two screens under Market. On a "
      "phone it opens with the breadth: how many stocks are up today and how many down. Each stock shows its price, "
      "today's change and whether it sits in or near a zone. Tap one for its card: the plan in plain words, the levels, "
