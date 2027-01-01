@@ -111,7 +111,9 @@ def test_outside_text_cannot_run_as_a_formula_and_stays_on_one_line(tmp_path):
 
 def test_nothing_saved_writes_no_file_and_only_the_latest_export_is_kept(tmp_path):
     book = NewsBook(tmp_path, started=NOW)
-    assert export(book, NOW)["name"] is None and not any((tmp_path / "export").iterdir())
+    (tmp_path / "export").mkdir()
+    (tmp_path / "export" / "obscan-news-2026-12-26-to-2027-01-01.csv").write_text("an export from earlier")
+    assert export(book, NOW)["name"] is None and not any((tmp_path / "export").iterdir())  # nothing saved now
     assert export(NewsBook(None, started=NOW), NOW) == {
         "name": None, "rows": 0, "bytes": 0, "from": "2026-12-26", "to": "2027-01-01", "days": 7, "error": None}
     saved(tmp_path, "2027-01-01", NewsItem(**{**asdict(headline("a", NOW - 100)), "recorded": NOW - 90}))

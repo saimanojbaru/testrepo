@@ -56,7 +56,7 @@ def row(item: NewsItem) -> list[str]:
     spec = ALL_SOURCES.get(item.source)
     return [_ist(item.recorded), str(item.recorded), _ist(item.published), _num(item.published), _num(item.gap),
             "yes" if item.backlog else "no", _text(spec.name if spec else item.source),
-            _text(spec.time_label if spec else "Source time"), item.kind, _text(item.title), _text(item.text),
+            _text(spec.time_label if spec else "Source time"), _text(item.kind), _text(item.title), _text(item.text),
             _text(" ".join(item.symbols)), _text(item.link), _ist(item.filed)]
 
 
@@ -71,7 +71,7 @@ def export(book: NewsBook, now: int) -> dict[str, Any]:
         return view
     folder = book.folder / FOLDER
     name = f"obscan-news-{_day(first)}-to-{_day(last)}.csv"
-    part = folder / f"{name}.part"
+    part, target = folder / f"{name}.part", folder / name
     rows = 0
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -82,13 +82,14 @@ def export(book: NewsBook, now: int) -> dict[str, Any]:
                 out.writerow(row(item))
                 rows += 1
         for old in folder.iterdir():  # the latest export only: nothing piles up
-            if old != part and old.is_file():
+            if old not in (part, target) and old.is_file():
                 old.unlink(missing_ok=True)
         if not rows:
             part.unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
             return view
-        os.replace(part, folder / name)
-        return {**view, "name": name, "rows": rows, "bytes": (folder / name).stat().st_size}
+        os.replace(part, target)  # in one step: a share still copying today's last export never finds it missing
+        return {**view, "name": name, "rows": rows, "bytes": target.stat().st_size}
     except OSError:
         log.exception("news: could not write the export")
         with contextlib.suppress(OSError):  # the folder itself may be what failed
